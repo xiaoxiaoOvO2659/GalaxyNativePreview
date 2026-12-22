@@ -1,25 +1,105 @@
-# Galaxy Together — Native Preview
+# 缺氧多人联机 | Galaxy Together
 
-## 中文
+各自开荒，跨星合作。
 
-Galaxy Together 是《缺氧：眼冒金星》的多人联机 Mod。本仓库保存本地 GalaxyNativePreview 预览构建，包含 DLL 和 Mod 元数据，不含源代码。预览构建的功能和版本可能与创意工坊版本不同。
+Start on separate asteroids. Build a colony network together.
 
-本地 Mod 描述包括自定义多星球开局、独立选人和双人联机，使用原版星群，并支持双星间距与迷你打印舱。创意工坊介绍的项目支持 2–4 人联机、分星开局、跨殖民地协作、离线续玩和共同回档。
 
-### 安装
 
-下载本仓库的三个 Mod 文件，将它们一起放入 `Documents/Klei/OxygenNotIncluded/mods/Local/GalaxyNativePreview/`，在游戏的 Mod 菜单中启用并重启。联机玩家应使用相同的 Mod 版本并启用“眼冒金星”DLC。
+在《缺氧：眼冒金星》中和朋友联机。每位玩家从不同的小行星开局，经营自己的殖民地。发展起来后，可以跨星输送物资、派遣复制人。朋友暂时下线时，你也可以继续玩自己的殖民地。
 
-创意工坊：[Galaxy Together | 缺氧多人联机](https://steamcommunity.com/sharedfiles/filedetails/?id=3859567349)
 
-## English
 
-Galaxy Together is a multiplayer mod for Oxygen Not Included: Spaced Out! This repository contains the local GalaxyNativePreview build: the DLL and mod metadata, not source code. Features and version may differ from the Workshop build.
+Play Oxygen Not Included: Spaced Out! with friends. Each player starts on a different asteroid and runs their own colony. As your colonies grow, you can send supplies and Duplicants between them. When a friend goes offline, you can keep playing your own colony.
 
-The local mod describes custom multi-asteroid starts, independent Duplicant selection and two-player multiplayer, using the vanilla cluster with adjustable asteroid distance and a mini Printing Pod. The Workshop project also describes 2–4 player lobbies, cross-colony cooperation, offline play and shared rollback points.
+## 用已有存档开启联机 | Turn an Existing Save into a Multiplayer Game
 
-### Installation
+你甚至可以将已有的单人存档转换为多人存档，邀请朋友加入你已经建好的殖民地，一起继续玩。
 
-Download the three mod files and keep them together in `Documents/Klei/OxygenNotIncluded/mods/Local/GalaxyNativePreview/`. Enable the mod in the game's Mods menu and restart. Multiplayer participants should use the same mod version and enable the Spaced Out! DLC.
+You can even convert an existing single-player save into a multiplayer save. Invite friends to join the colony you’ve already built and pick up where you left off.
 
-Workshop: [Galaxy Together](https://steamcommunity.com/sharedfiles/filedetails/?id=3859567349)
+
+
+## 演示说明视频 / Video walkthrough
+
+点击观看演示 / Watch the walkthrough: https://steamcommunity.com/linkfilter/?u=https%3A%2F%2Fwww.bilibili.com%2Fvideo%2FBV1YKSAzzEbR%2F
+
+## 主要功能 | Features
+
+### 2–4 人联机 / 2–4 player multiplayer
+
+支持 Steam 房间和 TCP 直连。页面演示为双人实机录制。
+
+Host a Steam lobby or connect directly over TCP. The gameplay footage shows a two-player session.
+
+
+
+### 分星开局 / Separate starting asteroids
+
+大家先加入同一个房间，再各自选择不同的起始小行星，一起开档。
+
+Join the same lobby, pick different starting asteroids, and start a new game together.
+
+
+
+### 跨星协作 / Cross-colony cooperation
+
+查看队友的殖民地，通过物资传送器输送气体、液体和固体，也可以派遣复制人到队友的小行星。
+
+Visit your friends’ colonies, send gases, liquids, and solids through supply teleporters, and transfer Duplicants to another player’s asteroid.
+
+
+
+### 离线经营与续玩 / Offline play and resuming
+
+暂时离线时，可以继续本地建造、生产和科研。下次联机时，各自先读取同一局的本地存档，再从联机面板重新连接。
+
+Keep building, producing, and researching in your local colony while offline. To resume multiplayer, each player loads their own save from the same session, then reconnects from the multiplayer panel.
+
+### 共同回档点 / Shared rollback points
+
+联机面板支持创建共同回档点，方便大家在需要时回到同一个进度节点。
+
+Use the multiplayer panel to create a shared rollback point so everyone can return to the same point in the session.
+
+
+
+## 如何开局 | Getting Started
+
+所有玩家启用同一版本的模组，并启用「眼冒金星」DLC。
+
+Everyone enables the same mod version and the Spaced Out! DLC.
+
+
+
+在主菜单左下角打开「联机」。房主创建 Steam 或 TCP 房间，其他玩家加入。
+
+Open Multiplayer in the lower-left corner of the main menu. Have one player host a Steam or TCP lobby, then have everyone else join.
+
+
+
+在房间里选择不同的起始小行星，确认开局设置后一起开始。
+
+Choose different starting asteroids in the lobby, confirm the game settings, and start together.
+
+
+
+## 联机提示 | Multiplayer Tips
+
+跨星交割需要发送方和接收方同时在线。准备退出时，先确认交割已完成，并保存各自的进度。
+
+Both the sender and receiver must be online for cross-colony transfers. Before leaving, check that any transfers are complete and save your progress.
+
+
+
+续玩时，先读取各自的本地存档，再从联机面板重连。
+
+When resuming a session, load your own local save first, then reconnect from the multiplayer panel.
+
+## 仓库说明 | Repository notes
+
+本仓库保存本地 GalaxyNativePreview 预览构建，包含 DLL 和 Mod 元数据，不含源代码。预览构建的功能和版本可能与创意工坊版本不同。
+
+This repository contains the local GalaxyNativePreview build: the DLL and mod metadata, not source code. Features and version may differ from the Workshop build.
+
+Steam 创意工坊 | Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3859567349
