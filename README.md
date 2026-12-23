@@ -98,8 +98,35 @@ When resuming a session, load your own local save first, then reconnect from the
 
 ## 仓库说明 | Repository notes
 
-本仓库保存本地 GalaxyNativePreview 预览构建，包含 DLL 和 Mod 元数据，不含源代码。预览构建的功能和版本可能与创意工坊版本不同。
+公开源码版本为 **V0.3.23**。仓库根目录的 DLL 和 Mod 元数据仍是已发布的 V0.3.24 预览版。玩家请从 [Releases](https://github.com/xiaoxiaoOvO2659/GalaxyNativePreview/releases) 获取安装包，同一局请使用相同版本。
 
-This repository contains the local GalaxyNativePreview build: the DLL and mod metadata, not source code. Features and version may differ from the Workshop build.
+The published source is **v0.3.23**. The prebuilt mod at the repository root remains v0.3.24. Use the same release on every computer in a session.
+
+### 源码与构建 | Building from source
+
+- [Coop/native](Coop/native) — 联机 Mod、游戏界面、Steam 和 TCP 通信及构建脚本
+- [Coop/src](Coop/src) — 共享通信代码
+- [Coop/multiplayer](Coop/multiplayer) — 可选的多人实验代码
+- [P0/scripts](P0/scripts) — 本地游戏安装检测
+
+在 Windows 上安装 Steam 版《缺氧》及《眼冒金星》，使用游戏构建 766861 和 PowerShell 7.2 以上版本。进入仓库根目录运行以下命令。游戏程序集从本机安装目录引用。
+
+On Windows, install Oxygen Not Included with Spaced Out! through Steam (build 766861). Run the following command in PowerShell 7.2 or later from the repository root.
+
+```powershell
+./Coop/native/Build.ps1
+```
+
+输出目录 / Output folder — `build/native-coop/GalaxyNativePreview`
 
 Steam 创意工坊 | Steam Workshop: https://steamcommunity.com/sharedfiles/filedetails/?id=3859567349
+
+## 许可证 | License
+
+Copyright (C) 2026 xiaoxiaoOvO2659
+
+本次公开的 Galaxy Together V0.3.23 源码采用 [GNU 通用公共许可证第 3 版](LICENSE)（GPL-3.0-only）。此声明仅适用于本次发布的项目源码，不包含游戏、第三方依赖或其他版本的预编译文件。
+
+The Galaxy Together v0.3.23 source code in this snapshot is licensed under the [GNU General Public License, version 3 only](LICENSE) (SPDX: GPL-3.0-only). This notice does not cover the game, third-party dependencies or prebuilt binaries of other versions.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY, without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.

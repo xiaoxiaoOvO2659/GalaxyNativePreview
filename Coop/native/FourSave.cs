@@ -1,0 +1,268 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using HarmonyLib;
+using UnityEngine;
+
+namespace GalaxyCoop.Native
+{
+    public sealed partial class NativeMod
+    {
+        private static Guid initialId;
+        private static int initialSeat;
+        private static string initialPath;
+        private static byte[][] seatFiles;
+        private static Func<byte[],Task<byte[]>> fourExchange;
+        private static bool loadingFour;
+        private static FourSession four;
+        internal static SubscribedPlanet FourMarker {get{return four==null?null:four.Mark;}}
+        internal static string FourIssue {get{return fourIssue;}}
+        internal static bool FourOnline(int i){return four!=null && four.Online(i);}
+        internal static void RefreshFour(){if(four!=null)four.Refresh();}
+        internal static bool FourSave { get {
+            var marker=SaveGame.Instance==null?null:SaveGame.Instance.GetComponent<SubscribedPlanet>();
+            return marker!=null && marker.FourId!=null && marker.FourId.Length>0;
+        }}
+        private static bool ValidFour(SubscribedPlanet m){
+            return m.Crewless && m.FourHomes!=null && m.FourHomes.Length>=2 && m.FourHomes.Length<=4 &&
+                m.FourSeat>=0 && m.FourSeat<m.FourHomes.Length && m.FourId!=null && m.FourId.Length==32;
+        }
+        // -1 means the seat began without a planet. ONI still requires an actual
+        // start world for camera/save metadata. This anchor never confers ownership.
+        private static int StartAnchor(int[] homes,int seat){return homes[seat]<0?homes[0]:homes[seat];}
+        private static bool ValidAnchors(int[] homes){
+            return homes[0]>=0 && homes.All(id=>id>=-1 && id<255) &&
+                homes.Where(id=>id>=0).Distinct().Count()==homes.Count(id=>id>=0);
+        }
+        private static Guid FourColony(Guid id,int i){
+            var bytes=id.ToByteArray();bytes[0]^=(byte)(17+i);return new Guid(bytes);
+        }
+        private static string FourName(Guid id,int i){return "Galaxy4-"+id.ToString("N").Substring(0,12)+"-P"+(i+1);}
+        private static string FourPath(Guid id,int i){
+            string name=FourName(id,i);
+            return Path.Combine(SaveLoader.GetSavePrefixAndCreateFolder(),name,name+".sav");
+        }
+        private sealed partial class LocalStart
+        {
+            private int[] fourHomes;
+            private int fourSeat;
+            private string[] fourKeys;
+            private void StampFour(SubscribedPlanet m,List<System.Action> undo){
+                m.FourNames=(string[])lobbyNames.Clone();
+                m.FourHomes=fourHomes;m.FourSeat=fourSeat;m.FourId=Room.ToString("N");
+                m.FourKeys=fourSeat==0?string.Join("",fourKeys):fourKeys[fourSeat];
+                m.FourSeen=new[]{"","","",""};m.FourHistory=FourColony(Room,fourSeat).ToString("N");
+                m.Peer=FourColony(Room,fourSeat==0?1:0).ToString();
+                undo.Add(()=>{m.FourNames=null;m.FourHomes=null;m.FourId=m.FourKeys=m.FourHistory=null;m.FourSeat=0;m.FourSeen=null;});
+                var visited=AccessTools.Field(typeof(WorldContainer),"isDupeVisited");
+                foreach(int id in fourHomes){
+                    if(id==fourHomes[fourSeat] || id==m.Planet)continue;
+                    var w=ClusterManager.Instance.GetWorld(id);
+                    object before=visited.GetValue(w);undo.Add(()=>visited.SetValue(w,before));
+                    visited.SetValue(w,false);
+                }
+            }
+            internal void MakeFour(){
+                var cm=ClusterManager.Instance;
+                var worlds=Enumerable.Range(0,Seats).Select(i=>{
+                    string key=Opening.HomeKey(i);
+                    var matches=cm.WorldContainers.Where(w=>w!=null && !w.IsModuleInterior && w.worldName==key).ToArray();
+                    if(matches.Length!=1 || i==0 && cm.GetStartWorld()!=matches[0])
+                        throw new InvalidDataException("生成结果与 P"+(i+1)+" 确认的初始星不符，已停止分档："+key);
+                    return matches[0];
+                }).ToArray();
+                fourHomes=worlds.Select(w=>w.id).ToArray();
+                if(fourHomes.Distinct().Count()!=Seats || worlds.Any(w=>!w.IsDiscovered || Components.LiveMinionIdentities.GetWorldItems(w.id).Count!=3)
+                    || Components.LiveMinionIdentities.Count!=3*Seats || OpeningProtocol.Shared(Opening.Common,MapContent.SaveMask())!=MapContent.SaveMask())
+                    throw new InvalidDataException("初始星球、名单或 DLC 不匹配");
+                fourKeys=worlds.Select(w=>Guid.NewGuid().ToString("N")).ToArray();
+                seatFiles=new byte[Seats-1][];
+                for(fourSeat=Seats-1;fourSeat>=0;--fourSeat){
+                    var path=fourSeat==0?FourPath(Room,0):CachePath("split-P"+(fourSeat+1));
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    WriteColony(path,fourSeat==0,worlds[fourSeat],worlds[fourSeat==0?1:0]);
+                    Debug.Log("[Galaxy Seats] split P"+(fourSeat+1)+" W"+worlds[fourSeat].id+" "+worlds[fourSeat].worldName);
+                    if(fourSeat==0)initialPath=path;
+                    else{
+                        seatFiles[fourSeat-1]=File.ReadAllBytes(path);
+                        File.Delete(path);
+                    }
+                }
+                Debug.Log("[Galaxy Four] split "+Seats+" x 3 worlds="+string.Join(",",fourHomes));
+            }
+        }
+        private static void LoadFour(string path){
+            initialPath=path;loadingFour=true;
+            LoadingOverlay.Load(()=>LoadScreen.DoLoad(path));
+        }
+        private static byte[] InitialFile(int seat,byte[] request){
+            if(seatFiles==null)return WorldProtocol.Failure("本房间仅允许读入自己的多人档续玩");
+            var r=WorldProtocol.Parse(request);
+            var file=seatFiles[seat];
+            if(r.Kind==WorldRequestKind.Info && r.Session==Guid.Empty && r.Index==0){
+                using(var hash=System.Security.Cryptography.SHA256.Create())return WorldProtocol.Info(initialId,file.Length,hash.ComputeHash(file));
+            }
+            if(r.Kind!=WorldRequestKind.Chunk || r.Session!=initialId)throw new InvalidDataException("多人初始档匹配失败");
+            var result=WorldProtocol.Chunk(r.Index,file);
+            if(r.Index==(file.Length-1)/WorldProtocol.ChunkSize)delivered[seat]=true;
+            return result;
+        }
+        // Each native save owns a single local check. A retry never resets the
+        // transport, rewrites a checkpoint, or accepts a different seat.
+        internal sealed class LocalCheck {
+            internal const int Limit=20;
+            internal readonly SubscribedPlanet Source;
+            internal float Started,Next;
+            internal string Reason="等待游戏更新本地存档",Error;
+            internal bool Logged,Requested;
+            internal LocalCheck(SubscribedPlanet m){Source=m;Started=Time.realtimeSinceStartup;}
+            internal int Seconds { get{return (int)Math.Max(0,Time.realtimeSinceStartup-Started);} }
+            internal bool TimedOut { get{return Seconds>=Limit && Error==null;} }
+            internal void Wait(string message){
+                Reason=message;
+                Next=Time.realtimeSinceStartup+(TimedOut?1f:.25f);
+                if(TimedOut && !Logged){
+                    Logged=true;
+                    Debug.LogWarning("[Galaxy Init] timeout seat="+(Source.FourSeat+1)+" seconds="+Seconds+" "+Reason);
+                }
+            }
+        }
+        private static LocalCheck localCheck;
+        internal static LocalCheck CurrentCheck(){
+            var m=SaveGame.Instance==null?null:SaveGame.Instance.GetComponent<SubscribedPlanet>();
+            if(m==null)return null;
+            if(localCheck==null || !ReferenceEquals(m,localCheck.Source))localCheck=new LocalCheck(m);
+            return localCheck;
+        }
+        internal static void RecheckLocal(){
+            if(ClosingRoom || four!=null || !FourSave)return;
+            var c=CurrentCheck();
+            if(c==null || c.Requested)return;
+            Debug.Log("[Galaxy Init] retry seat="+(c.Source.FourSeat+1)+" after "+(c.Error??c.Reason));
+            c.Started=Time.realtimeSinceStartup;c.Next=0;c.Logged=false;c.Requested=true;
+            c.Error=null;c.Reason="已请求重新核对当前存档";
+        }
+        internal static void RunLocalRetry(){
+            // Do not run save/scene code from IMGUI. Normally Game.Update has
+            // consumed the click already. The lobby also runs when paused.
+            if(localCheck!=null && localCheck.Requested && four==null && !ClosingRoom &&
+                Game.Instance!=null && FourSave)CheckLocalFour(Game.Instance);
+        }
+        private static string LocalWait(Game game){
+            var pending=WorldPending(game);
+            if(pending!=null)return pending;
+            if(!SaveLoader.Instance.loadedFromSave)return "游戏尚未确认已从存档载入";
+            if(!game.GameStarted())return "正在等待殖民地启动";
+            if(!game.baseAlreadyCreated)return "初始基地尚未载入";
+            if(ClusterManager.Instance.GetStartWorld()==null)return "主星尚未载入";
+            if(loadingFour){
+                string path=SaveLoader.GetActiveSaveFilePath();
+                if(string.IsNullOrEmpty(path))return "初始存档路径尚未就绪";
+                if(string.IsNullOrEmpty(initialPath) || !string.Equals(Path.GetFullPath(path),Path.GetFullPath(initialPath),StringComparison.OrdinalIgnoreCase))
+                    return "当前存档与本次共同开局要求的初始存档路径不符";
+            }
+            return null;
+        }
+        private static void VerifySeat(SubscribedPlanet m,Guid colony){
+            Guid id;
+            if(!ValidFour(m) || !Guid.TryParseExact(m.FourId,"N",out id))
+                throw new InvalidDataException("多人档标记、席位或房间编号不完整");
+            if(!ValidAnchors(m.FourHomes))throw new InvalidDataException("初始星球编号无效或重复");
+            if(m.FourSeen==null || m.FourSeen.Length!=4)throw new InvalidDataException("存档缺少完整的席位同步记录");
+            if(string.IsNullOrEmpty(m.FourKeys) || m.FourKeys.Length!=(m.FourSeat==0?32*m.FourHomes.Length:32))
+                throw new InvalidDataException("席位凭证不完整，请读取本人的多人档");
+            if(FourColony(id,m.FourSeat)!=colony)
+                throw new InvalidDataException("殖民地编号与当前席位不匹配，请核对读入的存档");
+            var cm=ClusterManager.Instance;
+            if(StartAnchor(m.FourHomes,m.FourSeat)!=cm.GetStartWorld().id)
+                throw new InvalidDataException("当前主星与存档的起始星球不匹配");
+            foreach(int world in m.FourHomes){
+                if(world<0)continue;
+                var w=cm.GetWorld(world);
+                if(w==null || w.IsModuleInterior)throw new InvalidDataException("初始星球 W"+world+" 缺失或被识别为舱室");
+                bool peer=PeerPlanet(m,world);
+                if(!peer && !w.IsDiscovered)throw new InvalidDataException("本地星球 W"+world+" 尚未发现");
+                if(peer && Components.LiveMinionIdentities.GetWorldItems(world).Count!=0)
+                    throw new InvalidDataException("订阅星球 W"+world+" 存在本地复制人，请核对归属");
+            }
+        }
+        private static void CheckLocalFour(Game game){
+            var c=CurrentCheck();
+            if(c==null || c.Error!=null || Time.realtimeSinceStartup<c.Next)return;
+            c.Requested=false;
+            var m=c.Source;
+            try{
+                var pending=LocalWait(game);
+                if(pending!=null){c.Wait(pending);return;}
+                var cm=ClusterManager.Instance;
+                VerifySeat(m,SaveLoader.Instance.GameInfo.colonyGuid);
+                BindStarterImpact(m);
+                if(m.SplitHome>0 && !LocalStart.FinishEnroll(m)){
+                    c.Wait("分档清理尚未完成，正在移除其他席位的火箭");return;
+                }
+                bool fromMenu=MenuRoom;
+                if(loadingFour){
+                    int count=Components.LiveMinionIdentities.Count;
+                    if(count<3){c.Wait("共同开局的复制人尚未到齐，已载入 "+count+" / 3");return;}
+                    if(m.FourId!=initialId.ToString("N") || m.FourSeat!=initialSeat ||
+                        count!=3 || Components.LiveMinionIdentities.GetWorldItems(cm.GetStartWorld().id).Count!=3 ||
+                        cm.GetStartWorld().worldName!=initialWorld)
+                        throw new InvalidDataException("多人初始存档、席位或三人名单不匹配");
+                    if(!SpeedControlScreen.Instance.IsPaused)SpeedControlScreen.Instance.Pause(false);
+                    cm.SetActiveWorld(cm.GetStartWorld().id);CameraController.Instance.CameraGoHome();
+                    loadingFour=false;guest=null;seatFiles=null;
+                }
+                four=new FourSession(m);
+                localCheck=null;fourIssue=null;
+                four.FinishRestore();
+                if(fromMenu)ContinueInRoom(m);
+                if(FourActive){fourPlaying=true;four.Connect();}
+                RefreshSubscriptions();
+                Debug.Log("[Galaxy Four] local P"+(m.FourSeat+1)+" W"+cm.GetStartWorld().id+" crew="+Components.LiveMinionIdentities.Count);
+                Debug.Log("[Galaxy Seats] loaded P"+(m.FourSeat+1)+" W"+cm.GetStartWorld().id+" "+cm.GetStartWorld().worldName);
+                if(four.LocalBlocked)Show(four.PendingMove?"改派待核对，请原班玩家重连。全员结果一致后自动补确认。":"本席进度异常，已锁定跨星操作。请到安全存档核对本席进度。");
+                else if(Published(m,m.FourSeat).Length==0)Show("暂无所属星球 · 保留席位，可查看好友星球并接收改派");
+                else Show("本地经营 · "+Player(m.FourSeat)+" · "+string.Join("、",Published(m,m.FourSeat).Select(i=>"W"+i).ToArray())+" · 好友星球只读");
+            }catch(Exception e){
+                if(four!=null){FourError(e);return;}
+                // Leave initialPath/seat bound until a successful check or an explicit room exit.
+                c.Error=e.GetBaseException().Message;
+                if(string.IsNullOrWhiteSpace(c.Error))c.Error="无法读取本机联机数据";
+                Debug.LogWarning("[Galaxy Init] seat="+(m.FourSeat+1)+" "+e);
+                Show("本地多人档核对失败 · "+c.Error);
+            }
+        }
+        private static void EnterFour(){
+            if(!SaveLoader.Instance.loadedFromSave || !Game.Instance.GameStarted() || !Game.Instance.baseAlreadyCreated)return;
+            if(LatestLocalPoint.notice!=null){
+                if(!four.LocalBlocked)Show(LatestLocalPoint.notice);
+                LatestLocalPoint.notice=null;
+            }
+            ClockTick(false);TickColony();four.Tick();
+        }
+        private static void CleanupFour(){
+            localCheck=null;
+            if(four!=null){four.Dispose();four=null;}
+            if(!loadingFour && FourActive)EndFour();
+        }
+        private static bool FourWriting {get{return four!=null && four.Applying;}}
+        // Only successfully serialized native saves become a new branch head.
+        [HarmonyPatch(typeof(SaveLoader),"Save",typeof(string),typeof(bool),typeof(bool))]
+        private static class FourHistory
+        {
+            private static void Prefix(out string __state){
+                __state=null;
+                if(four==null || !FourSave || FourWriting)return;
+                __state=four.Mark.FourHistory;
+                four.Mark.FourHistory+=Guid.NewGuid().ToString("N");
+            }
+            private static Exception Finalizer(string __0,string __result,string __state,Exception __exception){
+                if(__state!=null && four!=null && (__exception!=null || string.IsNullOrEmpty(__result) ||
+                    !string.Equals(__0,__result,StringComparison.OrdinalIgnoreCase)))four.Mark.FourHistory=__state;
+                return __exception;
+            }
+        }
+    }
+}

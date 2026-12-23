@@ -1,0 +1,339 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace GalaxyCoop.Native {
+ public sealed partial class NativeMod {
+    internal static bool ChangingOwner {get{return four!=null && four.InChange;}}
+    internal static bool Assigning {get{return ChangingOwner || (four!=null && four.Frozen);}}
+    internal static void FourAssignments(){if(four!=null)four.AssignPanel();}
+    private sealed class Assignment {
+        internal Guid Id,Before,Ship;
+        internal int World,From,To,Phase,Local,Sent,Read;
+        internal readonly int[] Votes=new int[4];
+        internal byte[] Data,Hash;
+        internal bool Modified,Finished,Started;
+        internal float Last,CloseAfter,Retired;
+        internal byte[] SourceOffer,TargetOffer;
+        internal string File;
+        internal void Header(BinaryWriter w){
+            w.Write(Id.ToByteArray());w.Write(Before.ToByteArray());w.Write(Ship.ToByteArray());
+            w.Write(World);w.Write(From);w.Write(To);
+        }
+        internal void Emit(BinaryWriter w){
+            int n=Math.Min(64*1024,Data.Length-Sent);
+            w.Write(Data.Length);w.Write(Hash);w.Write(Sent);w.Write(n);
+            w.Write(Data,Sent,n);Sent+=n;
+        }
+        internal void Receive(BinaryReader r){
+            int size=r.ReadInt32();var hash=r.ReadBytes(32);int offset=r.ReadInt32(),n=r.ReadInt32();
+            if(size<1 || size>OwnerStream.PackedLimit || offset!=Read || n<=0 || n!=Math.Min(64*1024,size-offset) ||
+               r.BaseStream.Length-r.BaseStream.Position!=n)throw new IOException("改派分片次序异常");
+            if(Data==null){Data=new byte[size];Hash=hash;}
+            if(Data.Length!=size || !hash.SequenceEqual(Hash) || r.Read(Data,offset,n)!=n)
+                throw new IOException("改派内容在传输中改变");
+            Read+=n;
+            if(Read==size && !PairRoom.OwnerHash(Data).SequenceEqual(Hash))throw new IOException("改派校验不符");
+        }
+    }
+    private sealed partial class PairRoom {
+        private bool giving,assignCrew;
+        internal byte[] AssignmentOffer(Guid id){return TranslateKnowledge(CaptureKnowledge(id),false);}
+        internal void AssignmentCredit(Guid id,byte[] data){
+            var offer=TranslateKnowledge(data,true);
+            if(offer==null)throw new IOException("缺少改派知识清单");
+            CheckKnowledge(offer,id,false);ImportKnowledge(offer);
+        }
+        internal void ShowCredit(){NotifyKnowledge();}
+        internal static byte[] OwnerHash(byte[] data){return HashPlanet(data);}
+        internal bool IdleLane(bool disk=true){
+            return freightReady && delivered && !broken && fault==null && pendingReply==null && savedOffer==null &&
+                waiting==null && writing==null && departures.Count==0 && !ownershipDirty && staged==null &&
+                mineInbox==null && skyInbox==null && move==null && (!disk || CurrentHead()==head);
+        }
+        internal void ListVessels(Dictionary<Guid,string> rows,bool local){
+            if(local){
+                foreach(var c in PublishedShips())if(ShipAvailable(c))rows[ObservationId(c)]=Plain(c.Name);
+            }else foreach(var f in fleet.Values)if(f.Cabin && !f.Travel && !f.Drilling && f.State==Clustercraft.CraftStatus.InFlight)
+                rows[f.Id]=Plain(f.Name);
+        }
+        internal void BeginAssignment(Assignment a,bool source){
+            giving=source;assignCrew=false;
+            var offer=new Move{Id=a.Id,Before=a.Before,World=a.World,Ship=a.Ship,FromHost=a.From==0,Accepted=true};
+            if(!AllowedMove(offer))throw new IOException("改派条件不满足，检查空闲平台、载具和归属。"+BlockReason(offer.Block));
+            move=offer;
+        }
+        internal void ForgetVisual(int world){
+            if(showingWorld==world)ClearDisplay();
+            displays.Remove(world);parked.Remove(world);
+            if(captureIndex!=null){captureIndex.Dispose();captureIndex=null;}
+            bases.Clear();cacheBytes=0;
+        }
+        internal byte[] TakeOwner(Assignment a){
+            var frame=AssignmentOffer(a.Id);
+            var result=ExportOwner();
+            if(assignCrew)a.SourceOffer=frame;
+            return result;
+        }
+        internal bool RestoreOwner(Assignment a){
+            if(!move.Importing){move.Body=a.Data;move.Importing=true;ImportOwner();return false;}
+            if(staged!=null){TickScene();return false;}
+            if(!FinishOwner())return false;
+            return true;
+        }
+        internal void CloseAssignment(bool committed){
+            if(committed){
+                replica.FourClosed[peerSeat]=durable.Id.ToString();
+                if(move!=null && !giving && move.World>=0)RefreshOwnerNetworks();
+            }
+            move=null;
+        }
+    }
+    private sealed partial class FourSession {
+        private Assignment change;
+        private Guid Epoch {get{return string.IsNullOrEmpty(Mark.Authority)?Guid.Empty:Guid.Parse(Mark.Authority);}}
+        internal bool Frozen {get{return blocked || waitingMatch || recovering || restoring;}}
+        internal bool InChange {get{return change!=null;}}
+        private string assignInfo;
+        private Vector2 assignOffset;
+        private int chosen=-1;
+        private string confirmKey;
+        private float confirmUntil;
+        private void Row(ref float y,int seat,string title,int id,Guid ship){
+            var ui=SteamLobby.Instance;
+            ui.SeatTag(seat,2,y+4,113);
+            ui.Caption(new Rect(123,y,203,36),title,0,14);
+            string key=id+"/"+ship+"/"+chosen;
+            bool armed=confirmKey==key && Time.realtimeSinceStartup<confirmUntil;
+            bool add=chosen==Size;
+            bool eligible=seat==0 && id>=0 && !Mark.FourHomes.Contains(id) && GroundCrew(ClusterManager.Instance.GetWorld(id))>0;
+            if(ui.KeyButton(new Rect(333,y,146,35),chosen<0?"等待选择":add?(!eligible?"不可增员":armed?"确认增员":"分给新玩家"):chosen==seat?"当前所有者":armed?"确认移交":"移交给 "+Player(chosen,6),chosen!=seat && chosen>=0 && (!add || eligible),true)){
+                if(!armed){confirmKey=key;confirmUntil=Time.realtimeSinceStartup+6;}
+                else{
+                    confirmKey=null;
+                    try{if(add)RequestAssignment(0,1,-3-id,Guid.Empty);else RequestAssignment(seat,chosen,id,ship);}
+                    catch(Exception e){assignInfo=e.Message;}
+                }
+            }
+            y+=39;
+        }
+        internal void AssignPanel(){
+            var ui=SteamLobby.Instance;
+            if(change!=null){
+                if(change.World< -2){ui.Caption(new Rect(23,125,493,90),"正在为新玩家生成 W"+(-3-change.World)+" 的独立存档，请保持暂停…",0,16);return;}
+                if(change.World==-2){ui.Caption(new Rect(23,125,493,90),"正在写入全员共同安全档，请保持暂停…",0,16);return;}
+                ui.Caption(new Rect(21,124,493,118),Player(change.From,8)+" → "+Player(change.To,8)+"    "+(change.World>=0?"W"+change.World:"在轨太空舱")+
+                    "\n"+new[]{"","正在核对全员存档","离站存档与发送","正在恢复人员和库存","确认全员归属","完成"}[change.Phase]+"\n请保持暂停，等待全员完成。",0,16);return;
+            }
+            ui.Caption(new Rect(22,99,496,69),assignInfo??"全员暂停，等交割结束。先选接收人，再选要移交的星球或火箭。人员和物资一同移交。可交出最后一颗星球，保留席位。",0,14);
+            if(me!=0 || !FourActive){ui.Caption(new Rect(21,204,495,60),"全员在线后，由房主发起改派。完成后请读取新档并重连。",0,15);return;}
+            ui.Caption(new Rect(22,178,95,33),"接收人",0,15);
+            for(int i=0;i<Size;i++)if(ui.KeyButton(new Rect(121+i*99,178,96,33),Player(i,6),true,chosen==i)){chosen=i;confirmKey=null;}
+            if(Size<4 && ui.KeyButton(new Rect(121+Size*99,178,96,33),"+ 新玩家",true,chosen==Size)){chosen=Size;confirmKey=null;assignInfo="仅可分配房主有复制人的附属星球。完成后请全员读入增员档，并将新席位文件发给好友。";}
+            var all=new Dictionary<Guid,string>[4];int count=0;
+            for(int i=0;i<Size;i++){
+                all[i]=new Dictionary<Guid,string>();
+                (i==0?Codec:lanes[i]).ListVessels(all[i],i==0);
+                count+=Published(Mark,i).Length+all[i].Count;
+            }
+            assignOffset=GUI.BeginScrollView(new Rect(17,225,510,252),assignOffset,new Rect(0,0,480,40*count));
+            float y=0;
+            for(int i=0;i<Size;i++){
+                foreach(int id in Published(Mark,i))Row(ref y,i,"W"+id+"   "+ClusterManager.Instance.GetWorld(id).GetProperName(),id,Guid.Empty);
+                foreach(var v in all[i])Row(ref y,i,v.Value,-1,v.Key);
+            }
+            GUI.EndScrollView();
+        }
+        private readonly bool[] assignReady=new bool[4];
+        private bool ReadyForAssignment(){
+            bool draining=Codec.FourStaged && !damaged && !ownershipPending && clashes.Count==0 && committing==null &&
+                Enumerable.Range(0,Size).All(i=>i==me || (Online(i) && confirmed[i]));
+            return SpeedControlScreen.Instance.IsPaused && (draining || (CanRotate && Game.Instance.CanSave())) && activeSave==null &&
+                !Mark.ImpactPlaying && Mark.StoryPlaying==0 && Mark.PendingMine==null && Mark.FourPending.Count==0 &&
+                lanes.All(link=>link==null || link.IdleLane(false));
+        }
+        private void RequestAssignment(int source,int dest,int world,Guid ship){
+            if(me!=0 || change!=null || Frozen)throw new IOException("请房主先完成当前交接");
+            for(int i=1;i<Size;i++)if(!Online(i) || !assignReady[i] || Time.realtimeSinceStartup-links[i].Contact>5)
+                throw new IOException("等待 "+Player(i)+" 暂停并完成订阅和交割，请稍后再试");
+            var a=new Assignment{Id=Guid.NewGuid(),Before=Epoch,World=world,Ship=ship,From=source,To=dest,Phase=1};
+            StartAssignment(a);
+        }
+        private PairRoom Participant(Assignment a){return a.World<=-2?null:me==a.From?lanes[a.To]:me==a.To?lanes[a.From]:null;}
+        private void StartAssignment(Assignment a){
+            if(a.Id==Guid.Empty || a.Before!=Epoch || a.From==a.To || a.From<0 || a.From>=Size || a.To<0 || a.To>=Size ||
+               (a.World< -2?!CanEnroll(a):a.World==-2?(a.Ship!=Guid.Empty || a.From!=0 || a.To!=1):a.Ship==Guid.Empty?SeatOf(Mark,a.World)!=a.From:a.World!=-1))
+                throw new IOException("归属不符或改派目标无效");
+            bool finishing=me!=0 && Codec.FourStaged && !damaged && !ownershipPending && committing==null;
+            if(!SpeedControlScreen.Instance.IsPaused || (!finishing && (!CanRotate || !Game.Instance.CanSave())) || activeSave!=null ||
+                Mark.ImpactPlaying || Mark.StoryPlaying>0 || Mark.PendingMine!=null || Mark.FourPending.Count!=0 ||
+                lanes.Any(link=>link!=null && !link.IdleLane()))throw new IOException(Player(me)+" 请先暂停，等待全员订阅和交割完成");
+            var p=Participant(a);
+            if(p!=null && me==a.To)a.TargetOffer=p.AssignmentOffer(a.Id);
+            if(p!=null)p.BeginAssignment(a,me==a.From);
+            change=a;a.Last=Time.realtimeSinceStartup;Debug.Log("[Galaxy Four] prepared assignment "+a.Id);
+        }
+        private void WriteChange(BinaryWriter w){
+            var a=change;w.Write(a.Id.ToByteArray());w.Write(a.Local);
+            WriteOffer(w,me==a.From?a.SourceOffer:me==a.To?a.TargetOffer:null);
+            bool sending=me==a.From && a.Local==2 && a.Sent<a.Data.Length;
+            w.Write(sending);if(sending)a.Emit(w);
+        }
+        private static void WriteOffer(BinaryWriter w,byte[] frame){
+            w.Write(frame==null?0:frame.Length);if(frame!=null)w.Write(frame);
+        }
+        private static void AddOffer(BinaryReader r,Assignment a,int seat){
+            int n=r.ReadInt32();if(n==0)return;
+            if(n<80 || n>PairProtocol.KnowledgeLimit || (seat!=a.From && seat!=a.To))throw new IOException("改派知识来源异常");
+            var data=r.ReadBytes(n);var old=seat==a.From?a.SourceOffer:a.TargetOffer;
+            if(data.Length!=n || new Guid(data.Take(16).ToArray())!=a.Id || (old!=null && !data.SequenceEqual(old)))
+                throw new IOException("改派知识版本不符");
+            if(seat==a.From)a.SourceOffer=data;else a.TargetOffer=data;
+        }
+        private void ReadVote(BinaryReader r,int seat){
+            var a=change;int previous=a.Votes[seat];
+            if(new Guid(r.ReadBytes(16))!=a.Id)throw new IOException("改派编号不匹配");
+            int n=r.ReadInt32();
+            if(n<previous || n>4 || n>a.Phase || n==2 && seat==a.To || n==3 && seat!=a.To)
+                throw new IOException("改派保存次序不符");
+            a.Votes[seat]=n;AddOffer(r,a,seat);
+            if(r.ReadBoolean()){
+                if(seat!=a.From || a.Phase!=2 || n!=2)throw new IOException("移交来源不符");
+                a.Receive(r);a.Last=Time.realtimeSinceStartup;
+            }
+            if(r.BaseStream.Position!=r.BaseStream.Length)throw new IOException("未知改派信息");
+        }
+        private void WriteOrder(BinaryWriter w,int seat){
+            var a=change;a.Header(w);w.Write(a.Phase);
+            WriteOffer(w,seat==a.To?a.SourceOffer:seat==a.From?a.TargetOffer:null);
+            bool sending=seat==a.To && a.Phase==3 && a.Sent<a.Data.Length;
+            w.Write(sending);if(sending){a.Emit(w);a.Last=Time.realtimeSinceStartup;}
+            if(a.Phase==5)a.Votes[seat]=5;
+        }
+        private void ReadOrder(BinaryReader r){
+            var a=new Assignment{Id=new Guid(r.ReadBytes(16)),Before=new Guid(r.ReadBytes(16)),Ship=new Guid(r.ReadBytes(16)),
+                World=r.ReadInt32(),From=r.ReadInt32(),To=r.ReadInt32(),Phase=r.ReadInt32()};
+            if(change==null && a.Phase==1)StartAssignment(a);
+            var current=change;
+            if(current==null || current.Id!=a.Id || current.Before!=a.Before || current.Ship!=a.Ship || current.From!=a.From ||
+                current.To!=a.To || current.World!=a.World || a.Phase<current.Phase || a.Phase>5)throw new IOException("改派指令不匹配");
+            if(current.Phase!=a.Phase)next=0;
+            current.Phase=a.Phase;current.Last=Time.realtimeSinceStartup;
+            AddOffer(r,current,me==a.To?a.From:me==a.From?a.To:-1);
+            if(r.ReadBoolean()){
+                if(me!=a.To || a.Phase!=3)throw new IOException("移交目标不符");
+                current.Receive(r);
+            }
+            if(r.BaseStream.Position!=r.BaseStream.Length)throw new IOException("未知改派回执");
+        }
+        private void SaveAssignment(Assignment a){
+            int id=a.World;
+            if(id>=0){
+                int k=Array.IndexOf(Mark.FourHomes,id);
+                if(k>=0)Mark.FourRulers[k]=a.To;
+                else Mark.FourOwners[id]=a.To;
+                Mark.OfflineClaims=Mark.FourOwners.Where(e=>e.Value==me).Select(e=>e.Key).ToArray();
+                Mark.PeerClaims=Mark.FourOwners.Where(e=>e.Value!=me).Select(e=>e.Key).ToArray();
+                if(me==a.From){
+                    Mark.OwnerBuildings.Remove(id);
+                    if(Mark.LocalStories!=null)Mark.LocalStories.Remove(id);
+                    if(Mark.OfferedStories!=null)Mark.OfferedStories.Remove(id);
+                }
+                if(me==a.To){
+                    ClusterManager.Instance.GetWorld(id).SetDiscovered(true);
+                    if(Mark.PublicStories!=null && Mark.PublicStories.ContainsKey(id)){
+                        if(Mark.LocalStories==null)Mark.LocalStories=new Dictionary<int,int>();
+                        Mark.LocalStories[id]=Mark.PublicStories[id];
+                    }
+                }
+                if(me==a.From && ClusterManager.Instance.activeWorldId==id){
+                    int[] remaining=Published(Mark,me);
+                    if(remaining.Length>0)ClusterManager.Instance.SetActiveWorld(remaining[0]);
+                    else CancelCarriedTool.Prefix(id);
+                }
+                RefreshSubscriptions();
+            }
+            var participant=Participant(a);
+            if(participant!=null && a.SourceOffer!=null)participant.AssignmentCredit(a.Id,me==a.From?a.TargetOffer:a.SourceOffer);
+            foreach(var lane in lanes)if(lane!=null)lane.CloseAssignment(true);
+            Mark.Authority=a.Id.ToString();
+            a.File=Checkpoint("Assigned-"+a.Id.ToString("N").Substring(0,8));
+            Archive(After(a.Id),a.World>=0?"星球改派后":"火箭改派后",a.File);
+            Debug.Log("[Galaxy Four] assigned "+a.Id+" P"+(a.From+1)+" to P"+(a.To+1)+" W"+id+" "+a.File);
+        }
+        private static bool CanWriteGroup(){
+            // The mod has already locked player saves. Query only the native barrier.
+            bool previous=internalSave;
+            try{internalSave=true;return Game.Instance.CanSave();}
+            finally{internalSave=previous;}
+        }
+        private void TickChange(){
+            var a=change;
+            if(!SpeedControlScreen.Instance.IsPaused || Time.realtimeSinceStartup-a.Last>100)
+                throw new IOException("改派已超时或暂停解除。请全员核对同一轮改派前存档");
+            if(a.Local==0 && Codec.FourStaged)return;
+            if(a.Local==0 && (!CanRotate || !CanWriteGroup() || activeSave!=null ||
+                lanes.Any(l=>l!=null && a.World==-2 && !l.IdleLane())))throw new IOException("共同保存期间交割状态变化，请等待后重试");
+            if(a.Local==0){
+                var pre=Checkpoint((a.World==-2?"Group-":"BeforeAssignment-")+a.Id.ToString("N").Substring(0,8));
+                Archive(a.Id,a.World==-2?"共同存档":a.World< -2?"增员前":a.World>=0?"星球改派前":"火箭改派前",pre);
+                if(a.World!=-2)Atomic(Guard,"P",a.Id.ToString("N"),Branch);
+                Debug.Log("[Galaxy Four] before assignment "+a.Id+" "+pre);
+                a.Local=1;
+            }
+            // Persist passive ownership maps before the receiver may create people.
+            // Every seat stays under the pending guard until all receipts exist.
+            if(a.Phase==2 && a.World>=-1 && me!=a.From && me!=a.To && a.Local==1){
+                a.Modified=true;Codec.ForgetVisual(a.World);SaveAssignment(a);a.Local=2;
+            }
+            if(a.Phase==2 && me==a.From && a.Local==1){
+                if(!a.Modified){
+                    a.Modified=true;Codec.ForgetVisual(a.World);
+                    a.Data=Participant(a).TakeOwner(a);a.Hash=PairRoom.OwnerHash(a.Data);
+                    a.Retired=Time.realtimeSinceStartup+.5f;return;
+                }
+                if(Time.realtimeSinceStartup<a.Retired)return;
+                SaveAssignment(a);a.Local=2;
+            }
+            if(a.Phase==3 && me==a.To && a.Local==1 && a.Data!=null && a.Read==a.Data.Length){
+                if(!a.Started){a.Started=true;a.Modified=true;Codec.ForgetVisual(a.World);}
+                if(Participant(a).RestoreOwner(a)){SaveAssignment(a);a.Local=3;}
+            }
+            if(a.Phase==4 && a.Local!=4){
+                if(a.World< -2){a.Modified=true;a.File=StageEnroll(a);}
+                else if(a.Local<2)throw new IOException("缺少改派预存档");
+                if(a.File==null)throw new IOException("改派保存不完整");
+                a.Local=4;
+            }
+            if(me==0){
+                a.Votes[0]=a.Local;
+                int next=a.Phase;
+                if(a.Phase==1 && a.Votes.Take(Size).All(v=>v==1))next=a.World==-2?5:a.World< -2?4:2;
+                if(a.Phase==2 && Enumerable.Range(0,Size).All(i=>i==a.To || a.Votes[i]==2) && a.Data!=null && (a.From==0 || a.Read==a.Data.Length))next=3;
+                if(a.Phase==3 && a.Votes[a.To]==3)next=4;
+                if(a.Phase==4 && a.Votes.Take(Size).All(v=>v==4))next=5;
+                if(next!=a.Phase){a.Phase=next;a.Last=Time.realtimeSinceStartup;}
+                if(a.Phase==5){
+                    if(a.Votes.Take(Size).Skip(1).Any(v=>v!=5))return;
+                    if(a.CloseAfter==0)a.CloseAfter=Time.realtimeSinceStartup+1;
+                    if(Time.realtimeSinceStartup<a.CloseAfter)return;
+                }
+            }
+            if(a.Phase!=5){next=0;return;}
+            if(a.World==-2){
+                change=null;TrimGroups();
+                Show("共同安全档已保存 "+a.Id.ToString("N").Substring(0,8));return;
+            }
+            if(a.World< -2){ReleaseEnroll(a);return;}
+            Atomic(Guard,"A",Branch,Epoch.ToString("N"));TrimGroups();
+            if(a.SourceOffer!=null && Participant(a)!=null)Participant(a).ShowCredit();
+            a.Finished=true;
+            string message="改派完成，各自保存后重建房间。已写入 "+Path.GetFileName(a.File);
+            SteamLobby.Instance.FourFailure(message);
+            assignInfo=message;Show(message);Remember(a.File);
+        }
+    }
+ }
+}

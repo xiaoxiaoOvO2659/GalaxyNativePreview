@@ -1,0 +1,971 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+using Newtonsoft.Json;
+using HarmonyLib;
+
+namespace GalaxyCoop.Native
+{
+    public sealed partial class NativeMod
+    {
+        // An owner can store a material that has not been discovered locally.
+        // The normal on-load filter cleanup would eject that stack on the subscriber.
+        [HarmonyPatch(typeof(TreeFilterable),"RemoveIncorrectAcceptedTags")]
+        private static class PreserveRemoteFilters
+        {
+            private static bool Prefix(TreeFilterable __instance)
+            {
+                if(SaveGame.Instance==null || SaveLoader.Instance==null || ClusterManager.Instance==null)return true;
+                var marker=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+                Guid peer;
+                if(marker==null || !marker.Crewless || !Guid.TryParse(marker.Peer,out peer))return true;
+                var home=ClusterManager.Instance.GetStartWorld();
+                int cell=Grid.PosToCell(__instance.gameObject);
+                if(home==null || (marker.FourHomes==null && marker.Planet==home.id) || !Grid.IsValidCell(cell))
+                    return true;
+                var local=SaveLoader.Instance.GameInfo.colonyGuid;
+                var link=new PairBinding{Local=local,Peer=peer,Host=local.ToByteArray()[14]==home.id};
+                return !link.IsCrewless(Grid.WorldIdx[cell]);
+            }
+        }
+
+        private sealed partial class PairRoom
+        {
+            // This section is independent of KSerialization. Peer bytes are never
+            // deserialized as game classes and instance IDs are always local.
+            private sealed class StackView
+            {
+                public string Tag;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public Special Extra;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public SpecialUnit Unit;
+                public float Mass, Temp, Rot=-1, Incubation=-1;
+                public SimHashes Element;
+                public byte Disease=255;
+                public int Count;
+            }
+
+            private sealed class SceneEntry
+            {
+                internal SceneEntry WithoutStock(){
+                    if(Device==null || Device.Stores==null || Device.Stores.Length==0 || IsSite(this))return this;
+                    var copy=(SceneEntry)MemberwiseClone();copy.Device=Device.WithoutStock();return copy;
+                }
+                public string Kind, Tag;
+                public int Cell, Rotation;
+                public float X, Y, Value = -1f, Temp;
+                public string[] Materials;
+                public StackView[] Items;
+                public Equipment Device;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public DigState Dig;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public PendingOrder Pending;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public int? Links;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public ParkedView Parked;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public int? TowerHeight;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public DisplayPose Pose;
+                public float?[] Life;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public VineLink Vine;
+                [JsonIgnore] public SceneEntry VineParent;
+                public string[] Mutations;
+                public int AnimalId;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public CabinSettings Cabin;
+                public Dictionary<string,float> EggWeights;
+                [JsonIgnore] public GameObject Local;
+            }
+
+            private sealed class VineLink {
+                public int X,Y,Depth,Shape;
+                public bool Left;
+            }
+            // A vine segment has no independent lifecycle. Store the adjacent
+            // parent as a relative offset so the link also survives relocation.
+            private static VineLink VineParentOf(GameObject obj){
+                var branch=obj.GetSMI<VineBranch.Instance>();
+                var mother=branch==null || branch.Mother==null?null:branch.Mother.GetSMI<VineMother.Instance>();
+                if(mother==null)return null;
+                for(int side=0;side<2;side++){
+                    var parent=branch.Mother;
+                    var child=side==0?mother.LeftBranch:mother.RightBranch;
+                    for(int d=1;child!=null && d<=VineMotherConfig.MAX_BRANCH_NETWORK_COUNT;d++){
+                        if(child==obj){
+                            var a=Grid.PosToXY(parent.transform.position);var b=Grid.PosToXY(obj.transform.position);
+                            return new VineLink{X=a.x-b.x,Y=a.y-b.y,Depth=d,Shape=(int)branch.MyShape,Left=side==0};
+                        }
+                        parent=child;
+                        var link=parent.GetSMI<VineBranch.Instance>();
+                        child=link==null?null:link.Branch;
+                    }
+                }
+                return null;
+            }
+            private static void AttachVine(SceneEntry entry,GameObject obj){
+                var child=obj.GetSMI<VineBranch.Instance>();
+                var parent=entry.VineParent.Local;
+                if(entry.Vine.Depth==1){
+                    var mother=parent.GetSMI<VineMother.Instance>();
+                    child.SetupRootInformation(mother);
+                    if(entry.Vine.Left)mother.sm.LeftBranch.Set(obj,mother);
+                    else mother.sm.RightBranch.Set(obj,mother);
+                }else{
+                    var root=parent.GetSMI<VineBranch.Instance>();
+                    child.SetupRootInformation(root);
+                    root.sm.Branch.Set(obj,root);
+                }
+                child.sm.BranchShape.Set(entry.Vine.Shape,child);
+            }
+            private List<SceneEntry> staged;
+            private readonly Dictionary<int,Dictionary<int,GameObject>> animalsByWorld=new Dictionary<int,Dictionary<int,GameObject>>();
+            private Dictionary<int,GameObject> animals;
+            private int stage,stageCursor;
+            private float stageAt;
+            private static bool Buildable(BuildingDef def)
+            {
+                // Native ruins have complete prefabs and can be deconstructed, but
+                // their definitions are intentionally absent from the player's menu.
+                if(def==null)return false;
+                if(!def.ShowInBuildMenu)return (def.PrefabID==TilePOIConfig.ID || def.PrefabID==POIDoorInternalConfig.ID) &&
+                    def.BuildingComplete!=null && def.BuildingComplete.GetComponent<Deconstructable>()!=null;
+                if(supportedDefs.Contains(def))return true;
+                bool ok=def.BuildingComplete != null &&
+                    def.BuildingUnderConstruction != null && def.BuildingComplete.GetComponent<Deconstructable>() != null &&
+                    def.BuildingComplete.GetComponent<Telepad>() == null && def.BuildingComplete.GetComponent<RocketModuleCluster>()==null &&
+                    !def.PrefabID.StartsWith("Rocket",StringComparison.Ordinal);
+                if(ok)supportedDefs.Add(def);
+                return ok;
+            }
+            private static readonly HashSet<BuildingDef> supportedDefs=new HashSet<BuildingDef>();
+
+            private static string LifeKind(GameObject obj)
+            {
+                if (obj == null || obj.GetComponent<MinionIdentity>() != null || obj.GetComponent<Building>() != null)
+                    return null;
+                if (obj.GetComponent<CreatureBrain>() != null) return "animal";
+                if (obj.GetComponent<Uprootable>() != null) return "plant";
+                return null;
+            }
+
+            private static bool IsItem(GameObject obj)
+            {
+                if (obj == null || obj.GetComponent<Pickupable>() == null || obj.GetComponent<MinionIdentity>() != null ||
+                    obj.GetComponent<MinionAssignablesProxy>() != null || obj.GetComponent<Storage>() != null ||
+                    obj.GetComponent<Building>() != null || LifeKind(obj) != null) return false;
+                var primary = obj.GetComponent<PrimaryElement>();
+                return primary != null && primary.Element != null && primary.Element.IsSolid;
+            }
+
+            private static StackView StackOf(GameObject obj)
+            {
+                if(obj==null || obj.GetComponent<MinionIdentity>()!=null || obj.GetComponent<Building>()!=null || LifeKind(obj)!=null)return null;
+                var p=obj.GetComponent<PrimaryElement>();
+                if(p==null || p.Element==null || p.Mass<=0 || (!IsItem(obj) && !p.Element.IsLiquid && !p.Element.IsGas))return null;
+                var rot=obj.GetSMI<Rottable.Instance>();
+                var hatch=Db.Get().Amounts.Incubation.Lookup(obj);
+                return new StackView { Tag = p.Element.IsSolid?obj.GetComponent<KPrefabID>().PrefabTag.Name:null,
+                    Mass=p.Mass, Temp=p.Temperature, Element=p.ElementID, Disease=p.DiseaseIdx, Count=p.DiseaseCount,
+                    Incubation=hatch==null?-1:hatch.value,
+                    Rot=rot==null?-1:rot.RotValue };
+            }
+
+            // Some loaded scenes contain a second DoorComplete at the exact same
+            // anchor. Only the door occupying the native building layer publishes.
+            private static bool ShadowDoor(GameObject obj,BuildingComplete building,int cell)
+            {
+                if(!Grid.IsValidCell(cell))return false;
+                var current=Grid.Objects[cell,(int)building.Def.ObjectLayer];
+                return current!=null && current!=obj && obj.GetComponent<Door>()!=null &&
+                    current.GetComponent<Door>()!=null && Grid.PosToCell(current)==cell;
+            }
+            internal static int BuildingLayer(BuildingDef def){
+                if(def==null)return Structures;
+                var layer=def.ObjectLayer;
+                if((layer>=ObjectLayer.GasConduit && layer<=ObjectLayer.SolidConduitConnection) ||
+                   (layer>=ObjectLayer.Wire && layer<=ObjectLayer.TravelTubeConnection))return Networks;
+                return Structures;
+            }
+            private static int LayerOf(SceneEntry entry){
+                if(entry.Kind=="item")return Goods;
+                if(entry.Kind=="animal" || entry.Kind=="plant")return Life;
+                if(entry.Kind=="building")return BuildingLayer(DefFor(entry.Tag));
+                return Structures;
+            }
+            private static List<SceneEntry> ReadScene(WorldContainer world,bool preview=false,bool indexOnly=false,CaptureIndex index=null,bool transferring=false)
+            {
+                return ReadLayers(world,preview,indexOnly,index,transferring,Everything);
+            }
+            private static List<SceneEntry> ReadLayers(WorldContainer world,bool preview,bool indexOnly,CaptureIndex index,bool transferring,int layers,HashSet<int> cells=null)
+            {
+                var result = new List<SceneEntry>();
+                var riding=new HashSet<GameObject>();
+                var candidates=cells!=null?CellRoots(cells,layers):index==null?SaveLoader.Instance.saveManager.GetLists().Values.SelectMany(list=>list):index.Collect(world,result,indexOnly,layers);
+                foreach(var root in candidates)
+                {
+                    if(index==null && (root==null || !root.gameObject.activeInHierarchy || !BelongsTo(root,world)))continue;
+                    var obj = root.gameObject;
+                    var pos = obj.transform.position;
+                    int cell = Grid.PosToCell(obj);
+                    if (!Grid.IsValidCell(cell) || Grid.WorldIdx[cell] != world.id || (cells!=null && !cells.Contains(cell))) continue;
+                    var entry = new SceneEntry { Local=obj, Cell=cell, Tag=obj.GetComponent<KPrefabID>().PrefabTag.Name,
+                        X=pos.x,Y=pos.y };
+                    var building = obj.GetComponent<BuildingComplete>();
+                    var plan=obj.GetComponent<BuildingUnderConstruction>();
+                    if(layers!=Everything){
+                        var def=plan!=null?plan.Def:building!=null?building.Def:null;
+                        if(def!=null && (layers&BuildingLayer(def))==0){
+                            if((layers&Goods)!=0 && obj.GetComponent<SolidConduit>()!=null){
+                                var carried=RailItem(cell);if(carried!=null)riding.Add(carried.gameObject);
+                            }
+                            continue;
+                        }
+                        if(def==null && (layers&(Life|Goods))==0)continue;
+                    }
+                    if(plan!=null){
+                        var task=obj.GetComponent<Constructable>();
+                        if(task==null || !Buildable(plan.Def)){
+                            if(world.IsModuleInterior)throw new InvalidDataException("不支持的舱内蓝图 "+entry.Tag);
+                            continue;
+                        }
+                        entry.Kind="building";entry.Tag=plan.Def.PrefabID;entry.Rotation=(int)plan.Orientation;
+                        entry.Materials=task.SelectedElementsTags.Select(t=>t.Name).ToArray();
+                        entry.Cabin=indexOnly?new CabinSettings{Planned=true}:CaptureSettings(obj,cell,true);
+                        entry.Cabin.Replacement=task.IsReplacementTile;
+                        if(!indexOnly){
+                            entry.Device=CaptureEquipment(obj,cell);
+                            if(transferring || (world.IsModuleInterior && !preview))entry.Device.Stores=CabinStores(obj);
+                        }
+                    }
+                    else
+                    if (building != null)
+                    {
+                        if (!Buildable(building.Def) && !(world.IsModuleInterior && CabinBuildable(building.Def))) continue;
+                        if(!indexOnly && ShadowDoor(obj,building,cell))continue;
+                        var decon = obj.GetComponent<Deconstructable>();
+                        if (decon == null) continue;
+                        entry.Kind = "building";
+                        entry.Tag = building.Def.PrefabID;
+                        entry.Rotation = (int)building.Orientation;
+                        var primary = obj.GetComponent<PrimaryElement>();
+                        entry.Temp = primary.Temperature;
+                        var mats = decon.constructionElements;
+                        entry.Materials = mats == null || mats.Length == 0 ? new[]{primary.Element.tag.Name} :
+                            mats.Length==1?new[]{mats[0].Name}:mats.Select(m=>m.Name).ToArray();
+                        if(!indexOnly)entry.Device=CaptureEquipment(obj,cell,building.Def);
+                        if(!indexOnly && !transferring && !world.IsModuleInterior){
+                            entry.Pending=ReadPending(obj,false);
+                            if(!PassiveStructure(building.Def))entry.Device.Panel=CapturePanel(obj);
+                            int mask=CabinConnections(obj,cell,-1,true);
+                            if(mask>=0)entry.Links=mask;
+                            var pad=obj.GetComponent<LaunchPad>();
+                            if(pad!=null){
+                                entry.Parked=ReadParked(pad,world);
+                                entry.TowerHeight=Mathf.Clamp(pad.maxTowerHeight,0,128);
+                            }
+                        }
+                        if(obj.GetComponent<SolidConduit>()!=null){
+                            var cargo=RailItem(cell);
+                            if(cargo!=null){
+                                riding.Add(cargo.gameObject);
+                                if(!indexOnly)entry.Device.Rail=(world.IsModuleInterior || transferring) && !preview
+                                    ?CabinStack(cargo.gameObject):StackOf(cargo.gameObject);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        entry.Kind = LifeKind(obj);
+                        if((layers&(entry.Kind==null?Goods:Life))==0)continue;
+                        if(entry.Kind=="animal" && obj.HasTag(GameTags.Stored)){
+                            var stored=obj.GetComponent<Pickupable>();
+                            if(stored!=null && stored.storage!=null && stored.storage.gameObject.GetDef<GravitasCreatureManipulator.Def>()!=null)
+                                continue; // carried once in the site's native storage
+                        }
+                        if (entry.Kind != null)
+                        {
+                            if(entry.Tag==VineBranchConfig.ID)entry.Vine=VineParentOf(obj);
+                            if(indexOnly){
+                                var plant=obj.GetComponent<MutantPlant>();
+                                if(plant!=null && plant.MutationIDs!=null)entry.Mutations=plant.MutationIDs.ToArray();
+                                result.Add(entry);
+                                continue;
+                            }
+                            var amount = (entry.Kind=="animal" ? Db.Get().Amounts.Age : Db.Get().Amounts.Maturity).Lookup(obj);
+                            if (amount != null) entry.Value = amount.value;
+                            entry.Life=LifeValues(obj,null);
+                            if(entry.Kind=="animal"){
+                                entry.AnimalId=obj.GetInstanceID();
+                                var fertility=obj.GetSMI<FertilityMonitor.Instance>();
+                                if(fertility!=null && fertility.breedingChances!=null){
+                                    entry.EggWeights=new Dictionary<string,float>();
+                                    foreach(var chance in fertility.breedingChances)entry.EggWeights[chance.egg.Name]=chance.weight;
+                                }
+                            }
+                            var mutant=obj.GetComponent<MutantPlant>();
+                            if(mutant!=null && mutant.MutationIDs!=null)entry.Mutations=mutant.MutationIDs.ToArray();
+                        }
+                        else
+                        {
+                            var pickup = obj.GetComponent<Pickupable>();
+                            if (pickup == null || pickup.objectLayerListItem == null ||
+                                ((world.IsModuleInterior || transferring) && !preview && obj.HasTag(GameTags.Stored))) continue;
+                            // A meteor fragment can briefly be beyond the map while
+                            // PosToCell truncates its negative coordinate to cell zero.
+                            // Never send an off-grid loose item or move it on the owner.
+                            if(!world.IsModuleInterior && !(pos.x>=0 && pos.x<Grid.WidthInCells &&
+                                pos.y>=0 && pos.y<Grid.HeightInCells))continue;
+                            if((world.IsModuleInterior || transferring) && obj.GetComponent<Equippable>()!=null && obj.GetComponent<Equippable>().isEquipped)continue;
+                            var stack = (world.IsModuleInterior || transferring) && !preview?CabinStack(obj):StackOf(obj);
+                            if (stack == null || (stack.Tag==null && obj.GetComponent<SubstanceChunk>()==null)) continue;
+                            if(stack.Tag==null)entry.Tag="@"+(int)stack.Element;
+                            entry.Kind="item";
+                            if(!indexOnly && !world.IsModuleInterior)entry.Pending=ReadPending(obj,true);
+                            entry.Items=new[]{stack};
+                        }
+                    }
+                    if(world.IsModuleInterior || transferring){
+                        if(entry.Kind=="building" && plan==null && !indexOnly){
+                            entry.Cabin=CaptureSettings(obj,cell,false);
+                            if(!preview)entry.Device.Stores=CabinStores(obj);
+                        }
+                        if(entry.Kind=="plant" || entry.Kind=="animal")entry.Cabin=CaptureLife(obj);
+                    }
+                    if(!indexOnly && !transferring && (!world.IsModuleInterior || preview))
+                        entry.Pose=SampleDisplay(obj,entry.Kind,building,preview);
+                    if(index!=null)index.Remember(root,entry,building,indexOnly);
+                    result.Add(entry);
+                }
+                result.RemoveAll(e=>e.Kind=="item" && riding.Contains(e.Local));
+                if(!world.IsModuleInterior && (layers&Structures)!=0)CaptureDigs(world,result,cells);
+                return result;
+            }
+
+            private static byte[] EncodeScene(WorldContainer world,bool preview=false)
+            {
+                using (var stream=new MemoryStream())
+                {
+                    using(var text=new StreamWriter(stream))
+                    {
+                        new JsonSerializer().Serialize(text,ReadScene(world,preview));
+                    }
+                    return stream.ToArray();
+                }
+            }
+
+            private static GameObject Prefab(string name)
+            {
+                if (string.IsNullOrEmpty(name) || name.Length>160) throw new InvalidDataException("无效的物体类型");
+                return Assets.TryGetPrefab(new Tag(name));
+            }
+
+            private static readonly Dictionary<string,BuildingDef> buildingDefs=new Dictionary<string,BuildingDef>(StringComparer.Ordinal);
+            private static BuildingDef DefFor(string name)
+            {
+                if(string.IsNullOrEmpty(name))return null;
+                BuildingDef def;
+                if(!buildingDefs.TryGetValue(name,out def)){
+                    def=Assets.BuildingDefs.FirstOrDefault(d=>d.PrefabID==name);
+                    if(def!=null)buildingDefs.Add(name,def);
+                }
+                return def;
+            }
+            internal static void ClearDefinitions(){buildingDefs.Clear();supportedDefs.Clear();passiveDefs.Clear();}
+
+            private static bool InWorld(WorldContainer w,int cell)
+            {
+                return Grid.IsValidCell(cell) && Grid.WorldIdx[cell]==w.id;
+            }
+
+            private static List<SceneEntry> DecodeScene(WorldContainer world,BinaryReader reader,int dx=0,int dy=0,bool transferring=false)
+            {
+                int size=reader.ReadInt32();
+                if(size<2 || size>(transferring?OwnerStream.SceneLimit:world.IsModuleInterior?CabinLimit:SceneLimit) || size>reader.BaseStream.Length-reader.BaseStream.Position)
+                    throw new InvalidDataException("星球场景包长度错误");
+                List<SceneEntry> result;
+                // The handoff already owns an uncompressed planet buffer. Use a bounded
+                // read-only slice so the JSON reader cannot consume the following archive.
+                var parent=transferring?reader.BaseStream as MemoryStream:null;
+                var slice=parent==null?new MemoryStream(reader.ReadBytes(size),false):
+                    new MemoryStream(parent.GetBuffer(),checked((int)parent.Position),size,false);
+                if(parent!=null)parent.Position+=size;
+                using(var stream=slice){
+                    if(world.IsModuleInterior || transferring)result=ReadJsonRows(stream);
+                    else using(var packed=new BinaryReader(stream))result=ReadRows(packed,world.WorldSize.x*world.WorldSize.y);
+                }
+                if(result==null || result.Count>(world.IsModuleInterior?16:1)*world.WorldSize.x*world.WorldSize.y)
+                    throw new InvalidDataException("星球场景对象数量错误");
+                foreach(var e in result)
+                {
+                    if(e!=null && (dx!=0 || dy!=0)){
+                        e.X+=dx;e.Y+=dy;
+                        if(e.Cabin!=null && e.Cabin.Planter>=0)e.Cabin.Planter=checked(e.Cabin.Planter+dx+dy*Grid.WidthInCells);
+                        e.Cell=checked(e.Cell+dx+dy*Grid.WidthInCells);
+                    }
+                    if(world.IsModuleInterior && e!=null && InWorld(world,e.Cell) && (e.Kind=="item" || e.Kind=="building")){
+                        var xy=Grid.CellToXY(e.Cell);
+                        e.X=xy.x+0.5f;e.Y=xy.y+0.5f;
+                    }
+                    if(e==null || !InWorld(world,e.Cell) || !(e.X>=0 && e.X<Grid.WidthInCells && e.Y>=0 && e.Y<Grid.HeightInCells) ||
+                        Grid.PosToCell(new Vector3(e.X,e.Y,0))!=e.Cell)
+                        throw new InvalidDataException("场景位置越界 W"+world.id+(e==null?"":(" "+e.Tag+" cell="+e.Cell+" xy="+e.X+","+e.Y)));
+                    if(!world.IsModuleInterior && !transferring && e.Cabin!=null && !IsSite(e))throw new InvalidDataException("非舱内对象");
+                    ValidatePending(e);
+                    ValidatePose(e.Pose);
+                    if(e.Kind=="dig"){
+                        ValidateDig(world,e);
+                        continue;
+                    }
+                    if(e.Dig!=null)throw new InvalidDataException("工单对象类型不符");
+                    if((e.Links.HasValue || e.Parked!=null || e.TowerHeight.HasValue) &&
+                       (e.Kind!="building" || world.IsModuleInterior || transferring || e.Links<0 || e.Links>15))
+                        throw new InvalidDataException("订阅建筑附加数据无效");
+                    if(e.Kind=="building")
+                    {
+                        var def=DefFor(e.Tag);
+                        if(e.TowerHeight.HasValue && (e.TowerHeight<0 || e.TowerHeight>128 ||
+                            def==null || def.BuildingComplete==null || def.BuildingComplete.GetComponent<LaunchPad>()==null))
+                            throw new InvalidDataException("订阅发射塔信息无效");
+                        if(e.Parked!=null)CheckParked(e,def,world);
+                        if(IsSite(e))ValidateSite(e,def);
+                        if((!Buildable(def) && !(world.IsModuleInterior && CabinBuildable(def))) || e.Materials==null || e.Materials.Length==0 || e.Materials.Length>16 ||
+                            !Enum.IsDefined(typeof(Orientation),(Orientation)e.Rotation) || !(e.Temp>=0 && e.Temp<=10000) ||
+                            e.Materials.Any(m=>string.IsNullOrEmpty(m) || m.Length>160 || Assets.TryGetPrefab(new Tag(m))==null))
+                            throw new InvalidDataException("无效的建筑或建材 "+e.Tag);
+                        def.RunOnArea(e.Cell,(Orientation)e.Rotation,c=>{
+                            if(!InWorld(world,c))throw new InvalidDataException("建筑跨越星球边界");
+                        });
+                        var d=e.Device;
+                        if(d==null || d.Stores==null || d.Stores.Length>64 || !(d.Progress>=-1 && d.Progress<1e9f))
+                            throw new InvalidDataException("机器状态错误");
+                        CheckBuildingState(e.Tag,d);
+                        foreach(var group in d.Stores){
+                            if(group==null)throw new InvalidDataException("缺少库存");
+                            foreach(var item in group)ValidateCargoStack(item,world.IsModuleInterior || transferring);
+                        }
+                        if(d.Rail!=null)ValidateCargoStack(d.Rail,world.IsModuleInterior || transferring);
+                        if(d.Pipe!=null){ValidateStack(d.Pipe);if(d.Pipe.Tag!=null)throw new InvalidDataException("管道内容错误");}
+                    }
+                    else if(e.Kind=="item")
+                    {
+                        if(e.Items==null || e.Items.Length!=1 || e.Items[0]==null || (e.Items[0].Tag??("@"+(int)e.Items[0].Element))!=e.Tag)
+                            throw new InvalidDataException("无效散落物");
+                    }
+                    else if((e.Kind!="animal" && e.Kind!="plant") || LifeKind(Prefab(e.Tag))!=e.Kind ||
+                        !(e.Value>=-1 && e.Value<1e9f) || e.Items!=null)
+                        throw new InvalidDataException("无效生物 "+e.Tag);
+                    if(e.Items!=null)foreach(var stack in e.Items)ValidateCargoStack(stack,world.IsModuleInterior || transferring);
+                    if(e.Kind=="item" && e.Items[0].Extra==null && e.Items[0].Tag!=null && (string.IsNullOrEmpty(e.Tag) || e.Items[0].Element!=Prefab(e.Tag).GetComponent<PrimaryElement>().ElementID))
+                        throw new InvalidDataException("物品与材质不匹配");
+                    if(e.Life!=null && (e.Life.Length!=12 || e.Life.Any(v=>v.HasValue && !(Math.Abs(v.Value)<1e12f))))
+                        throw new InvalidDataException("生物数值错误");
+                    if(e.EggWeights!=null && (e.EggWeights.Count>128 || e.EggWeights.Values.Any(v=>!(v>=0 && v<=100))))
+                        throw new InvalidDataException("繁殖权重错误");
+                    if(e.Mutations!=null && (e.Mutations.Length>16 || e.Mutations.Any(id=>!Db.Get().PlantMutations.resources.Any(m=>m.Id==id))))
+                        throw new InvalidDataException("植物突变错误");
+                }
+                return result;
+            }
+
+            // Do not allocate a concatenated string for every object on both sides of the lookup.
+            private struct SceneKey : IEquatable<SceneKey>
+            {
+                internal int Cell;
+                internal string Kind,Tag;
+                public bool Equals(SceneKey other){return Cell==other.Cell && Kind==other.Kind && Tag==other.Tag;}
+                public override bool Equals(object other){return other is SceneKey && Equals((SceneKey)other);}
+                public override int GetHashCode(){return unchecked(Cell*397 ^ Tag.GetHashCode());}
+            }
+            private static SceneKey Key(SceneEntry e)
+            {
+                return new SceneKey{Kind=e.Kind,Tag=e.Tag,Cell=e.Kind=="animal"?0:e.Cell};
+            }
+
+            private static bool Compatible(SceneEntry a,SceneEntry b)
+            {
+                if(a.Vine!=null && (b.Vine==null || b.Vine.X!=a.Vine.X || b.Vine.Y!=a.Vine.Y ||
+                    a.Vine.Depth!=b.Vine.Depth || a.Vine.Left!=b.Vine.Left))return false;
+                if(IsSite(a) || IsSite(b))return IsSite(a) && IsSite(b) && SameSite(a,b);
+                if(a.Kind=="plant")return (a.Mutations??new string[0]).SequenceEqual(b.Mutations??new string[0]);
+                return a.Kind!="building" || (a.Rotation==b.Rotation && a.Materials.SequenceEqual(b.Materials));
+            }
+
+            private int stagedLayers=Everything;
+            private void StageScene(List<SceneEntry> rows){StageLayers(rows,Everything);}
+            private void StageLayers(List<SceneEntry> rows,int layers,HashSet<int> cells=null)
+            {
+                if(staged!=null)throw new InvalidOperationException("上次星球更新仍未完成");
+                if(!animalsByWorld.TryGetValue(destination.id,out animals))
+                    animalsByWorld.Add(destination.id,animals=new Dictionary<int,GameObject>());
+                stagedLayers=layers;
+                bool removing=false;
+                patching=cells!=null;
+                var old=ReadLayers(destination,false,true,patching?null:captureIndex,false,layers,cells).Where(e=>(LayerOf(e)&layers)!=0).ToLookup(Key);
+                var retained=new HashSet<int>();
+                if(rows.Any(x=>x.Tag==VineBranchConfig.ID)){
+                    var plants=rows.Where(x=>x.Kind=="plant").ToLookup(x=>x.Cell);
+                    rows=rows.OrderBy(x=>x.Vine==null?0:x.Vine.Depth).ToList();
+                    foreach(var branch in rows.Where(x=>x.Tag==VineBranchConfig.ID && x.Vine!=null)){
+                        var link=branch.Vine;
+                        if(link.Depth<1 || link.Depth>VineMotherConfig.MAX_BRANCH_NETWORK_COUNT ||
+                            link.Shape<0 || link.Shape>(int)VineBranch.Shape.RightEnd ||
+                            Math.Abs((long)link.X)+Math.Abs((long)link.Y)!=1)throw new InvalidDataException("藤蔓连接无效");
+                        int root=Grid.OffsetCell(branch.Cell,link.X,link.Y);
+                        branch.VineParent=plants[root].FirstOrDefault(x=>link.Depth==1?x.Tag==VineMotherConfig.ID:
+                            x.Tag==VineBranchConfig.ID && x.Vine!=null && x.Vine.Depth==link.Depth-1);
+                    }
+                }
+                foreach(var entry in rows.Where(r=>r.Kind=="animal")){
+                    GameObject known;
+                    if(animals.TryGetValue(entry.AnimalId,out known) && known!=null &&
+                        InWorld(destination,Grid.PosToCell(known)) && known.GetComponent<KPrefabID>().PrefabTag.Name==entry.Tag &&
+                        retained.Add(known.GetInstanceID()))entry.Local=known;
+                }
+                if((layers&Life)!=0)animals.Clear();
+                foreach(var entry in rows)
+                {
+                    if(entry.Local!=null)continue;
+                    SceneEntry best=null;
+                    float nearest=float.MaxValue;
+                    // Removing even the unregistered twin clears HasDoor and
+                    // the automation endpoint in Door/LogicPorts.OnCleanUp.
+                    // Let both finish cleanup, then use the normal stage-1
+                    // Build path once, before stage 2 applies permissions.
+                    var candidates=old[Key(entry)];
+                    if(entry.Kind=="building" && !IsSite(entry) && candidates.Count()>1 &&
+                        candidates.Count(c=>!IsSite(c) && c.Local.GetComponent<Door>()!=null)>1)continue;
+                    foreach(var candidate in candidates)
+                    {
+                        if(retained.Contains(candidate.Local.GetInstanceID()) || !Compatible(entry,candidate))continue;
+                        float dist=(entry.X-candidate.X)*(entry.X-candidate.X)+(entry.Y-candidate.Y)*(entry.Y-candidate.Y);
+                        if(dist<nearest){nearest=dist;best=candidate;}
+                    }
+                    if(best==null)continue;
+                    entry.Local=best.Local;
+                    retained.Add(entry.Local.GetInstanceID());
+                }
+                foreach(var entry in old.SelectMany(g=>g))
+                {
+                    if(retained.Contains(entry.Local.GetInstanceID()))continue;
+                    if(entry.Kind=="building" && entry.Local.GetComponent<SolidConduit>()!=null)ApplyRail(entry.Cell,null);
+                    if(entry.Kind=="building")foreach(var store in entry.Local.GetComponents<Storage>())
+                        foreach(var item in Stored(store).ToList())store.ConsumeIgnoringDisease(item);
+                    removing=true;Util.KDestroyGameObject(entry.Local);
+                }
+                staged=rows;
+                stage=1;stageCursor=0;
+                stageAt=Time.realtimeSinceStartup+(patching?(removing?.035f:0):.25f);
+            }
+
+            private static GameObject SpawnItem(int cell,StackView stack)
+            {
+                var pos=Grid.CellToPosCCC(cell,Grid.SceneLayer.Ore);
+                if(stack.Tag==null){
+                    if(ElementLoader.FindElementByHash(stack.Element).IsGas)
+                        return GasSourceManager.Instance.CreateChunk(stack.Element,stack.Mass,stack.Temp,stack.Disease,stack.Count,pos).gameObject;
+                    return LiquidSourceManager.Instance.CreateChunk(stack.Element,stack.Mass,stack.Temp,stack.Disease,stack.Count,pos).gameObject;
+                }
+                if(stack.Extra!=null)return SpawnSpecial(cell,stack);
+                var prefab=Prefab(stack.Tag);
+                var p=prefab.GetComponent<PrimaryElement>();
+                if(p.Element.tag==new Tag(stack.Tag))
+                    return p.Element.substance.SpawnResource(pos,stack.Mass,stack.Temp,255,0,true);
+                var obj=Util.KInstantiate(prefab,pos);
+                var primary=obj.GetComponent<PrimaryElement>();
+                if(primary.ElementID!=stack.Element)primary.SetElement(stack.Element,false);
+                primary.Mass=stack.Mass;
+                primary.Temperature=stack.Temp;
+                obj.SetActive(true);
+                return obj;
+            }
+
+            private sealed class Equipment
+            {
+                internal Equipment WithoutStock(){var copy=(Equipment)MemberwiseClone();copy.Stores=NoStores;return copy;}
+                public StackView[][] Stores;
+                public StackView Pipe, Rail;
+                public int[] Signals;
+                public string Station,StationName;
+                public int? HP;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public MachineState Machine;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public bool? Broken;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public ReactorView Reaction;
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public PanelView Panel;
+                public bool? Enabled;
+                public Dictionary<string,int> Orders;
+                public float Progress;
+                public float? Charge, Threshold, Flow;
+                public bool Above;
+                public bool? SwitchOn;
+            }
+
+            private static Pickupable RailItem(int cell)
+            {
+                var flow=SolidConduit.GetFlowManager();
+                if(!flow.HasConduit(cell))return null;
+                var h=flow.GetContents(cell).pickupableHandle;
+                return h.IsValid()?flow.GetPickupable(h):null;
+            }
+
+            private static void ApplyRail(int cell,StackView stack)
+            {
+                var flow=SolidConduit.GetFlowManager();
+                var old=RailItem(cell);
+                if(old!=null){
+                    var view=StackOf(old.gameObject);
+                    if(view==null)return;
+                    if(stack!=null && stack.Tag==view.Tag && stack.Element==view.Element){
+                        old.GetComponent<PrimaryElement>().Mass=stack.Mass;
+                        RestoreStack(old.gameObject,stack);
+                        return;
+                    }
+                    var removed=flow.RemovePickupable(cell);
+                    if(removed!=null)Util.KDestroyGameObject(removed.gameObject);
+                }
+                if(stack==null || !flow.HasConduit(cell))return;
+                var item=SpawnItem(cell,stack);
+                RestoreStack(item,stack);
+                flow.AddPickupable(cell,item.GetComponent<Pickupable>());
+            }
+
+            private static readonly Dictionary<BuildingDef,bool> passiveDefs=new Dictionary<BuildingDef,bool>();
+            private static bool PassiveStructure(BuildingDef def)
+            {
+                // Only use the shortcut on vanilla pipe, wire, ladder and tile prefabs.
+                // Always sample per-instance ports, damage, enabled state and pipe contents.
+                if(def==null)return false;
+                bool passive;
+                if(passiveDefs.TryGetValue(def,out passive))return passive;
+                var p=def.BuildingComplete;
+                var id=def.PrefabID;
+                passive=(id==LiquidConduitConfig.ID || id==GasConduitConfig.ID || id==LogicWireConfig.ID ||
+                         id==TileConfig.ID || id==LadderConfig.ID) &&
+                    p.GetComponent<Storage>()==null && p.GetComponent<LogicBroadcaster>()==null &&
+                    p.GetComponent<Battery>()==null && p.GetComponent<IThresholdSwitch>()==null &&
+                    p.GetComponent<ValveBase>()==null && p.GetComponent<LogicSwitch>()==null &&
+                    p.GetComponent<ComplexFabricator>()==null;
+                passiveDefs.Add(def,passive);
+                return passive;
+            }
+            private static void CaptureDevice(GameObject obj,Equipment data)
+            {
+                var sender=obj.GetComponent<LogicBroadcaster>();
+                if(sender!=null && !obj.GetMyWorld().IsModuleInterior){
+                    data.Station=StationId(sender);
+                    data.StationName=obj.GetComponent<UserNameable>().savedName;
+                }
+                var battery=obj.GetComponent<Battery>();
+                if(battery!=null)data.Charge=battery.JoulesAvailable;
+                var sensor=obj.GetComponent<IThresholdSwitch>();
+                if(sensor!=null){data.Threshold=sensor.Threshold;data.Above=sensor.ActivateAboveThreshold;}
+                var valve=obj.GetComponent<ValveBase>();
+                if(valve!=null)data.Flow=valve.CurrentFlow;
+                var toggle=obj.GetComponent<LogicSwitch>();
+                if(toggle!=null)data.SwitchOn=toggle.IsSwitchedOn;
+                var stores=obj.GetComponents<Storage>();
+                data.Stores=stores.Length==0?NoStores:stores.Select(s=>s.items.Select(StackOf).Where(x=>x!=null).ToArray()).ToArray();
+                var machine=obj.GetComponent<ComplexFabricator>();
+                if(machine!=null){
+                    data.Orders=machine.GetRecipes().ToDictionary(r=>r.id,r=>machine.GetRecipeQueueCount(r));
+                    data.Progress=machine.OrderProgress;
+                }
+            }
+            private static Equipment CaptureEquipment(GameObject obj,int cell,BuildingDef def=null)
+            {
+                var data=new Equipment();
+                if(PassiveStructure(def))data.Stores=NoStores;
+                else{
+                    CaptureDevice(obj,data);
+                    if(def!=null)data.Machine=CaptureMachine(obj);
+                }
+                var hp=obj.GetComponent<BuildingHP>();
+                CaptureHealth(data,hp);
+                var reactor=obj.GetComponent<Reactor>();
+                if(reactor!=null)data.Reaction=CaptureReactor(reactor);
+                var button=obj.GetComponent<BuildingEnabledButton>();
+                if(button!=null)data.Enabled=button.IsEnabled;
+                var ports=obj.GetComponent<LogicPorts>();
+                if(ports!=null && ports.outputPortInfo!=null)
+                    data.Signals=ports.outputPortInfo.Select(p=>ports.GetOutputValue(p.id)).ToArray();
+                var pipe=obj.GetComponent<Conduit>();
+                if(pipe!=null && pipe.GetFlowManager().HasConduit(cell)){
+                    var c=pipe.GetFlowManager().GetContents(cell);
+                    if(c.mass>0)data.Pipe=new StackView{Element=c.element,Mass=c.mass,Temp=c.temperature,
+                        Disease=c.diseaseIdx,Count=c.diseaseCount};
+                }
+                return data;
+            }
+
+            private static void ApplyEquipment(SceneEntry row){ApplyEquipmentView(row,true);}
+            private static void ApplyEquipmentView(SceneEntry row,bool inventory)
+            {
+                var obj=row.Local;
+                var data=row.Device;
+                if(data.Station!=null && !obj.GetMyWorld().IsModuleInterior){
+                    Guid station;
+                    if(obj.GetComponent<LogicBroadcaster>()==null || !Guid.TryParseExact(data.Station,"N",out station) ||
+                        station==Guid.Empty || (data.StationName!=null && data.StationName.Length>256))
+                        throw new InvalidDataException("星际信号发射器标识无效");
+                    obj.GetComponent<RadioEndpoint>().Station=data.Station;
+                    var name=obj.GetComponent<UserNameable>();
+                    if(!string.IsNullOrEmpty(data.StationName) && name.savedName!=data.StationName)name.SetName(data.StationName);
+                }
+                var stores=obj.GetComponents<Storage>();
+                var battery=obj.GetComponent<Battery>();
+                if(battery!=null && data.Charge>=0 && data.Charge<=battery.Capacity){
+                    float delta=data.Charge.Value-battery.JoulesAvailable;
+                    if(delta>0)battery.AddEnergy(delta);
+                    else if(delta<0)battery.ConsumeEnergy(-delta,false);
+                }
+                var sensor=obj.GetComponent<IThresholdSwitch>();
+                if(sensor!=null && data.Threshold>=sensor.RangeMin && data.Threshold<=sensor.RangeMax){
+                    if(sensor.Threshold!=data.Threshold.Value)sensor.Threshold=data.Threshold.Value;
+                    if(sensor.ActivateAboveThreshold!=data.Above)sensor.ActivateAboveThreshold=data.Above;
+                }
+                var valve=obj.GetComponent<ValveBase>();
+                if(valve!=null && data.Flow>=0 && data.Flow<=valve.MaxFlow)valve.CurrentFlow=data.Flow.Value;
+                var toggle=obj.GetComponent<LogicSwitch>();
+                if(toggle!=null && data.SwitchOn.HasValue && toggle.IsSwitchedOn!=data.SwitchOn.Value)toggle.ToggledByPlayer();
+                if(inventory && stores.Length!=data.Stores.Length)throw new InvalidDataException("库存组件不匹配 "+row.Tag);
+                var hp=obj.GetComponent<BuildingHP>();
+                RestoreHealth(data,hp);
+                var button=obj.GetComponent<BuildingEnabledButton>();
+                if(button!=null && data.Enabled.HasValue && button.IsEnabled!=data.Enabled.Value)button.IsEnabled=data.Enabled.Value;
+                var machine=obj.GetComponent<ComplexFabricator>();
+                if(machine!=null && data.Orders!=null){
+                    foreach(var recipe in machine.GetRecipes()){
+                        int n;
+                        if(data.Orders.TryGetValue(recipe.id,out n) && n>=-1 && n<=100000 && n!=machine.GetRecipeQueueCount(recipe))
+                            machine.SetRecipeQueueCount(recipe,n);
+                    }
+                    machine.OrderProgress=data.Progress;
+                }
+                for(int i=0;inventory && i<stores.Length;i++){
+                    if(row.Cabin!=null)FillCabinStore(stores[i],row.Cell,data.Stores[i]);
+                    else FillBin(row,stores[i],data.Stores[i]);
+                }
+                if(obj.GetComponent<SolidConduit>()!=null)ApplyRail(row.Cell,data.Rail);
+                if(data.Reaction!=null)RestoreReactor(obj,data.Reaction);
+                if(data.Machine!=null)RestoreMachine(obj,data.Machine,row.Cabin!=null);
+                var pipe=obj.GetComponent<Conduit>();
+                if(pipe!=null){
+                    var c=data.Pipe;
+                    if(c!=null && ElementLoader.FindElementByHash(c.Element).IsGas!=(pipe.type==ConduitType.Gas))
+                        throw new InvalidDataException("管道相态错误");
+                    var flow=pipe.GetFlowManager();
+                    var current=flow.GetContents(row.Cell);
+                    if(c==null?current.mass>0:current.element!=c.Element || current.mass!=c.Mass ||
+                        current.temperature!=c.Temp || current.diseaseIdx!=c.Disease || current.diseaseCount!=c.Count)
+                        flow.SetContents(row.Cell,c==null?ConduitFlow.ConduitContents.Empty:
+                            new ConduitFlow.ConduitContents(c.Element,c.Mass,c.Temp,c.Disease,c.Count));
+                }
+                var ports=obj.GetComponent<LogicPorts>();
+                if(ports!=null && data.Signals!=null && ports.outputPortInfo!=null && ports.outputPortInfo.Length==data.Signals.Length)
+                    for(int i=0;i<data.Signals.Length;i++)
+                        if(ports.GetOutputValue(ports.outputPortInfo[i].id)!=data.Signals[i])
+                            ports.SendSignal(ports.outputPortInfo[i].id,data.Signals[i]);
+            }
+
+            private static void ValidateStack(StackView s)
+            {
+                if(s==null || !(s.Mass>0 && s.Mass<=1e7f && s.Temp>=0 && s.Temp<=10000 && s.Rot>=-1 && s.Rot<1e10f) ||
+                    s.Count<0 || (s.Disease!=255 && s.Disease>=Db.Get().Diseases.resources.Count))
+                    throw new InvalidDataException("物品状态错误");
+                var element=ElementLoader.FindElementByHash(s.Element);
+                if(element==null || (s.Tag==null ? !(element.IsGas || element.IsLiquid) : !IsItem(Prefab(s.Tag))))
+                    throw new InvalidDataException("无效物质 "+s.Tag);
+            }
+
+            private static void RestoreStack(GameObject obj,StackView s)
+            {
+                var p=obj.GetComponent<PrimaryElement>();
+                p.Temperature=s.Temp;
+                if(p.DiseaseIdx!=s.Disease || p.DiseaseCount!=s.Count){
+                    if(p.DiseaseCount>0)p.ModifyDiseaseCount(-p.DiseaseCount,"Galaxy");
+                    if(s.Count>0 && s.Disease!=255)p.AddDisease(s.Disease,s.Count,"Galaxy");
+                }
+                var rot=obj.GetSMI<Rottable.Instance>();
+                if(rot!=null && s.Rot>=0)rot.RotValue=s.Rot;
+                if(s.Incubation>=0 && s.Incubation<=1e7f){
+                    var incubation=Db.Get().Amounts.Incubation.Lookup(obj);
+                    if(incubation!=null)incubation.SetValue(s.Incubation);
+                }
+            }
+
+            private static IEnumerable<GameObject> Stored(Storage store)
+            {
+                return store.items.Where(o=>o!=null && StackOf(o)!=null);
+            }
+
+            private static void FillBin(SceneEntry entry,Storage store,StackView[] stacks)
+            {
+                var filter=entry.Local.GetComponent<TreeFilterable>();
+                var items=Stored(store).ToList();
+                var missing=new List<StackView>();
+                foreach(var stack in stacks)
+                {
+                    if(filter!=null && stack.Tag!=null && !filter.ContainsTag(new Tag(stack.Tag)))
+                        filter.AddTagToFilter(new Tag(stack.Tag));
+                    var found=items.FirstOrDefault(o=>o.GetComponent<PrimaryElement>().ElementID==stack.Element &&
+                        (stack.Tag==null || o.GetComponent<KPrefabID>().PrefabTag.Name==stack.Tag) &&
+                        o.GetComponent<PrimaryElement>().Mass==stack.Mass);
+                    if(found!=null){
+                        RestoreStack(found,stack);
+                        items.Remove(found);
+                    }else missing.Add(stack);
+                }
+                foreach(var item in items)store.ConsumeIgnoringDisease(item);
+                foreach(var s in missing){
+                    if(s.Tag!=null){
+                        var item=SpawnItem(entry.Cell,s);
+                        RestoreStack(item,s);
+                        store.Store(item,true);
+                    }else if(ElementLoader.FindElementByHash(s.Element).IsGas)
+                        store.AddGasChunk(s.Element,s.Mass,s.Temp,s.Disease,s.Count,false,false);
+                    else store.AddLiquid(s.Element,s.Mass,s.Temp,s.Disease,s.Count,false,false);
+                }
+            }
+
+            private static float?[] LifeValues(GameObject obj,float?[] values)
+            {
+                var a=Db.Get().Amounts;
+                var amounts=new[]{a.HitPoints,a.Calories,a.Wildness,a.Fertility,a.ScaleGrowth,a.MilkProduction,
+                    a.Fertilization,a.Irrigation,a.Maturity2,a.Viability,a.Incubation,a.ElementGrowth};
+                var result=new float?[amounts.Length];
+                for(int i=0;i<amounts.Length;i++){
+                    var amount=amounts[i].Lookup(obj);
+                    if(amount==null)continue;
+                    if(values!=null && values[i].HasValue)amount.SetValue(values[i].Value);
+                    result[i]=amount.value;
+                }
+                return result;
+            }
+
+            private static void RestoreLifeValues(SceneEntry e,GameObject obj)
+            {
+                if(e.Life!=null && (e.Kind=="animal" || e.Kind=="plant"))LifeValues(obj,e.Life);
+                if(e.Kind=="animal"){
+
+                    var fertility=obj.GetSMI<FertilityMonitor.Instance>();
+                    if(fertility!=null && fertility.breedingChances!=null && e.EggWeights!=null)
+                        foreach(var chance in fertility.breedingChances){
+                            float value;
+                            if(e.EggWeights.TryGetValue(chance.egg.Name,out value))chance.weight=value;
+                        }
+                }
+                if((e.Kind=="animal" || e.Kind=="plant") && e.Value>=0)
+                {
+                    var amount=(e.Kind=="animal"?Db.Get().Amounts.Age:Db.Get().Amounts.Maturity).Lookup(obj);
+                    if(amount!=null)amount.SetValue(e.Value);
+                }
+            }
+
+            private void TickScene()
+            {
+                if(staged==null || Time.realtimeSinceStartup<stageAt)return;
+                bool previous=restoringScene;
+                try{restoringScene=true;ApplySceneRows();}
+                finally{restoringScene=previous;}
+            }
+            private void ApplySceneRows()
+            {
+                if(staged==null || Time.realtimeSinceStartup<stageAt)return;
+                if(!binding.IsCrewless(destination.id) ||
+                    (Components.LiveMinionIdentities.GetWorldItems(destination.id).Count!=0 && !(move!=null && move.Importing)))
+                    throw new InvalidOperationException("订阅场景归属改变");
+                long deadline=System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency/125;
+                int start=stageCursor;
+                while(stageCursor<staged.Count)
+                {
+                    if(stageCursor>start && (stageCursor-start)%8==0 && System.Diagnostics.Stopwatch.GetTimestamp()>=deadline)return;
+                    var e=staged[stageCursor++];
+                    var obj=e.Local;
+                    if(stage==1)
+                    {
+                        if(obj!=null && !InWorld(destination,Grid.PosToCell(obj)))throw new InvalidDataException("目标已离开订阅星球");
+                        if(e.Kind=="dig"){
+                            if(obj==null)obj=SpawnDig(e);
+                        }
+                        else if(e.Kind=="building" && obj==null)
+                        {
+                            var def=DefFor(e.Tag);
+                            var layer=IsSite(e) && e.Cabin.Replacement?def.ReplacementLayer:def.ObjectLayer;
+                            bool busy=false;
+                            def.RunOnArea(e.Cell,(Orientation)e.Rotation,c=>{
+                                if(Grid.Objects[c,(int)layer]!=null)busy=true;
+                            });
+                            if(busy){
+                                if(move!=null && move.Importing)throw new InvalidDataException("交接位置被占用 "+e.Tag+" @"+e.Cell);
+                                continue;
+                            }
+                            obj=IsSite(e)?SpawnSite(e,def):def.Build(e.Cell,(Orientation)e.Rotation,null,e.Materials.Select(m=>new Tag(m)).ToList(),e.Temp,false);
+                        }
+                        else if(e.Kind=="item")
+                        {
+                            if(obj==null)obj=SpawnItem(e.Cell,e.Items[0]);
+                            else{
+                                var p=obj.GetComponent<PrimaryElement>();
+                                p.Mass=e.Items[0].Mass;p.Temperature=e.Items[0].Temp;
+                            }
+                        }
+                        else if(e.Kind=="animal" || e.Kind=="plant")
+                        {
+                            if(e.Tag==VineBranchConfig.ID && (e.VineParent==null || e.VineParent.Local==null)){
+                                if(obj!=null)continue;
+                                if(move!=null && move.Importing)throw new InvalidDataException("移交的藤蔓缺少母株");
+                                continue;
+                            }
+                            var pos=new Vector3(e.X,e.Y,Prefab(e.Tag).transform.position.z);
+                            if(obj==null)
+                            {
+                                obj=GameUtil.KInstantiate(Prefab(e.Tag),pos,
+                                    e.Kind=="animal" ? Grid.SceneLayer.Creatures : Grid.SceneLayer.BuildingFront);
+                                var mutant=obj.GetComponent<MutantPlant>();
+                                if(mutant!=null && e.Mutations!=null)mutant.SetSubSpecies(e.Mutations.ToList());
+                                obj.SetActive(true);
+                            }
+                            else if(e.Kind=="animal")obj.transform.SetPosition(new Vector3(e.X,e.Y,obj.transform.position.z));
+                            if(e.Tag==VineBranchConfig.ID)AttachVine(e,obj);
+                        }
+                        e.Local=obj;
+                    }
+                    else if(obj!=null && InWorld(destination,Grid.PosToCell(obj)))
+                    {
+                        if(e.Kind=="dig")RestoreDig(e);
+                        else if(IsSite(e))RestoreSite(e);
+                        else if(e.Kind=="building"){
+                            var material=obj.GetComponent<PrimaryElement>();
+                            if(material!=null && e.Temp>0 && !obj.GetComponent<BuildingComplete>().Def.IsFoundation){
+                                if(material.Temperature!=e.Temp)material.Temperature=e.Temp;
+                                material.InternalTemperature=e.Temp;
+                            }
+                            if(move!=null && move.Importing)RestoreSettings(e,migrating);
+                            else{
+                                // Stage 1 has created all neighbours. Zero is an explicit cut.
+                                if(e.Links.HasValue)CabinConnections(obj,e.Cell,e.Links.Value,true);
+                                RestorePanel(obj,e.Device.Panel);
+                                ApplyEquipmentView(e,(stagedLayers&Goods)!=0);
+                                RestorePending(e);
+                            }
+                        }
+                        if(e.Kind=="item"){
+                            RestoreStack(obj,e.Items[0]);
+                            RestorePending(e);
+                        }
+                        if(e.Kind=="animal")animals[e.AnimalId]=obj;
+                        RestoreLifeValues(e,obj);
+                    }
+                    else if(move!=null && move.Importing && (e.Kind=="building" || e.Kind=="dig"))
+                        throw new InvalidDataException("交接工单或建筑已失效 "+e.Tag+" @"+e.Cell);
+                }
+                stageCursor=0;
+                if(stage++==1)stageAt=Time.realtimeSinceStartup+(patching?0:.45f);
+                else if(patching){
+                    patching=false;staged=null;
+                }else{
+                    Debug.Log("[Galaxy Native] Applied W"+destination.id+" live scene "+staged.Count+" records");
+                    if((stagedLayers&Structures)!=0 && (move==null || !move.Importing))RememberParked(destination.id,staged);
+                    CommitScene();
+                    staged=null;
+                }
+            }
+        }
+    }
+}

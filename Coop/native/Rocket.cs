@@ -1,0 +1,602 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.IO;
+using HarmonyLib;
+using UnityEngine;
+
+namespace GalaxyCoop.Native
+{
+    [KSerialization.SerializationConfig(KSerialization.MemberSerialization.OptIn)]
+    public sealed class FlightIdentity:KMonoBehaviour,ISaveLoadable
+    {
+        [KSerialization.Serialize] public string Flight;
+        [KSerialization.Serialize] public string HoldId;
+        [KSerialization.Serialize] public int LandingCell=-1;
+        [KSerialization.Serialize] public int Source=-1;
+        [KSerialization.Serialize] public string Launcher;
+        [KSerialization.Serialize] public string Owner;
+        internal bool Retiring;
+    }
+    public sealed partial class NativeMod
+    {
+        // Only a committed outbound craft is retired. Normal deconstruction
+        // and the game's emergency debris path remain untouched.
+        [HarmonyPatch(typeof(WorldContainer),"TransferResourcesToDebris")]
+        private static class NoFlightRefund
+        {
+            private static bool Prefix(WorldContainer __instance)
+            {
+                var tag=__instance.GetComponent<FlightIdentity>();
+                if(tag==null || !tag.Retiring)return true;
+                ClearTransferredItems(__instance);
+                return false;
+            }
+        }
+        [HarmonyPatch(typeof(WorldContainer),"DestroyWorldBuildings")]
+        private static class ClearFlightFloor
+        {
+            private static void Postfix(WorldContainer __instance)
+            {
+                var tag=__instance.GetComponent<FlightIdentity>();
+                if(tag!=null && tag.Retiring)ClearTransferredItems(__instance);
+            }
+        }
+        private static void ClearTransferredItems(WorldContainer world)
+        {
+            var targets=new List<ScenePartitionerEntry>();
+            var index=GameScenePartitioner.Instance;
+            index.GatherEntries(world.WorldOffset.x,world.WorldOffset.y,world.WorldSize.x,world.WorldSize.y,index.pickupablesLayer,targets);
+            foreach(var entry in targets){
+                var item=entry.obj as Pickupable;
+                if(item!=null && item.GetMyWorldId()==world.id){
+                    foreach(var bin in item.GetComponents<Storage>())PairRoom.DrainCargo(bin);
+                    Util.KDestroyGameObject(item.gameObject);
+                }
+            }
+            Debug.Log("[Galaxy Crew] retired interior W"+world.id+" objects="+targets.Count);
+        }
+        [HarmonyPatch(typeof(ClustercraftConfig),"CreatePrefab")]
+        private static class IdentifyRocket
+        {
+            private static void Postfix(GameObject __result){__result.AddOrGet<FlightIdentity>();}
+        }
+        [HarmonyPatch(typeof(Clustercraft),"SetCraftStatus")]
+        private static class LaunchIdentity
+        {
+            private static void Postfix(Clustercraft __instance,Clustercraft.CraftStatus __0)
+            {
+                if((pair==null && !SplitFlight()) || __0!=Clustercraft.CraftStatus.Launching)return;
+                var tag=__instance.GetComponent<FlightIdentity>();
+                tag.Source=ClusterUtil.GetAsteroidWorldIdAtLocation(__instance.Location);
+                tag.LandingCell=-1;
+                tag.Flight=Guid.NewGuid().ToString();
+                tag.Owner=tag.Launcher=SaveLoader.Instance.GameInfo.colonyGuid.ToString();
+                Debug.Log("[Galaxy Crew] launch "+tag.Flight+" owner "+tag.Launcher);
+            }
+        }
+        // Remote modules are only drawings. Never fake LaunchPad.HasRocket:
+        // the vanilla caller would dereference a non-existent LandedRocket.
+        [HarmonyPatch(typeof(Clustercraft),"CanLandAtPad")]
+        private static class SubscribedPad
+        {
+            private static void Postfix(LaunchPad __0,ref string __1,ref Clustercraft.PadLandingStatus __result)
+            {
+                if(__0==null)return;
+                var lane=FreightFor(__0.GetMyWorldId());
+                if(lane==null || !lane.PeerDestination(__0.GetMyWorldId()))return;
+                string reason=lane.PadProblem(Grid.PosToCell(__0));
+                if(reason==null)return;
+                __1=reason;
+                if(__result==Clustercraft.PadLandingStatus.CanLandImmediately)
+                    __result=Clustercraft.PadLandingStatus.CanLandEventually;
+            }
+        }
+        // DoLand and the freight journal already own the physical arrival. Replay
+        // just the visible descent so ports, damage, crew and receipts cannot fire twice.
+        public sealed class ArrivalView:MonoBehaviour
+        {
+            private Clustercraft ship;
+            private LaunchPad pad;
+            private KBatchedAnimController[] modules;
+            private Vector3[] original;
+            private double started;
+            private float initial,ratio;
+            private bool shown;
+            internal void Begin(Clustercraft craft,LaunchPad slot)
+            {
+                ship=craft;pad=slot;
+                var parts=ship.ModuleInterface.ClusterModules;
+                modules=parts.Select(p=>p.Get().GetComponent<KBatchedAnimController>()).Where(a=>a!=null).ToArray();
+                original=modules.Select(a=>a.Offset).ToArray();
+                int height=ship.ModuleInterface.RocketHeight;
+                initial=Mathf.Max(25f,pad.GetMyWorld().maximumBounds.y-pad.transform.position.y+height+100f);
+                var tune=LaunchableRocketCluster.StatesInstance.Tuning.Get();
+                ratio=Mathf.Pow(Mathf.Max(1,height),tune.heightSpeedPower)*tune.heightSpeedFactor;
+                started=GameClock.Instance.GetTimeAsDouble();
+                Lift(initial);
+            }
+            // Continuous version of LaunchableRocketCluster's fourth-power approach.
+            internal static float Height(float from,float heightRatio,float elapsed)
+            {
+                float edge=Mathf.Pow(25f,0.25f);
+                float speed=4f*edge*edge*edge/heightRatio;
+                float cruise=(from-25f)/speed;
+                if(elapsed<cruise)return from-speed*elapsed;
+                return Mathf.Pow(Mathf.Max(0f,edge-(elapsed-cruise)/heightRatio),4f);
+            }
+            private void Lift(float y)
+            {
+                shown=true;
+                for(int i=0;i<modules.Length;i++)if(modules[i]!=null)modules[i].Offset=original[i]+Vector3.up*y;
+            }
+            private void LateUpdate()
+            {
+                try{Advance();}
+                catch(Exception e){StopView();Debug.LogWarning("[Galaxy Display] landing "+e.GetBaseException().Message);}
+            }
+            private void Advance()
+            {
+                if(ship==null || pad==null || GameClock.Instance==null || modules==null ||
+                    ship.Status!=Clustercraft.CraftStatus.Grounded || ship.ModuleInterface==null ||
+                    ship.ModuleInterface.ClusterModules.Count!=modules.Length){StopView();return;}
+                float elapsed=(float)(GameClock.Instance.GetTimeAsDouble()-started);
+                float y=Height(initial,ratio,Mathf.Max(0,elapsed));
+                if(y<=0.0025f){StopView();return;}
+                Lift(y);
+            }
+            private void OnDisable()
+            {
+                if(!shown)return;
+                shown=false;
+                for(int i=0;i<modules.Length;i++)if(modules[i]!=null)modules[i].Offset=original[i];
+            }
+            internal void StopView(){enabled=false;Destroy(this);}
+        }
+
+        [HarmonyPatch(typeof(Clustercraft),"Land",new Type[]{typeof(LaunchPad),typeof(bool)})]
+        private static class RocketLanding
+        {
+            private static bool Prefix(Clustercraft __instance,LaunchPad __0,bool __1)
+            {
+                if(__0==null || __1)return true;
+                if(FourSave && ReadOnlyWorld(__0.GetMyWorldId())){
+                    var lane=FreightFor(__0.GetMyWorldId());
+                    if(lane!=null && lane.TradeReady && !four.Locked(__instance))return lane.RouteLanding(__instance,__0);
+                    Show("交割需要双方在线，火箭留在轨道");return false;
+                }
+                if(SplitFlight() && OfflineGuest()){
+                    if(!OfflineTrip(__instance,false))return false;
+                    int at=__0.GetMyWorldId();
+                    if(LocalScene(at))return true;
+                    string reason;
+                    if(__instance.CanLandAtPad(__0,out reason)!=Clustercraft.PadLandingStatus.CanLandImmediately)return false;
+                    if(TakeOfflineColony(at))return true;
+                    Show("交割需要双方在线，火箭留在轨道");return false;
+                }
+                if(pair==null)return !SplitFlight();
+                return pair.RouteLanding(__instance,__0);
+            }
+        }
+        private sealed partial class PairRoom
+        {
+            private readonly Dictionary<GameObject,int> landingPads=new Dictionary<GameObject,int>();
+            // Absolute cells are unique across worlds in a paired map (same as LandingCell).
+            private enum PadState { Free, Occupied, Disabled }
+            private readonly Dictionary<int,PadState> remotePadStates=new Dictionary<int,PadState>();
+            private Guid padProbe,padEcho,receivedEcho;
+            private float padSample=-100,checkPadAfter;
+            private int heldPad=-1,peerHeldPad=-1;
+            private static PadState StateOf(LaunchPad pad)
+            {
+                if(pad.HasRocket())return PadState.Occupied;
+                // HasRocket goes false at launch command, before the engine has
+                // necessarily vacated the vanilla building slot.
+                int bottom=pad.RocketBottomPosition;
+                if(!Grid.IsValidCell(bottom))return PadState.Disabled;
+                var module=Grid.Objects[bottom,(int)ObjectLayer.Building];
+                if(module!=null && module.GetComponent<RocketModuleCluster>()!=null)return PadState.Occupied;
+                var op=pad.GetComponent<Operational>();
+                return op!=null && op.IsOperational?PadState.Free:PadState.Disabled;
+            }
+            private void SendPads(PairPacket packet)
+            {
+                if(durable==null)return;
+                packet.PadProbe=padProbe;packet.PadEcho=padEcho;packet.HeldPad=heldPad;
+                var list=new List<int>();
+                foreach(var pad in Components.LaunchPads){
+                    if(pad==null || !LocalPlanet(pad.GetMyWorldId()) || (fourLane && !Published(replica,replica.FourSeat).Contains(pad.GetMyWorldId())))continue;
+                    int cell=Grid.PosToCell(pad);
+                    if(Grid.IsValidCell(cell) && Grid.WorldIdx[cell]==pad.GetMyWorldId())
+                        list.Add(checked(cell*4+(int)StateOf(pad)));
+                }
+                packet.Pads=list.ToArray();
+            }
+            private void ReceivePads(PairPacket packet)
+            {
+                if(durable==null)return;
+                remotePadStates.Clear();
+                foreach(int row in packet.Pads){
+                    int cell=row>>2;
+                    if(!Grid.IsValidCell(cell) || (row&3)>2 || remotePadStates.ContainsKey(cell))
+                        throw new InvalidDataException("收到无效或重复的火箭平台");
+                    if(PeerDestination(Grid.WorldIdx[cell]))remotePadStates.Add(cell,(PadState)(row&3));
+                }
+                padSample=Time.realtimeSinceStartup;
+                padEcho=packet.PadProbe;receivedEcho=packet.PadEcho;
+                if(packet.HeldPad>=0 && peerHeldPad!=packet.HeldPad && !delivered)
+                    Show("火箭已离站，等待好友清空并启用原目标平台，请勿重复发射");
+                peerHeldPad=packet.HeldPad;
+            }
+            internal string PadProblem(int cell)
+            {
+                PadState state;
+                if(fault!=null || Time.realtimeSinceStartup-padSample>5 || !remotePadStates.TryGetValue(cell,out state))
+                    return "尚未确认好友平台，请检查连接或刷新订阅";
+                return state==PadState.Occupied?"好友平台已有火箭":state==PadState.Disabled?"好友平台未启用":null;
+            }
+            // Request a fresh owner sample after queuing, including after a reload.
+            // Only the head of the departure queue can own an outstanding probe.
+            private bool CheckDeparturePad(GameObject pod)
+            {
+                int cell;
+                if(!landingPads.TryGetValue(pod,out cell))return true;
+                if(padProbe==Guid.Empty){padProbe=Guid.NewGuid();return false;}
+                if(receivedEcho!=padProbe)return false;
+                padProbe=Guid.Empty;
+                var ship=pod.GetComponent<Clustercraft>();
+                var pad=PadAt(cell);
+                string reason=PadProblem(cell);
+                if(reason==null && pad!=null && ship.Status==Clustercraft.CraftStatus.InFlight &&
+                    ship.CanLandAtPad(pad,out reason)==Clustercraft.PadLandingStatus.CanLandImmediately)return true;
+                // No inventory or crew has been packed yet. Return the ship to vanilla orbit.
+                landingPads.Remove(pod);
+                pod.GetComponent<FlightIdentity>().LandingCell=-1;
+                departures.Dequeue();
+                Show((reason??"目标平台已变化")+"，火箭未交割，可重新选择平台");
+                return false;
+            }
+            private static LaunchPad PadAt(int cell)
+            {
+                foreach(var pad in Components.LaunchPads)
+                    if(pad!=null && Grid.PosToCell(pad)==cell && pad.GetMyWorldId()==Grid.WorldIdx[cell])return pad;
+                return null;
+            }
+            // A committed manifest is immutable. Wait for the exact slot instead of
+            // rejecting the whole pair or silently landing on a different platform.
+            private bool CanReceiveRocket(byte[] cabin)
+            {
+                var route=ReadRoute(cabin,true);
+                ValidateTransfer(cabin,route.From,route.To);
+                int cell=BitConverter.ToInt32(cabin,12);
+                var pad=PadAt(cell);
+                if(pad!=null && StateOf(pad)==PadState.Free){
+                    heldPad=-1;
+                    return true;
+                }
+                if(heldPad!=cell)Show("火箭等待降落，请清空、启用或原址重建 W"+route.To+" 平台 ("+Grid.CellToXY(cell).x+", "+Grid.CellToXY(cell).y+")");
+                heldPad=cell;checkPadAfter=Time.realtimeSinceStartup+0.5f;
+                return false;
+            }
+            internal bool MayLaunch(Clustercraft ship)
+            {
+                bool local=LocalPlanet(ship.ModuleInterface.GetClusterDestinationSelector().GetDestinationWorld());
+                if(!freightReady || (!local && (!delivered || writing!=null)) || fault!=null ||
+                    Time.realtimeSinceStartup-lastContact>15f || !binding.PairedOrigin()){
+                    Show("火箭等待已配对玩家在线及交割完成");
+                    return false;
+                }
+                var pad=ship.ModuleInterface.CurrentPad;
+                if(pad==null || !LocalPlanet(pad.GetMyWorldId()))return false;
+                if(!Permitted(ship)){Show("等待主机确认航线");return false;}
+                return true;
+            }
+            internal bool RouteLanding(Clustercraft ship,LaunchPad pad)
+            {
+                string reason;
+                if(ship.CanLandAtPad(pad,out reason)!=Clustercraft.PadLandingStatus.CanLandImmediately)return false;
+                int target=pad.GetMyWorldId();
+                var tag=ship.GetComponent<FlightIdentity>();
+                if(tag==null || tag.Retiring || tag.LandingCell>=0 || MiningLock(ship))return false;
+                if(LocalPlanet(target))return true;
+                Guid flight;
+                if(tag.Owner!=tag.Launcher || !LocalPlanet(tag.Source) || tag.Launcher!=binding.Local.ToString() || !Guid.TryParse(tag.Flight,out flight) || flight==Guid.Empty ||
+                    !freightReady || fault!=null || Time.realtimeSinceStartup-lastContact>15f){
+                    Show("航行归属或连接无效，暂停降落");return false;
+                }
+                if(!PeerDestination(target))return ClaimPioneer(ship.gameObject,target);
+                if(landingPads.ContainsKey(ship.gameObject))return false;
+                tag.LandingCell=Grid.PosToCell(pad);
+                landingPads.Add(ship.gameObject,tag.LandingCell);
+                AtBoundary(ship.gameObject);
+                return false;
+            }
+
+            private const int RocketCode=-22802;
+            private static bool IsRocket(byte[] frame){return frame.Length>=12 && BitConverter.ToInt32(frame,8)==RocketCode;}
+            private static bool IsCabin(byte[] frame){return IsPassage(frame)||IsRescue(frame)||IsPioneer(frame)||IsRocket(frame)||IsBoard(frame);}
+            private bool landedPeople;
+            private byte[] PackRocket(Clustercraft ship,RouteIds route,out bool crewed,int? assignedPad=null)
+            {
+                int pad=assignedPad??landingPads[ship.gameObject];
+                var inside=ship.ModuleInterface.GetInteriorWorld();
+                var parts=ship.ModuleInterface.ClusterModules.Select(m=>m.Get()).ToList();
+                bool nestedCrew=false;
+                using(var s=new MemoryStream())
+                using(var w=new BinaryWriter(s)){
+                    w.Write(route.From);w.Write(route.To);w.Write(RocketCode);w.Write(pad);
+                    w.Write(ship.Name);
+                    w.Write(parts.Count);
+                    foreach(var m in parts){
+                        var b=m.GetComponent<BuildingComplete>();
+                        var decon=m.GetComponent<Deconstructable>();
+                        var e=m.GetComponent<PrimaryElement>();
+                        w.Write(b.Def.PrefabID);
+                        var mats=decon.constructionElements;
+                        if(mats==null || mats.Length==0)mats=new[]{e.Element.tag};
+                        w.Write(mats.Length);
+                        foreach(var mat in mats)w.Write(mat.Name);
+                        w.Write(e.Temperature);
+                        var device=CaptureEquipment(m.gameObject,Grid.PosToCell(m));
+                        device.Stores=CabinStores(m.gameObject);
+                    nestedCrew|=HasPassenger(device.Stores);
+                        WriteDetail(w,device);
+                        WriteDetail(w,CaptureSettings(m.gameObject,Grid.PosToCell(m),false));
+                        var cabin=m.GetComponent<MinionStorage>();
+                        if(cabin!=null && cabin.GetStoredMinionInfo().Count!=0)throw new InvalidDataException("请先释放独立着陆舱");
+                    }
+                    w.Write(inside!=null);
+                    crewed=false;
+                    if(inside!=null)WriteInterior(w,inside,out crewed);
+                    crewed|=nestedCrew;
+                    var bytes=s.ToArray();
+                    ValidateTransfer(bytes,route.From,route.To);
+                    return bytes;
+                }
+            }
+            private void WriteInterior(BinaryWriter w,WorldContainer room,out bool crewed)
+            {
+                WriteCabinScene(w,room);
+                WritePassengers(w,room,out crewed);
+            }
+            private static void WriteCabinScene(BinaryWriter w,WorldContainer room,bool preview=false)
+            {
+                var scene=EncodeScene(room,preview);
+                w.Write(room.WorldOffset.x);w.Write(room.WorldOffset.y);
+                w.Write(room.WorldSize.x);w.Write(room.WorldSize.y);
+                w.Write(scene.Length);w.Write(scene);
+                for(int y=0;y<room.WorldSize.y;y++)
+                for(int x=0;x<room.WorldSize.x;x++){
+                    int c=Grid.XYToCell(x+room.WorldOffset.x,y+room.WorldOffset.y);
+                    bool present=InWorld(room,c) && !Grid.Foundation[c];
+                    w.Write(present);
+                    if(!present)continue;
+                    w.Write((int)Grid.Element[c].id);w.Write(Grid.Mass[c]);w.Write(Grid.Temperature[c]);
+                    w.Write(Grid.DiseaseIdx[c]);w.Write(Grid.DiseaseCount[c]);
+                }
+            }
+            private void WritePassengers(BinaryWriter w,WorldContainer room,out bool crewed)
+            {
+                var people=Components.LiveMinionIdentities.GetWorldItems(room.id).ToArray();
+                crewed=people.Length>0;
+                if(!room.IsModuleInterior && people.Length>PairProtocol.GroundCrew)throw new InvalidDataException("星球人数超过交接容量");
+                w.Write(people.Length);
+                if(people.Length==0)return;
+                if(ClusterManager.Instance.activeWorldId==room.id)ClusterManager.Instance.SetActiveWorld(LocalWorld);
+                var loads=people.ToDictionary(p=>p,p=>CaptureCarry(p,true));
+                var holds=new List<MinionStorage>();
+                bool packed=false;
+                try{
+                    foreach(var person in people){
+                        var xy=Grid.CellToXY(Grid.PosToCell(person));
+                        w.Write(xy.x-room.WorldOffset.x);w.Write(xy.y-room.WorldOffset.y);
+                        WriteDetail(w,loads[person]);
+                        var temp=Util.KInstantiate(Assets.GetPrefab(PioneerLanderConfig.ID),person.transform.position);
+                        temp.SetActive(true);
+                        var box=temp.GetComponent<MinionStorage>();
+                        holds.Add(box);
+                        box.SerializeMinion(person.gameObject);
+                        var stored=box.GetStoredMinionInfo().Single();
+                        var data=PersonBytes(stored.serializedMinion.Get().GetComponent<StoredMinionIdentity>(),true);
+                        if(data.Length>CabinLimit)throw new InvalidDataException("单名乘员数据超过容量");
+                        w.Write(data.Length);w.Write(data);
+                    }
+                    if(room.IsModuleInterior?(w.BaseStream.Length>CabinLimit-16 || people.Length>32):people.Length>PairProtocol.GroundCrew)
+                        throw new InvalidDataException("航天舱超过交割容量");
+                    packed=true;
+                }finally{
+                    if(packed && ownerHolds!=null)ownerHolds.AddRange(holds);
+                    else FinishHolds(holds,packed);
+                }
+            }
+            private int arrivalPadWorld;
+            private byte[] roomData;
+            private List<SceneEntry> roomRows;
+            private float roomDeadline;
+            private List<SceneEntry> arrivingModules;
+            private readonly List<MinionIdentity> arrivingCrew=new List<MinionIdentity>();
+            private readonly List<Carry> arrivingLoad=new List<Carry>();
+            private GameObject RestoreShip(byte[] data)
+            {
+                var route=placing==null?ReadRoute(data,true):new RouteIds(BitConverter.ToInt32(data,0),BitConverter.ToInt32(data,4));
+                ValidateTransfer(data,route.From,route.To);
+                var stagePad=InOrbitMove?SparePad():null;
+                if(InOrbitMove && stagePad==null)throw new InvalidDataException("在轨交接需要一个空闲平台");
+                var owned=ClusterManager.Instance.GetWorld(InOrbitMove?stagePad.GetMyWorldId():route.To);
+                using(var r=new CrewReader(data)){
+                    r.SkipBytes(12);
+                    int cell=r.ReadInt32();
+                    var pad=InOrbitMove?stagePad:placing==null?PadAt(cell):Components.BuildingCompletes.GetWorldItems(route.To)
+                        .Where(b=>b!=null && Grid.PosToCell(b)==cell).Select(b=>b.GetComponent<LaunchPad>()).FirstOrDefault(p=>p!=null);
+                    if(pad==null || pad.HasRocket() || !pad.GetComponent<Operational>().IsOperational)
+                        throw new InvalidDataException("目标平台不可用，请清空平台后以交割档重连");
+                    var name=r.ReadString();
+                    int n=r.ReadInt32();
+                    if(name.Length>256 || n<1 || n>32)throw new InvalidDataException("火箭结构错误");
+                    arrivingModules=new List<SceneEntry>();
+                    arrivingCrew.Clear();arrivingLoad.Clear();
+                    int pos=pad.RocketBottomPosition;
+                    var go=Util.KInstantiate(Assets.GetPrefab(ClustercraftConfig.ID));
+                    go.SetActive(true);
+                    var ship=go.GetComponent<Clustercraft>();
+                    var craft=go.GetComponent<CraftModuleInterface>();
+                    for(int i=0;i<n;i++){
+                        var def=DefFor(r.ReadString());
+                        if(def==null || def.BuildingComplete.GetComponent<RocketModuleCluster>()==null ||
+                            !InWorld(owned,pos) || !InWorld(owned,Grid.OffsetCell(pos,0,def.HeightInCells-1)))
+                            throw new InvalidDataException("火箭模块或平台空间异常");
+                        var mats=new List<Tag>();
+                        int count=r.ReadInt32();
+                        if(count<1 || count>16)throw new InvalidDataException("模块材料数错误");
+                        for(int j=0;j<count;j++){
+                            string mat=r.ReadString();
+                            if(Prefab(mat)==null)throw new InvalidDataException("未知模块材料");
+                            mats.Add(new Tag(mat));
+                        }
+                        var temp=r.ReadSingle();
+                        if(!(temp>0 && temp<10000))throw new InvalidDataException("模块温度错误");
+                        var obj=def.Build(pos,Orientation.Neutral,null,mats,temp,false);
+                        craft.AddModule(obj.GetComponent<RocketModuleCluster>());
+                        var device=ReadDetail<Equipment>(r);
+                        var settings=ReadDetail<CabinSettings>(r);
+                        if(settings.Planned || settings.Connections!=-1 || device.Stores==null ||
+                            obj.GetComponents<Storage>().Length!=device.Stores.Length)
+                            throw new InvalidDataException("模块仓位不同");
+                        arrivingModules.Add(new SceneEntry{Local=obj,Cell=pos,Tag=def.PrefabID,Device=device,Cabin=settings});
+                        pos=Grid.OffsetCell(pos,0,def.HeightInCells);
+                    }
+                    bool hasInterior=r.ReadBoolean();
+                    if(hasInterior!=(craft.GetPassengerModule()!=null) || hasInterior==r.IsFinished)
+                        throw new InvalidDataException("舱内世界不匹配");
+                    landedPeople=arrivingModules.Any(m=>HasPassenger(m.Device.Stores));
+                    roomData=hasInterior?r.ReadBytes(data.Length-r.Position):null;
+                    arrivalPadWorld=route.To;
+                    roomDeadline=Time.realtimeSinceStartup+30;
+                    if(InOrbitMove)ship.Init(placing.Location,null);
+                    else ship.Init(pad.GetMyWorldLocation(),pad);
+                    ship.SetRocketName(name);
+                    var tag=go.GetComponent<FlightIdentity>();
+                    if(placing!=null){
+                        tag.Source=owned.id;tag.Owner=tag.Launcher=binding.Local.ToString();tag.Flight=placing.Identity.ToString();
+                        return go;
+                    }
+                    ArrivalView view=null;
+                    try{
+                        view=go.AddComponent<ArrivalView>();
+                        view.Begin(ship,pad);
+                    }catch(Exception e){
+                        if(view!=null)view.StopView();
+                        Debug.LogWarning("[Galaxy Display] descent "+e.GetBaseException().Message);
+                    }
+                    var transfer=new CrewedFlight(waiting.Id,CrewedFlight.Vehicle.Rocket,binding.Peer);
+                    transfer.CommitLanding(new Dictionary<int,Guid>{{route.To,binding.Local}},route.To,binding.Local);
+                    tag.Source=route.From;tag.Owner=transfer.Owner.ToString();tag.Launcher=binding.Peer.ToString();tag.Flight=waiting.Id.ToString();
+                    Debug.Log("[Galaxy Crew] accepted ship "+name+" parts="+n);
+                    return go;
+                }
+            }
+
+            private bool FinishRocket()
+            {
+                if(arriving==null || Time.realtimeSinceStartup>roomDeadline)throw new InvalidDataException("火箭内部未就绪，暂停交割");
+                var craft=arriving.GetComponent<CraftModuleInterface>();
+                if(!InOrbitMove && (craft.CurrentPad==null || craft.CurrentPad.GetMyWorldId()!=arrivalPadWorld))return false;
+                if(arrivingModules!=null){
+                    foreach(var module in arrivingModules)RestoreSettings(module);
+                    arrivingModules=null;
+                }
+                if(roomRows!=null){
+                    foreach(var row in roomRows.OrderBy(item=>item.Kind=="building"?0:1)){
+                        if(row.Local==null)throw new InvalidDataException("舱内对象创建失败 "+row.Kind+" "+row.Tag+" @"+row.Cell);
+                        if(row.Kind=="building"){
+                            RestoreSettings(row,arrivingCrew);
+                            if(row.Cabin.Assigned>=0){
+                                if(row.Cabin.Assigned>=arrivingCrew.Count)throw new InvalidDataException("舱内指派无效");
+                                var assign=row.Local.GetComponent<Assignable>();
+                                if(assign!=null)assign.Assign(arrivingCrew[row.Cabin.Assigned].assignableProxy.Get());
+                            }
+                        }
+                        else if(row.Kind=="item")RestoreStack(row.Local,row.Items[0]);
+                        else RestoreLife(row,roomRows);
+                    }
+                    for(int i=0;i<arrivingCrew.Count;i++)RestoreCarry(arrivingCrew[i],arrivingLoad[i]);
+                    Debug.Log("[Galaxy Crew] restored cabin rows="+roomRows.Count+" people="+arrivingCrew.Count);
+                    arrivingLoad.Clear();arrivingCrew.Clear();
+                    roomRows=null;
+                    saveAfter=Time.realtimeSinceStartup+0.5f;
+                    return false;
+                }
+                if(roomData==null)return true;
+                var door=craft.GetPassengerModule().GetComponent<ClustercraftExteriorDoor>();
+                if(!door.HasTargetWorld() || door.GetInteriorDoor()==null)return false;
+                var room=door.GetTargetWorld();
+                using(var r=new CrewReader(roomData)){
+                    int dx=checked(room.WorldOffset.x-r.ReadInt32()),dy=checked(room.WorldOffset.y-r.ReadInt32());
+                    if(r.ReadInt32()!=room.WorldSize.x || r.ReadInt32()!=room.WorldSize.y)throw new InvalidDataException("航天舱尺寸不匹配");
+                    roomRows=DecodeScene(room,r,dx,dy);
+                    for(int y=0;y<room.WorldSize.y;y++)
+                    for(int x=0;x<room.WorldSize.x;x++){
+                        if(!r.ReadBoolean())continue;
+                        int c=Grid.XYToCell(room.WorldOffset.x+x,room.WorldOffset.y+y);
+                        var element=(SimHashes)r.ReadInt32();
+                        float mass=r.ReadSingle(),temp=r.ReadSingle();
+                        var disease=r.ReadByte();int germs=r.ReadInt32();
+                        if(!InWorld(room,c) || ElementLoader.FindElementByHash(element)==null ||
+                            !(mass>=0 && mass<=1e8f && temp>=0 && temp<1e5f) || germs<0)
+                            throw new InvalidDataException("舱内物质错误");
+                        if(!Grid.Foundation[c])SimMessages.ReplaceElement(c,element,null,mass,temp,disease,germs);
+                    }
+                    foreach(var row in roomRows){
+                        if(row.Kind=="building"){
+                            var def=DefFor(row.Tag);
+                            var mats=row.Materials.Select(m=>new Tag(m)).ToList();
+                            if(row.Cabin==null)throw new InvalidDataException("舱内建筑设置为空");
+                            // Native interiors may already contain a control station from the module template.
+                            if(!row.Cabin.Planned){
+                                var existing=Components.BuildingCompletes.GetWorldItems(room.id)
+                                    .FirstOrDefault(b=>b!=null && b.Def==def && Grid.PosToCell(b)==row.Cell);
+                                if(existing!=null){
+                                    row.Local=existing.gameObject;
+                                    continue;
+                                }
+                            }
+                            row.Local=row.Cabin.Planned?
+                                def.Instantiate(Grid.CellToPosCBC(row.Cell,Grid.SceneLayer.Building),(Orientation)row.Rotation,mats):
+                                def.Build(row.Cell,(Orientation)row.Rotation,null,mats,row.Temp,false);
+                        }else if(row.Kind=="item")row.Local=SpawnItem(row.Cell,row.Items[0]);
+                        else{
+                            var prefab=Prefab(row.Tag);
+                            row.Local=GameUtil.KInstantiate(prefab,new Vector3(row.X,row.Y,prefab.transform.position.z),
+                                row.Kind=="animal"?Grid.SceneLayer.Creatures:Grid.SceneLayer.BuildingFront);
+                            var plant=row.Local.GetComponent<MutantPlant>();
+                            if(plant!=null && row.Mutations!=null)plant.SetSubSpecies(row.Mutations.ToList());
+                            // A planted crop must be attached by the plot before its first simulation tick.
+                            if(row.Kind!="plant" || row.Cabin==null || row.Cabin.Planter<0)row.Local.SetActive(true);
+                        }
+                    }
+                    Debug.Log("[Galaxy Crew] arriving "+string.Join(",",roomRows.Select(row=>row.Tag+"@"+row.Cell+(row.Cabin!=null && row.Cabin.Planter>=0?" plot="+row.Cabin.Planter:""))));
+                    int count=r.ReadInt32();
+                    if(count<0 || count>32)throw new InvalidDataException("乘员数量错误");
+                    for(int i=0;i<count;i++){
+                        int x=r.ReadInt32(),y=r.ReadInt32();
+                        if(x<0 || y<0 || x>=room.WorldSize.x || y>=room.WorldSize.y)throw new InvalidDataException("乘员坐标错误");
+                        int c=Grid.XYToCell(room.WorldOffset.x+x,room.WorldOffset.y+y);
+                        if(!InWorld(room,c))throw new InvalidDataException("乘员越界");
+                        arrivingLoad.Add(ReadDetail<Carry>(r));
+                        using(var bytes=new CrewReader(r.ReadBytes(r.ReadInt32()))){
+                            var stored=ReadPerson(bytes,true);
+                            var dupe=MinionStorage.DeserializeMinion(stored,Grid.CellToPosCBC(c,Grid.SceneLayer.Move));
+                            arrivingCrew.Add(dupe.GetComponent<MinionIdentity>());
+                            Debug.Log("[Galaxy Crew] onboard "+dupe.GetProperName()+" W"+room.id);
+                        }
+                    }
+                    if(!r.IsFinished)throw new InvalidDataException("未知舱内数据");
+                    landedPeople|=count>0;
+                }
+                roomData=null;
+                saveAfter=Time.realtimeSinceStartup+0.5f;
+                return false;
+            }
+        }
+    }
+}

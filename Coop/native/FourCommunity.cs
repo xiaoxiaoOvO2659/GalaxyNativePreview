@@ -1,0 +1,330 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace GalaxyCoop.Native {
+ public sealed partial class NativeMod {
+    private static int SeatOf(SubscribedPlanet m,int world){
+        if(m==null || m.FourHomes==null || world<0)return -1;
+        int seat=Array.IndexOf(m.FourHomes,world);
+        if(seat>=0)return m.FourRulers==null?seat:m.FourRulers[seat];
+        if(PendingColony(m,world))return m.FourSeat;
+        return m.FourOwners!=null && m.FourOwners.TryGetValue(world,out seat)?seat:-1;
+    }
+    internal static int[] Published(SubscribedPlanet m,int seat){
+        return m.FourHomes.Where(id=>SeatOf(m,id)==seat).Concat(m.FourOwners.Where(x=>x.Value==seat).Select(x=>x.Key).OrderBy(x=>x)).ToArray();
+    }
+    private static PairRoom FleetRoom {get{return four==null?pair:four.Codec;}}
+    private sealed partial class PairRoom {
+        internal string FourCheckpoint(string name){return SaveTransfer("Four-"+name,Guid.NewGuid());}
+        internal ColonyStatus FourLife(){return LocalStatus();}
+        internal void FourStory(int id,int flags){
+            CheckStory(flags);SetStory(id,flags);CommitStories();
+        }
+        internal byte[] FlightPositions(){return SendFleet();}
+        internal void Traffic(byte[] records){ReceiveFleet(records);}
+        internal void TouchTraffic(){lastContact=Time.realtimeSinceStartup;}
+        internal void CombineFleet(IEnumerable<PairRoom> peers){
+            var contacts=new Dictionary<Guid,Contact>();
+            foreach(var lane in peers)foreach(var entry in lane.fleet)contacts[entry.Key]=entry.Value;
+            fleet=contacts;sessionReady=true;lastContact=Time.realtimeSinceStartup;
+        }
+    }
+    private sealed partial class FourSession {
+        private readonly byte[][] decks=new byte[4][];
+        private readonly int[][] reports=new int[4][];
+        private readonly int[] life=new int[4];
+        private readonly int[] votes=new int[4];
+        private readonly Queue<string>[] inbox=new Queue<string>[4];
+        private readonly Dictionary<int,int> proposals=new Dictionary<int,int>();
+        private readonly Dictionary<int,int> clashes=new Dictionary<int,int>();
+        private readonly Dictionary<int,int> decisions=new Dictionary<int,int>();
+        private int pollRound,challenge,ending;
+        private float pollTime,claimDeadline;
+        internal bool ownershipPending;
+        internal bool Disputed(int world){return clashes.ContainsKey(world);}
+        internal RoomChat Group;
+        private float lastTraffic;
+        internal byte[] Positions(){return lanes.First(p=>p!=null).FlightPositions();}
+        internal void Positions(int seat,byte[] data){lanes[seat].Traffic(data);Codec.CombineFleet(lanes.Where(p=>p!=null));}
+        internal void Decks(int seat,byte[] cabins){
+            decks[seat]=cabins;
+            Mark.Flights=decks.Where(b=>b!=null).SelectMany(b=>b).ToArray();
+        }
+        internal void Radio(LogicBroadcaster b){
+            foreach(var link in lanes)if(link!=null){
+                if(b==null)link.ClockRadio();else link.RadioChanged(b);
+            }
+        }
+        internal bool RescueAllowed(Clustercraft ship){
+            var tag=ship==null?null:ship.GetComponent<FlightIdentity>();
+            if(tag==null || tag.Owner!=SaveLoader.Instance.GameInfo.colonyGuid.ToString() ||
+                committing!=null || LandingPending(ship) || Locked(ship))return false;
+            var near=ClusterUtil.ClosestVisibleAsteroidToLocation(ship.Location);
+            if(near==null)return false;
+            int id=near.GetComponent<WorldContainer>().id;
+            if(LocalScene(id))return true;
+            if(FourCanSend(id))return true;
+            return FreeColony(Mark,id) && TakeOfflineColony(id);
+        }
+        private void PrepareCommunity(){
+            if(Mark.FourRulers==null)Mark.FourRulers=Enumerable.Range(0,Size).ToArray();
+            if(Mark.FourClosed==null)Mark.FourClosed=new string[4];
+            if(Mark.FourRulers.Length!=Size || Mark.FourRulers.Any(i=>i<0 || i>=Size) || Mark.FourClosed.Length!=4)
+                throw new IOException("改派记录损坏");
+            Mark.MapGuest=me!=0;
+            if(Mark.FourPending==null)Mark.FourPending=new Dictionary<int,byte[]>();
+            if(Mark.FourOwners==null)Mark.FourOwners=new Dictionary<int,int>();
+            foreach(var row in Mark.FourOwners){
+                ValidateClaim(row.Key);
+                if(row.Value<0 || row.Value>=Size || (row.Value==me)!=PendingColony(Mark,row.Key) ||
+                   (row.Value!=me && Components.LiveMinionIdentities.GetWorldItems(row.Key).Count>0))
+                    throw new InvalidDataException("多人星球归属冲突 W"+row.Key);
+            }
+            for(int i=0;i<Size;i++)inbox[i]=new Queue<string>();
+        }
+        private void ValidateClaim(int id){
+            var body=id<0 || id>=255?null:ClusterManager.Instance.GetWorld(id);
+            if(body==null || body.IsModuleInterior || Mark.FourHomes.Contains(id))
+                throw new InvalidDataException("无效的新增星球 W"+id);
+        }
+        private void CloseCommunity(){
+            Group=new RoomChat{Host=me==0,Link="多人",Broadcast=Broadcast};
+            foreach(var q in inbox.Take(Size))q.Clear();
+            Array.Clear(life,0,4);Array.Clear(votes,0,4);Array.Clear(reports,0,4);
+            challenge=ending=0;
+            proposals.Clear();clashes.Clear();decisions.Clear();
+            rollback=surrender=armed=-1;claimDeadline=0;
+            if(retiring>=0)damaged=true;
+            ownershipPending=Mine().Any(id=>!Mark.FourOwners.ContainsKey(id));
+            lastTraffic=0;
+            Codec.CloseFleet();Codec.ClearMapRockets();
+        }
+        private bool Broadcast(string text){
+            var others=Enumerable.Range(0,Size).Where(i=>i!=me && Online(i)).ToArray();
+            if(others.Length==0 || others.Any(i=>inbox[i].Count>=8))return false;
+            foreach(int i in others)inbox[i].Enqueue(text);
+            Group.Add(0,text,true);return true;
+        }
+        internal string Checkpoint(string label){return Codec.FourCheckpoint(label);}
+        private int LocalLife(){
+            if(!CanRotate || ownershipPending)return 0;
+            if(Components.LiveMinionIdentities.Count>0)return (int)ColonyStatus.Living;
+            return lanes.All(p=>p==null || p.FourLife()==ColonyStatus.Empty)?(int)ColonyStatus.Empty:0;
+        }
+        internal bool CanEnd {get{return ending>0 && LocalLife()==(int)ColonyStatus.Empty;}}
+        private void ObserveLife(){
+            int local=LocalLife();
+            if(me==0){
+                bool empty=local==2 && Enumerable.Range(1,Size-1).All(i=>life[i]==2 &&
+                    Time.realtimeSinceStartup-links[i].Contact<3);
+                if(!empty){ending=challenge=0;return;}
+                if(challenge==0)challenge=checked(++pollRound);
+                if(Enumerable.Range(1,Size-1).All(i=>votes[i]==challenge))ending=challenge;
+            }
+            if(CanEnd && !GameFlowManager.Instance.IsGameOver())GameFlowManager.Instance.smi.CheckForGameOver();
+        }
+        private int surrender=-1,retiring=-1,armed=-1,rollback=-1;
+        internal bool ConflictDialog(SteamLobby ui,Rect area){
+            if(instance==Guid.Empty || clashes.Count==0)return false;
+            int id=clashes.Keys.Min(),mask=clashes[id],winner;
+            bool decided=decisions.TryGetValue(id,out winner);
+            ui.Card(area);
+            float x=area.x+20,y=area.y+16,w=area.width-40;
+            ui.Caption(new Rect(x,y,w,34),"多人占领冲突   ·   "+ColonyLabel(id),1,18);
+            if(!decided){
+                int old;
+                bool fixedOwner=Mark.FourOwners.TryGetValue(id,out old);
+                ui.Caption(new Rect(x,y+39,w,75),me!=0?"等待房主核对双方的存档和归属。":fixedOwner?
+                    "该星已经登记并可能产生交割。只能保留登记所有者，避免其他交割记录失效。":"请选择保留哪位玩家的星球。其余玩家各自选择回档或放弃。",2,15);
+                if(me==0)for(int i=0;i<Size;i++)if((mask&(1<<i))!=0 && (!fixedOwner || i==old) &&
+                    ui.KeyButton(new Rect(x+i*120,y+145,114,42),"保留 "+Player(i,6),fixedOwner || Online(i),true))decisions[id]=i;
+            }else if(winner!=me && Mine().Contains(id)){
+                ui.Caption(new Rect(x,y+37,w,90),"归属 "+Player(winner)+"。放弃将清退这里的人员、停靠火箭及库存，其他星球保留。回档将重读本机占领前进度。",2,15);
+                if(ui.KeyButton(new Rect(x,y+146,220,42),"读取占领前档"))rollback=id;
+                if(ui.KeyButton(new Rect(x+232,y+146,240,42),armed==id?"确认清退并订阅":"放弃此星球",true,true)){
+                    if(armed==id)surrender=id;else armed=id;
+                }
+            }else ui.Caption(new Rect(x,y+55,w,76),"保留 "+Player(winner)+" 的进度。等待其他占领者完成选择。",0,16);
+            return true;
+        }
+        private void ConflictTick(){
+            int id=clashes.Keys.Min(),winner;
+            if(!decisions.TryGetValue(id,out winner))return;
+            if(rollback==id && winner!=me && Mine().Contains(id)){
+                string path;rollback=-1;
+                if(!Mark.ColonyBackups.TryGetValue(id,out path) || !File.Exists(path) ||
+                    !Path.GetFileName(path).StartsWith("Galaxy-Four-Before-W"+id+"-",StringComparison.Ordinal)){
+                    Show("占领前安全档不可用，请在原版读档页核对");return;
+                }
+                EndFour();LoadingOverlay.Load(()=>LoadScreen.DoLoad(path));return;
+            }
+            if(surrender==id && winner!=me && Mine().Contains(id)){
+                if(Mark.FourOwners.ContainsKey(id))throw new IOException("已登记的星球不能清退");
+                surrender=armed=-1;
+                try{Codec.DetachColony(id);retiring=id;}
+                catch{damaged=true;throw;}
+                return;
+            }
+            if(retiring==id){
+                if(Components.LiveMinionIdentities.GetWorldItems(id).Count!=0)return;
+                try{Checkpoint("Relinquish-W"+id);retiring=-1;}catch{damaged=true;throw;}
+            }
+            if(me!=0)return;
+            for(int i=0;i<Size;i++){
+                if((clashes[id]&(1<<i))==0)continue;
+                // A registered winner is already durable. Only the challenger must
+                // be present to give up its local copy. Never evict an absent owner.
+                int registered;
+                if(i==winner && Mark.FourOwners.TryGetValue(id,out registered) && registered==i)continue;
+                int[] ids=i==me?Mine():reports[i];
+                if(ids==null || !Online(i) || ids.Contains(id)!=(i==winner))return;
+            }
+            clashes.Remove(id);decisions.Remove(id);
+            if(!Mark.FourOwners.ContainsKey(id))proposals[id]=winner;
+            ownershipPending=clashes.Count>0 || proposals.Count>0;
+        }
+        private int[] Mine(){return Mark.OfflineClaims??new int[0];}
+        private void Plan(int seat,int[] ids){
+            if(ids.Length>64 || ids.Distinct().Count()!=ids.Length)throw new InvalidDataException("星球数量或编号异常");
+            foreach(int id in ids){
+                ValidateClaim(id);
+                int owner;
+                if(!Mark.FourOwners.TryGetValue(id,out owner) && !proposals.TryGetValue(id,out owner)){
+                    if(proposals.Count==0)claimDeadline=Time.realtimeSinceStartup+Lease;
+                    proposals[id]=seat;ownershipPending=true;continue;
+                }
+                if(owner!=seat){
+                    clashes[id]=(1<<owner)|(1<<seat)|(clashes.ContainsKey(id)?clashes[id]:0);
+                    ownershipPending=true;
+                }
+            }
+            if(Mark.FourOwners.Any(x=>x.Value==seat && !ids.Contains(x.Key)))
+                throw new InvalidDataException(Player(seat)+" 缺少已占领星球，请读取最新档");
+            reports[seat]=ids;
+        }
+        private void InstallOwners(Dictionary<int,int> owners){
+            foreach(var row in owners){
+                ValidateClaim(row.Key);
+                int old;
+                if(row.Value<0 || row.Value>=Size || (Mark.FourOwners.TryGetValue(row.Key,out old) && old!=row.Value) ||
+                   (row.Value==me)!=PendingColony(Mark,row.Key))
+                    throw new InvalidDataException("W"+row.Key+" 归属不一致，停止订阅");
+            }
+            Mark.FourOwners=owners;
+            Mark.PeerClaims=owners.Where(x=>x.Value!=me).Select(x=>x.Key).ToArray();
+            RefreshSubscriptions();
+        }
+        private void CommunityTick(){
+            if(instance==Guid.Empty)return;
+            if(clashes.Count>0)ConflictTick();
+            if(Group.Online && Time.realtimeSinceStartup>=lastTraffic){
+                lastTraffic=Time.realtimeSinceStartup+1;
+                Codec.TouchTraffic();
+            }
+            Mark.FilmSent|=Mark.FilmLocal&3;
+            if(Mark.LocalStories!=null)foreach(var row in Mark.LocalStories)
+                if(SeatOf(Mark,row.Key)==me && !clashes.ContainsKey(row.Key) &&
+                   (Mark.PublicStories==null || !Mark.PublicStories.ContainsKey(row.Key) || Mark.PublicStories[row.Key]!=row.Value))
+                    Codec.FourStory(row.Key,row.Value);
+            Group.Online=Enumerable.Range(0,Size).Any(i=>i!=me && Online(i));
+            if(me==0){
+                Plan(me,Mine());
+                // A provisional report is not a grant. If its seat leaves before
+                // registration, its next handshake will submit its claim again.
+                if(proposals.Count>0 && Time.realtimeSinceStartup>=claimDeadline){
+                    foreach(var row in proposals.ToArray()){
+                        if(clashes.ContainsKey(row.Key) || row.Value==me)continue;
+                        var ids=reports[row.Value];
+                        if(!Online(row.Value) || ids==null || !ids.Contains(row.Key))proposals.Remove(row.Key);
+                    }
+                    ownershipPending=proposals.Count!=0 || clashes.Count!=0;
+                }
+                // Collect the other seats' offline reports before finalising an unclaimed
+                // world. A prior durable grant may already have resulted in cargo.
+                if(proposals.Count>0 && clashes.Count==0 &&
+                   Enumerable.Range(1,Size-1).All(i=>reports[i]!=null || (!Online(i) && Time.realtimeSinceStartup>=claimDeadline)) &&
+                   proposals.All(e=>e.Value==me || (Online(e.Value) && reports[e.Value]!=null && reports[e.Value].Contains(e.Key)))){
+                    var next=new Dictionary<int,int>(Mark.FourOwners);
+                    foreach(var row in proposals)next.Add(row.Key,row.Value);
+                    InstallOwners(next);
+                    try{Checkpoint("Ownership");}catch{damaged=true;throw;}
+                    proposals.Clear();ownershipPending=false;Refresh();
+                }
+            }
+            PublicTick();ObserveLife();
+        }
+        private void WriteCommunity(BinaryWriter w,int to){
+            lanes[to].WritePublic(w);
+            if(me==0){
+                w.Write(challenge);w.Write(ending);
+                w.Write(Mark.FourOwners.Count);
+                foreach(var e in Mark.FourOwners){w.Write(e.Key);w.Write(e.Value);}
+                w.Write(clashes.Count);
+                foreach(var e in clashes){w.Write(e.Key);w.Write(e.Value);w.Write(decisions.ContainsKey(e.Key)?decisions[e.Key]:-1);}
+            }else{
+                int local=LocalLife();w.Write(local);w.Write(local==2?challenge:0);
+                w.Write(Group.Current);
+                var mine=retiring<0?Mine():Mine().Concat(new[]{retiring}).ToArray();w.Write(mine.Length);foreach(int id in mine)w.Write(id);
+            }
+        }
+        private void ReadCommunity(BinaryReader r,int from){
+            Group.Last=Time.realtimeSinceStartup;lanes[from].ReadPublic(r);
+            if(me==0){
+                life[from]=r.ReadInt32();votes[from]=r.ReadInt32();
+                int latency=r.ReadInt32();
+                if(life[from]<0 || life[from]>2 || latency<0 || latency>15000)throw new InvalidDataException("席位状态异常");
+                if(latency>0)Group.Sample(latency);
+                int count=r.ReadInt32();if(count<0 || count>64)throw new InvalidDataException("占领记录过多");
+                var ids=new int[count];for(int i=0;i<count;i++)ids[i]=r.ReadInt32();
+                Plan(from,ids);
+            }else{
+                Group.Sample(Math.Min(15000,Math.Max(1,(int)((Group.Last-pollTime)*1000))));
+                challenge=r.ReadInt32();ending=r.ReadInt32();
+                if(ending!=0 && ending!=challenge)throw new InvalidDataException("失败确认次序异常");
+                var next=new Dictionary<int,int>();
+                int n=r.ReadInt32();if(n<0 || n>255)throw new InvalidDataException("归属表异常");
+                for(int i=0;i<n;i++)next.Add(r.ReadInt32(),r.ReadInt32());
+                n=r.ReadInt32();if(n<0 || n>255)throw new InvalidDataException("占领冲突记录异常");
+                clashes.Clear();decisions.Clear();for(int i=0;i<n;i++){
+                    int id=r.ReadInt32(),mask=r.ReadInt32(),winner=r.ReadInt32();ValidateClaim(id);
+                    if(mask<1 || mask>=(1<<Size) || winner>=Size || winner< -1 || (winner>=0 && (mask&(1<<winner))==0))throw new InvalidDataException("无效的占领裁决");
+                    clashes.Add(id,mask);if(winner>=0)decisions.Add(id,winner);
+                }
+                ownershipPending=n>0 || Mine().Any(id=>!next.ContainsKey(id));
+                if(clashes.Count==0){
+                    if(Mark.FourOwners.Any(x=>!next.ContainsKey(x.Key) || next[x.Key]!=x.Value))
+                        throw new InvalidDataException("房主缺少已知归属，请读取最新档");
+                    if(next.Count!=Mark.FourOwners.Count){InstallOwners(next);Refresh();}
+                }
+            }
+        }
+        internal void AddGroup(BinaryWriter w,int to){
+            w.Write(inbox[to].Count>0?inbox[to].Dequeue():"");
+            w.Write(Mark.FilmLocal&(StayMovie|ArtifactMovie));
+            var rows=Mark.LocalStories;
+            var ids=Published(Mark,me).Where(id=>rows!=null && rows.ContainsKey(id)).ToArray();
+            w.Write(ids.Length);
+            foreach(int id in ids){w.Write(id);w.Write(rows[id]);}
+        }
+        internal void ReadGroup(BinaryReader r,int from){
+            string text=r.ReadString();
+            if(text.Length>0){
+                if(!PairProtocol.ValidMessage(text))throw new InvalidDataException("群聊格式错误");
+                var line=Group.Add(0,text,false);line.Seat=Player(from);line.PlayerIndex=from;
+            }
+            int films=r.ReadInt32();if((films&~3)!=0)throw new InvalidDataException("未知剧情");
+            Mark.FilmReceived|=films;
+            int n=r.ReadInt32();if(n<0 || n>255)throw new InvalidDataException("剧情表异常");
+            for(int i=0;i<n;i++){
+                int id=r.ReadInt32(),flags=r.ReadInt32();
+                if(clashes.ContainsKey(id))continue;
+                if(SeatOf(Mark,id)!=from)throw new InvalidDataException("剧情归属冲突");
+                Codec.FourStory(id,flags);
+            }
+        }
+    }
+ }
+}

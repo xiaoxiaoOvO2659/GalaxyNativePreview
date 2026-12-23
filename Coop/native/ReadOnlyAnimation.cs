@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+
+namespace GalaxyCoop.Native
+{
+    public sealed partial class NativeMod
+    {
+        public sealed partial class StatusBadge
+        {
+            private void Update()
+            {
+                if(FleetRoom!=null && !ClosingRoom && GameReady(Game.Instance))FleetRoom.UpdateDisplay();
+            }
+        }
+        private sealed partial class PairRoom
+        {
+            // Only a clip on the local prefab may be used. Never accept filenames,
+            // object identifiers, event handlers or prefab data from the network.
+            private sealed class DisplayPose
+            {
+                public int Clip;
+                public float At;
+                public bool Left,Loop;
+            }
+            private static DisplayPose SampleDisplay(GameObject obj,string kind,BuildingComplete building,bool preview)
+            {
+                if(!preview && ((building!=null && PassiveStructure(building.Def)) || kind=="dig"))return null;
+                var a=obj.GetComponent<KBatchedAnimController>();
+                if(a==null || !a.enabled || a.CurrentAnim==null || !a.currentAnim.IsValid)return null;
+                if(!preview && kind=="item" && a.CurrentAnim.numFrames<=1)return null;
+                float t=a.GetElapsedTime();
+                return new DisplayPose{Clip=a.currentAnim.HashValue,Left=a.FlipX,At=t>=0 && t<=86400?t:0,
+                    Loop=a.PlayMode==KAnim.PlayMode.Loop && !a.IsStopped() && !SpeedControlScreen.Instance.IsPaused};
+            }
+            private static void ValidatePose(DisplayPose p)
+            {
+                if(p!=null && !(p.At>=0 && p.At<=86400))throw new InvalidDataException("订阅动画时间无效");
+            }
+            // A standalone controller has no building, SaveLoadRoot, collider, brain,
+            // storage, KSelectable or KPrefabID. No Play/Stop on gameplay controllers.
+            private static KBatchedAnimController DisplayController(GameObject go,KBatchedAnimController source,
+                DisplayPose pose,bool ui,bool rocket)
+            {
+                ValidatePose(pose);
+                if(source==null || source.AnimFiles==null || source.AnimFiles.Length==0 ||
+                    source.AnimFiles[0]==null || !source.AnimFiles[0].IsBuildLoaded)return null;
+                go.SetActive(false);
+                var a=go.AddComponent<KBatchedAnimController>();
+                a.AnimFiles=source.AnimFiles;
+                a.initialAnim=null;
+                a.randomiseLoopedOffset=false;
+                if(ui){
+                    a.materialType=KAnimBatchGroup.MaterialType.UI;
+                    a.animScale=1f;
+                    a.setScaleFromAnim=true;
+                }else{
+                    a.animScale=source.animScale;a.animWidth=source.animWidth;a.animHeight=source.animHeight;
+                    a.sceneLayer=source.sceneLayer;a.fgLayer=source.fgLayer;
+                    if(!rocket){
+                        a.Offset=source.Offset;a.Rotation=source.Rotation;a.FlipY=source.FlipY;
+                    }
+                }
+                go.SetActive(true);
+                HashedString clip=pose==null?HashedString.Invalid:new HashedString(pose.Clip);
+                if(!clip.IsValid || !a.HasAnimation(clip)){
+                    if(!rocket)return null;
+                    clip=new HashedString("grounded");
+                    if(!a.HasAnimation(clip))return null;
+                }
+                a.FlipX=pose!=null && pose.Left;
+                a.Play(clip,pose!=null && pose.Loop?KAnim.PlayMode.Loop:KAnim.PlayMode.Paused);
+                if(a.CurrentAnim==null)return null;
+                if(pose!=null)a.SetElapsedTime(Mathf.Min(a.CurrentAnim.totalTime,pose.At));
+                a.UpdateAnim(0);
+                return a;
+            }
+
+            private sealed class Visual
+            {
+                internal GameObject Anchor;
+                internal KBatchedAnimController Original;
+                internal GameObject View;
+                internal int Cell;
+                internal DisplayTarget Target;
+                internal void Release(){
+                    if(View!=null){View.SetActive(false);UnityEngine.Object.Destroy(View);}
+                    if(Original!=null)Original.enabled=true;
+                }
+            }
+            private sealed class DisplayTarget
+            {
+                internal GameObject Anchor;
+                internal DisplayPose Pose;
+                internal BuildingDef Module;
+                internal int Cell;
+            }
+            private readonly Dictionary<int,List<DisplayTarget>> displays=new Dictionary<int,List<DisplayTarget>>();
+            private readonly List<Visual> showing=new List<Visual>();
+            private int showingWorld=-1;
+            private float nextDisplay;
+            private bool refreshDisplay;
+            private void ClearDisplay()
+            {
+                foreach(var view in showing)view.Release();
+                showing.Clear();showingWorld=-1;
+            }
+            private void RememberDisplay(int world,List<SceneEntry> rows)
+            {
+                if(showingWorld==world)refreshDisplay=true;
+                var targets=new List<DisplayTarget>();
+                foreach(var row in rows){
+                    if(row.Local==null)continue;
+                    if(row.Pose!=null)targets.Add(new DisplayTarget{Anchor=row.Local,Cell=row.Cell,Pose=row.Pose});
+                    var p=row.Parked;
+                    if(p==null)continue;
+                    for(int i=0;i<p.Cells.Length;i++)targets.Add(new DisplayTarget{Anchor=row.Local,Cell=p.Cells[i],
+                        Pose=p.Poses==null?null:p.Poses[i],Module=DefFor(p.Modules[i])});
+                }
+                displays[world]=targets;
+            }
+            private static bool SameModule(Visual view,DisplayTarget target)
+            {
+                var old=view.Target;
+                if(view.View==null || old.Anchor!=target.Anchor || old.Cell!=target.Cell || old.Module!=target.Module)return false;
+                var a=old.Pose;var b=target.Pose;
+                return a==null?b==null:b!=null && a.Clip==b.Clip && a.Left==b.Left && a.Loop==b.Loop;
+            }
+            private void ShowTarget(DisplayTarget target,List<Visual> previous)
+            {
+                var obj=target.Anchor;
+                if(obj==null || !obj.activeInHierarchy || Grid.Visible[target.Cell]==0 ||
+                    !InWorld(ClusterManager.Instance.GetWorld(showingWorld),target.Cell))return;
+                var def=target.Module;
+                bool rocket=def!=null;
+                if(rocket){
+                    var pad=obj.GetComponent<LaunchPad>();
+                    if(pad==null || pad.HasRocket())return;
+                    if(previous!=null)for(int i=0;i<previous.Count;i++){
+                        var keptView=previous[i];
+                        if(!SameModule(keptView,target))continue;
+                        previous.RemoveAt(i);
+                        showing.Add(keptView);
+                        if(target.Pose!=null && !target.Pose.Loop){
+                            var frozen=keptView.View.GetComponent<KBatchedAnimController>();
+                            frozen.SetElapsedTime(Mathf.Min(frozen.CurrentAnim.totalTime,target.Pose.At));
+                            frozen.UpdateAnim(0);
+                        }
+                        return;
+                    }
+                }
+                var source=(rocket?def.BuildingComplete:obj).GetComponent<KBatchedAnimController>();
+                if(source==null)return;
+                // Native tiles, symbol overrides, tints and static items are best
+                // left on the existing renderer if the selected clip already agrees.
+                if(!rocket && (!source.enabled || source.usingNewSymbolOverrideSystem ||
+                   (source.currentAnim.HashValue==target.Pose.Clip && source.FlipX==target.Pose.Left)))return;
+                var view=new GameObject("Galaxy read-only "+(rocket?def.PrefabID:obj.name));
+                bool kept=false;
+                try{
+                    view.layer=source.gameObject.layer;
+                    view.transform.position=rocket?Grid.CellToPosCBC(target.Cell,def.SceneLayer)+def.GetVisualizerOffset():obj.transform.position;
+                    var a=DisplayController(view,source,target.Pose,false,rocket);
+                    if(a==null)return;
+                    if(!rocket){
+                        a.TintColour=source.TintColour;
+                        source.enabled=false;
+                    }
+                    showing.Add(new Visual{Target=target,Anchor=obj,Original=rocket?null:source,Cell=target.Cell,View=view});
+                    kept=true;
+                }finally{
+                    if(!kept){view.SetActive(false);UnityEngine.Object.Destroy(view);}
+                }
+            }
+            internal void UpdateDisplay()
+            {
+                int id=ClusterManager.Instance.activeWorldId;
+                if(move!=null ||
+                    (ClusterMapScreen.Instance!=null && ClusterMapScreen.Instance.isActiveAndEnabled) ||
+                    !ReadOnlyWorld(id))id=-1;
+                if(showingWorld!=id)ClearDisplay();
+                if(parkedPanel!=null && inspectedWorld!=id)CloseParked();
+                if(id<0)return;
+                if(staged!=null && destination!=null && destination.id==id)return;
+                List<DisplayTarget> targets;
+                if(!displays.TryGetValue(id,out targets))return;
+                if(showingWorld==id && !refreshDisplay){
+                    if(Time.unscaledTime<nextDisplay)return;
+                    nextDisplay=Time.unscaledTime+0.25f;
+                    for(int i=showing.Count-1;i>=0;i--){
+                        var v=showing[i];
+                        if(v.Anchor!=null && v.Anchor.activeInHierarchy && Grid.Visible[v.Cell]!=0)continue;
+                        v.Release();showing.RemoveAt(i);
+                    }
+                    return;
+                }
+                List<SceneEntry> pads;
+                if(parked.TryGetValue(id,out pads))RefreshTowers(pads);
+                List<Visual> previous=null;
+                if(showing.Count!=0){
+                    previous=new List<Visual>();
+                    foreach(var v in showing){
+                        if(v.Target.Module!=null)previous.Add(v);
+                        else v.Release();
+                    }
+                    showing.Clear();
+                }
+                showingWorld=id;refreshDisplay=false;
+                foreach(var target in targets){
+                    try{ShowTarget(target,previous);}
+                    catch(Exception e){Debug.LogWarning("[Galaxy Display] W"+id+" @"+target.Cell+" "+e.GetBaseException().Message);}
+                }
+                if(previous!=null)foreach(var old in previous)old.Release();
+            }
+        }
+    }
+}

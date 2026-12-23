@@ -1,0 +1,139 @@
+using System;
+using System.Linq;
+using System.IO;
+using System.Collections.Generic;
+using UnityEngine;
+using Steamworks;
+namespace GalaxyCoop.Native {
+ public sealed partial class NativeMod {
+    private sealed partial class PairRoom {
+        private string Bilateral(Ledger l){
+            string a=l.Sent+"-"+l.Id.ToString("N"),b=l.Received+"-"+l.Receipt.ToString("N");
+            return replica.FourSeat<peerSeat?a+"/"+b:b+"/"+a;
+        }
+        internal string PairProof(){
+            if(durable==null || broken || fault!=null || writing!=null || waiting!=null || pendingReply!=null ||
+               savedOffer!=null || departures.Count!=0 || move!=null || mineInbox!=null || skyInbox!=null ||
+               (publicLane && (sky==null || mining==null || mining.State==Requested || Backlog!=null && Backlog.Length>0)))return null;
+            string stamp=Bilateral(durable);
+            if(publicLane)stamp+="|"+Bilateral(sky)+"|"+mining.Number+"-"+mining.Id.ToString("N");
+            return BitConverter.ToString(OwnerHash(System.Text.Encoding.UTF8.GetBytes(stamp))).Replace("-","");
+        }
+        internal string SafeStamp(){
+            string stamp=LaneStamp();
+            if(CurrentHead()!=stamp || stamp!=head)throw new IOException("请先恢复最新的交割档");
+            return stamp;
+        }
+    }
+    private static string FourDirectory(){
+        return Path.Combine(FreightRoot,"Four","History",SaveLoader.Instance.GameInfo.colonyGuid.ToString("N"));
+    }
+    private static string NewLocalSave(){
+        var folder=FourDirectory();
+        Directory.CreateDirectory(folder);
+        if(!PlainPath(folder))throw new IOException("本席历史目录无效");
+        var name=System.DateTime.Now.ToString("yyyyMMdd-HHmmssfff")+"-"+Guid.NewGuid().ToString("N").Substring(0,8);
+        return Path.Combine(folder,name+".sav");
+    }
+    private sealed partial class FourSession {
+        private string Watermarks(){
+            return string.Join("|",lanes.Select((p,i)=>p==null?(i==me?Mark.FourId:""):p.SafeStamp()).ToArray());
+        }
+        private void RecordIndependent(string dest,string digest){
+            if(change!=null || Frozen || Mark.FourPending.Count!=0 || Mark.PendingMine!=null || Mark.PickupFrozen || Mark.StoryPlaying!=0 || Mark.ImpactPlaying)return;
+            var proof=lanes.Select(p=>p==null?new string('0',64):p.PairProof()).ToArray();
+            if(proof.Any(p=>p==null))return;
+            var id=Guid.NewGuid().ToString("N");
+            var info=new[]{Identity,LocalId,Token(id,"独立存档"),digest,"独立存档",Epoch.ToString("N"),Branch,
+                string.Join("|",lanes.Select(l=>l==null?"":l.SafeStamp()).ToArray()),Mark.FourHistory.Substring(Mark.FourHistory.Length-32),""};
+            info[9]=Seal(info);
+            var lines=info.Concat(new[]{string.Concat(proof),""}).ToArray();
+            lines[11]=Seal(lines);Atomic(dest+".match",lines);
+        }
+        internal void Remember(string file,string kind="安全",bool managed=false){
+            try{
+                if(file==null || committing!=null || Applying || retiring>=0 || clashes.Count!=0 || ownershipPending)return;
+                string stamp=Watermarks();
+                var dest=managed?file:NewLocalSave();
+                if(!managed)File.Copy(file,dest,false);
+                else if(!PlainPath(file) || Path.GetFullPath(FourDirectory())!=Path.GetDirectoryName(Path.GetFullPath(file)) ||
+                    !LocalName.IsMatch(Path.GetFileName(file)))throw new IOException("本席安全档写入位置不符");
+                FlushSave(dest);
+                string digest=Digest(dest);
+                File.WriteAllLines(dest+".tmp",new[]{stamp,digest,Path.GetFileName(file),Epoch.ToString("N"),Branch});
+                File.Move(dest+".tmp",dest+".ok");
+                Describe(dest,file,digest,kind,-1,Guid.Empty);
+                pendingCleanup=true;
+                if(!managed || kind=="安全")RecordIndependent(dest,digest);
+            }catch(Exception e){Debug.LogWarning("[Galaxy Four] history "+e);if(managed)throw;Show("安全档副本创建失败，原版档已保留 "+e.Message);}
+        }
+        internal List<string> Usable(){
+            var folder=FourDirectory();var result=LocalCandidates(false);
+            if(!Directory.Exists(folder) || result.Count>=5)return result;
+            string stamp=Watermarks();
+            foreach(string seal in Directory.GetFiles(folder,"*.sav.ok").OrderByDescending(x=>x)){
+                try{
+                    var path=seal.Substring(0,seal.Length-3);
+                    if(File.Exists(path+".point"))continue;
+                    var record=File.ReadAllLines(seal);
+                    if(record.Length<3 || record.Length>5 || (record.Length<5?Guid.Empty.ToString("N"):record[4])!=Branch ||
+                       (record.Length==3?Epoch!=Guid.Empty:record[3]!=Epoch.ToString("N")) || record[0]!=stamp || !File.Exists(path) || Digest(path)!=record[1])continue;
+                    if(!result.Contains(path))result.Add(path);
+                    if(result.Count>=5)break;
+                }catch(IOException){continue;}
+            }
+            return result.OrderByDescending(x=>File.GetLastWriteTimeUtc(x)).Take(5).ToList();
+        }
+    }
+    internal static string FourTitle(string file){return four.Present(file);}
+    internal static string StorageSummary(){return four.Space();}
+    internal static string StoreHint {get{return four.LocalBlocked?"交割记录落后，优先读取第一份存档。无匹配时请全员共同恢复。":
+        four.AllPresent?"仅列出最近五份匹配进度。旧档在交割结清后自动清理。":"离线保护中。等全员重连且交割结清后再清理旧档。";}}
+    internal static string HistoryLocation {get{return FourDirectory();}}
+    internal static List<string> FourFiles(bool create){
+        if(!create && four!=null && four.LocalBlocked && !FourActive)return four.LocalCandidates(true);
+        if(four==null || Assigning || FourWriting || committing!=null || !Game.Instance.CanSave() || four.ownershipPending)
+            throw new IOException("请等待交割和订阅结束");
+        if(create)four.Remember(four.Checkpoint("Manual"),"安全",true);
+        return four.Usable();
+    }
+    internal static void ResumeFile(string file){
+        if(FourActive || !FourFiles(false).Contains(file))throw new IOException("请离房并核对全部交割记录");
+        LoadingOverlay.Load(()=>LoadScreen.DoLoad(file));
+    }
+ }
+ public sealed partial class SteamLobby {
+    private bool fourHistoryPage;
+    private List<string> safeList;
+    private string historyError,choice,storeInfo;
+    private CSteamID lastFourLobby;
+    private void HistoryFour(){
+        try{
+            if(NativeMod.FourHost){
+                if(Hit(new Rect(16,152,249,35),"全员共同保存",tile,mint))NativeMod.FourGroup(true);
+                if(Hit(new Rect(274,152,252,35),"查找共同回档点",tile,mint))NativeMod.FourGroup(false);
+            }else Caption(new Rect(21,152,500,36),"全员暂停后，由房主发起共同保存或恢复。");
+            if(safeList==null){safeList=NativeMod.FourFiles(false);storeInfo=NativeMod.StorageSummary();}
+            if(Hit(new Rect(16,106,202,35),"保存我的安全档",mint,tile)){
+                safeList=NativeMod.FourFiles(true);storeInfo=NativeMod.StorageSummary();historyError=null;
+            }
+            if(Hit(new Rect(227,106,150,35),CopyText("复制存档位置"),tile,light))CopyValue(NativeMod.HistoryLocation,"复制存档位置");
+            if(Hit(new Rect(386,106,140,35),"重新核对",tile,light)){safeList=NativeMod.FourFiles(false);storeInfo=NativeMod.StorageSummary();historyError=null;}
+            if(safeList.Count==0)Caption(new Rect(23,202,496,60),"没有通过文件校验并且全部交割记录均匹配的安全档。");
+            int i=0;
+            foreach(var file in safeList){
+                int y=192+i++*42;
+                Block(new Rect(16,y+2,510,39),choice==file?plum:well);
+                Text(new Rect(25,y,364,42),NativeMod.FourTitle(file),light,14);
+                if(Hit(new Rect(395,y+3,129,36),choice==file?"确认读档":"读取此档",choice==file?mint:tile,light)){
+                    if(NativeMod.FourActive)historyError="请先保存并离开房间，再读取本席档案。";
+                    else if(choice!=file){choice=file;historyError="未保存的进度将丢失。再次点击确认读档。";}
+                    else NativeMod.ResumeFile(file);
+                }
+            }
+        }catch(Exception e){historyError=e.GetBaseException().Message;safeList=new List<string>();}
+        Text(new Rect(22,408,500,31),storeInfo??"请重新核对本席存档",light,14);
+        Text(new Rect(22,439,500,48),historyError??NativeMod.StoreHint,historyError==null?muted:amber,13);
+    }
+ }
+}

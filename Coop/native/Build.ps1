@@ -1,0 +1,25 @@
+#requires -Version 7.2
+param([switch]$PartyLab)
+$nativeSource = $PSScriptRoot
+. "$nativeSource/../../P0/scripts/Environment.ps1"
+Assert-OniBuild
+$destination = [IO.Path]::GetFullPath("$nativeSource/../../build/native-coop/GalaxyNativePreview")
+if($PartyLab){$destination=[IO.Path]::GetFullPath("$nativeSource/../../build/party-lab/GalaxyNativePreview")}
+[void][IO.Directory]::CreateDirectory($destination)
+$compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+$references = 'mscorlib','System','System.Core','netstandard','Unity.TextMeshPro','UnityEngine','UnityEngine.CoreModule',
+    'Newtonsoft.Json','FMODUnity','UnityEngine.VideoModule','UnityEngine.TextRenderingModule','UnityEngine.IMGUIModule','UnityEngine.InputLegacyModule','UnityEngine.UI','UnityEngine.UIModule','Assembly-CSharp',
+    'Assembly-CSharp-firstpass','0Harmony','com.rlabrecque.steamworks.net' | ForEach-Object { "/reference:$managed/$_.dll" }
+$sources = Resolve-Path -LiteralPath "$nativeSource/NativeMod.cs","$nativeSource/FourMap.cs","$nativeSource/FourRoom.cs","$nativeSource/FourSave.cs","$nativeSource/FourSync.cs","$nativeSource/ViewPlan.cs","$nativeSource/ViewPanel.cs","$nativeSource/ViewPipe.cs","$nativeSource/LiveChanges.cs","$nativeSource/ChangeScene.cs","$nativeSource/FourHistoryPanel.cs","$nativeSource/FourStore.cs","$nativeSource/FourSky.cs","$nativeSource/FourCommunity.cs","$nativeSource/FourAuthority.cs","$nativeSource/FourRecovery.cs","$nativeSource/FourRetry.cs","$nativeSource/FourUpgrade.cs","$nativeSource/FourWarp.cs","$nativeSource/FourEnroll.cs","$nativeSource/FourFreight.cs","$nativeSource/FourRelay.cs","$nativeSource/FourContinuity.cs","$nativeSource/FourDirect.cs","$nativeSource/FourPeerResume.cs","$nativeSource/FourPanel.cs","$nativeSource/MapContent.cs","$nativeSource/StartMap.cs","$nativeSource/PrintCycle.cs","$nativeSource/StoryDistribution.cs","$nativeSource/StoryLottery.cs","$nativeSource/StartingCrew.cs","$nativeSource/ExtraColony.cs","$nativeSource/OwnerList.cs","$nativeSource/SpecialTransit.cs","$nativeSource/Trial.cs","$nativeSource/SaveVault.cs","$nativeSource/Session.cs","$nativeSource/SteamLobby.cs",
+    "$nativeSource/SteamPacket.cs","$nativeSource/WorldProtocol.cs","$nativeSource/ColonyWork.cs",
+    "$nativeSource/PlanetView.cs","$nativeSource/PairProtocol.cs","$nativeSource/PairRoom.cs","$nativeSource/ChatPanel.cs","$nativeSource/ColonyPanel.cs","$nativeSource/PlayerNames.cs","$nativeSource/TcpPanel.cs","$nativeSource/Authority.cs",
+    "$nativeSource/PairSelector.cs","$nativeSource/ReadOnly.cs","$nativeSource/Radio.cs","$nativeSource/RadioRoom.cs","$nativeSource/OpeningProtocol.cs","$nativeSource/OpeningHost.cs",
+    "$nativeSource/OpeningGuest.cs","$nativeSource/GuestFrontend.cs","$nativeSource/GuestCards.cs","$nativeSource/RoomExit.cs","$nativeSource/QuickReconnect.cs","$nativeSource/SafePair.cs","$nativeSource/SafeHistory.cs","$nativeSource/HistoryMatch.cs","$nativeSource/HistoryOffer.cs","$nativeSource/HistoryPanel.cs","$nativeSource/OwnerStream.cs","$nativeSource/OpeningRoom.cs","$nativeSource/LocalStart.cs","$nativeSource/SoloJoin.cs","$nativeSource/PlanetSync.cs","$nativeSource/Stability.cs","$nativeSource/LiveScene.cs","$nativeSource/BuildingState.cs","$nativeSource/Operations.cs","$nativeSource/DenseScene.cs","$nativeSource/Subscription.cs","$nativeSource/PlanetDelta.cs","$nativeSource/EventCapture.cs","$nativeSource/ColonySurvival.cs","$nativeSource/QuietRegion.cs","$nativeSource/StarChart.cs","$nativeSource/StarCells.cs","$nativeSource/Mining.cs","$nativeSource/MiningClock.cs","$nativeSource/OfflinePickup.cs","$nativeSource/OfflineColony.cs","$nativeSource/ArtifactTransfer.cs","$nativeSource/MeteorSync.cs","$nativeSource/StormClock.cs","$nativeSource/ImpactorSync.cs","$nativeSource/StoryMovies.cs","$nativeSource/StorySync.cs","$nativeSource/WorldSites.cs","$nativeSource/SiteObjects.cs","$nativeSource/TearSync.cs","$nativeSource/SkyLedger.cs","$nativeSource/Knowledge.cs","$nativeSource/Freight.cs","$nativeSource/Transit.cs","$nativeSource/Orbital.cs","$nativeSource/Recovery.cs","$nativeSource/Crew.cs","$nativeSource/BionicCrew.cs","$nativeSource/Rocket.cs","$nativeSource/Cabin.cs","$nativeSource/CabinControls.cs","$nativeSource/CabinWork.cs","$nativeSource/FlightMap.cs","$nativeSource/FleetView.cs","$nativeSource/ParkedView.cs","$nativeSource/ReadOnlyAnimation.cs","$nativeSource/RemoteCrew.cs","$nativeSource/FleetPanel.cs","$nativeSource/Docking.cs","$nativeSource/Boarding.cs","$nativeSource/DockPanel.cs","$nativeSource/CargoItems.cs","$nativeSource/CargoTree.cs","$nativeSource/../src/Wire.cs" |
+    Select-Object -ExpandProperty Path
+if($PartyLab){
+    $sources+=@(Get-ChildItem "$nativeSource/../multiplayer" -Filter '*.cs'|Select-Object -ExpandProperty FullName)
+    $references+='/define:PARTY_LAB'
+}
+& $compiler /noconfig /nostdlib /nologo /target:library /warnaserror+ "/out:$destination/GalaxyNativePreview.dll" @references @sources
+if ($LASTEXITCODE) { throw 'Native preview compilation failed' }
+Copy-Item -LiteralPath "$nativeSource/mod.yaml","$nativeSource/mod_info.yaml" -Destination $destination
