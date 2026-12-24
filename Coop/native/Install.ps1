@@ -1,12 +1,10 @@
 #requires -Version 5.1
 param([string]$DocumentsDirectory=[Environment]::GetFolderPath('MyDocuments'),[switch]$CheckOnly)
 $ErrorActionPreference='Stop'
-$mapId='CGM-MultiStart'
 $modId='GalaxyNativePreview'
 if(!(Test-Path -LiteralPath $DocumentsDirectory -PathType Container)){throw 'Windows Documents directory missing'}
 $rootDir=Join-Path (Resolve-Path -LiteralPath $DocumentsDirectory).Path 'Klei/OxygenNotIncluded'
 $mods=Join-Path $rootDir 'mods/Local'
-$targetMap=Join-Path $mods $mapId
 $targetMod=Join-Path $mods $modId
 function Test-GameClosed {
     if((Get-Process OxygenNotIncluded -ErrorAction SilentlyContinue) -and
@@ -39,7 +37,6 @@ function Assert-ModDirectory([string]$Folder,[string[]]$Allowed){
         elseif($entry.Extension -eq '.dll' -and $entry.Name -notin $Allowed){throw "Unexpected DLL preserved: $entry"}
     }
 }
-$legacy=Test-Path -LiteralPath $targetMap
 $existing=Test-Path -LiteralPath $targetMod
 if($existing){
     Assert-ModDirectory $targetMod @('GalaxyNativePreview.dll','ClusterTraitGenerationManager.dll')
@@ -48,10 +45,9 @@ if($existing){
         throw "Unrecognized mod in $targetMod. Preserved."
     }
 }
-if($legacy){throw 'Move standalone CGM-MultiStart outside Mods/Local first. Its files were preserved.'}
 $oldDll=Test-Path -LiteralPath "$targetMod/ClusterTraitGenerationManager.dll"
 if(!$oldDll -and (Test-NativeInstall $targetMod)){
-    Write-Host 'Galaxy Together 0.3.23 is ready. Enable only Galaxy Together and restart ONI.'
+    Write-Host 'Galaxy Together 0.3.28 is ready. Enable Galaxy Together and the content mods needed for this save, then restart ONI.'
     return
 }
 if($CheckOnly){throw 'Installation incomplete. Run Install.cmd'}
@@ -88,4 +84,4 @@ try{
 }
 if($existing){Write-Host "Backup: $backupDir"}
 Write-Host "Verified Galaxy Together in $targetMod"
-Write-Host 'Enable only Galaxy Together. Disable standalone CGM, GTDualStart and workshop CGM, then restart ONI.'
+Write-Host 'Enable Galaxy Together and restart ONI. Do not enable duplicate multiplayer mods.'

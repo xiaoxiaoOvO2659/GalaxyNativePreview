@@ -55,6 +55,8 @@ namespace GalaxyCoop.Native
                 App.LoadScene("frontend");
             }
         }
+        private bool rosterBlocked,localCards;
+        private string submitted;
         private readonly GuestCards cards=new GuestCards();
         internal bool Busy {get{return firstFailure!=0 || queued!=null || pending!=null && !reading;}}
         internal bool Locked {get{return Busy || view==null || view.GuestReady;}}
@@ -158,10 +160,30 @@ namespace GalaxyCoop.Native
                 launch.GetComponentInChildren<LocText>().text=!chosen?"选为我的初始星":view.GuestReady?"取消确认":"确认星球和设置";
             }
             if(crew!=null && view.Phase==OpeningPhase.Crew && Time.frameCount>loadedFrame+3){
-                bool ready=cards.Ready;
+                var roster=OpeningCompatibility.Cards(crew);
+                if(roster.Length!=StartingCrew.CrewSize || !cards.Matches(crew))localCards=true;
+                if(view.GuestReady && !Busy && submitted!=null){
+                    bool changed;
+                    try{changed=submitted!=OpeningCompatibility.Pack(roster);}catch(Exception){changed=true;}
+                    if(changed)Send(OpeningAction.Withdraw);
+                }
+                if(!OpeningCompatibility.Matches(crew,null)){
+                    crew.SetProceedButtonActive(false,OpeningCompatibility.Mismatch);
+                    if(view.GuestReady && !Busy)Send(OpeningAction.Withdraw);
+                    rosterBlocked=true;
+                    return;
+                }
+                if(localCards){
+                    rosterBlocked=false;
+                    crew.SetProceedButtonActive(roster.All(c=>c.Stats!=null));
+                    ((KButton)Field(crew,"proceedButton")).GetComponentInChildren<LocText>().text=view.GuestReady?"取消确认":"确认 "+roster.Length+" 人";
+                    return;
+                }
+                bool ready=cards.Ready && !rosterBlocked;
+                rosterBlocked=false;
                 cards.Apply(crew,view);
                 if(ready!=cards.Ready)crew.SetProceedButtonActive(cards.Ready);
-                ((KButton)Field(crew,"proceedButton")).GetComponentInChildren<LocText>().text=view.GuestReady?"取消确认":"确认我的三人";
+                ((KButton)Field(crew,"proceedButton")).GetComponentInChildren<LocText>().text=view.GuestReady?"取消确认":"确认我的名单";
             }
         }
 
@@ -193,7 +215,19 @@ namespace GalaxyCoop.Native
             var g=Active;
             if(checkout!=null)return true;
             if(g==null || !g.starting)return false;
-            if(g.crew!=null && g.view.Phase==OpeningPhase.Crew && !g.Busy && g.cards.Ready){
+            if(NativeMod.FourGuest && g.crew!=null && g.view.Phase==OpeningPhase.Crew){
+                if(g.Busy)return true;
+                if(g.view.GuestReady){g.Send(OpeningAction.Withdraw);return true;}
+                if(!g.localCards && !g.cards.Ready)return true;
+                try{
+                    var list=OpeningCompatibility.Cards(g.crew);
+                    foreach(var c in list)c.ForceStopEditingTitle();
+                    g.submitted=OpeningCompatibility.Pack(list);
+                    g.Send(OpeningAction.Ready,"roster",g.submitted);
+                }catch(Exception e){g.error=e.GetBaseException().Message;}
+                return true;
+            }
+            if(g.crew!=null && g.view.Phase==OpeningPhase.Crew && !g.Busy && g.cards.Ready && g.cards.Matches(g.crew)){
                 g.cards.FinishEditing();
                 if(!g.Busy)g.Send(g.view.GuestReady?OpeningAction.Withdraw:OpeningAction.Ready);
             }
@@ -209,6 +243,7 @@ namespace GalaxyCoop.Native
             Debug.Log("[Galaxy UI] Guest opened vanilla minion selection");
         }
         internal bool EditCard(CharacterContainer card,OpeningAction action,string value=""){
+            if(localCards)return false;
             int index=cards.Index(card);
             if(index<0)return false;
             if(!Locked){
@@ -220,7 +255,7 @@ namespace GalaxyCoop.Native
             return true;
         }
         internal bool AllCards(){
-            if(crew==null)return false;
+            if(crew==null || localCards)return false;
             if(!Locked)Send(OpeningAction.RerollAll);
             return true;
         }
@@ -262,28 +297,31 @@ namespace GalaxyCoop.Native
             }
         }
         internal void Draw(){
-            var area=new Rect((Screen.width-Mathf.Min(Screen.width-24,760))/2,8,Mathf.Min(Screen.width-24,760),view!=null && view.Phase==OpeningPhase.Map?74:38);
-            StartMap.Bounds=area;
-            StartMap.Backdrop(area);
+            StartMap.Bounds=default(Rect);
             var chosen=view==null?null:view.Rows.FirstOrDefault(r=>r.Slot==2);
             string state=view==null?"正在连接房主":view.Phase==OpeningPhase.Waiting?(NativeMod.FourGuest?"已加入房间，等待房主开始新游戏或读取存档":"等待房主选择星群"):
                 view.Phase==OpeningPhase.Map?"房主："+(view.Rows.FirstOrDefault(r=>r.Slot==1)??new OpeningRow()).Label+
                     (view.HostReady?" 已确认":" 待确认")+"   ·   我："+(chosen==null?"请选择初始星":chosen.Label+(view.GuestReady?" 已确认":" 待确认")):
-                crew==null?"正在准备原版选人界面":view.GuestReady?"已确认三人，等待房主出发":"请选择自己的三名复制人";
+                crew==null?"正在准备原版选人界面":view.GuestReady?"已确认名单，等待房主出发":"请选择自己的复制人";
             if(view!=null && view.Phase==OpeningPhase.Crew && !string.IsNullOrEmpty(confirmedLabel))
                 state="我的初始星  "+confirmedLabel+"   ·   "+state;
-            GUI.Label(new Rect(area.x+12,area.y+7,area.width-125,28),error??state);
+            if(rosterBlocked && crew!=null)state=OpeningCompatibility.Mismatch;
+            bool map=view!=null && view.Phase==OpeningPhase.Map;
+            if(view!=null && view.Phase==OpeningPhase.Waiting)state+="    ·    "+NativeMod.GuestDelay;
+            var area=StartMap.SetupHeader(map,map?"01   选择星球":view!=null && view.Phase==OpeningPhase.Crew?"02   选择复制人":"联机大厅",error??state);
             if(view!=null && view.Phase==OpeningPhase.Map){
                 var range=view.Rows.FirstOrDefault(r=>r.Key=="@distance");
                 if(range!=null){
-                    GUILayout.BeginArea(new Rect(area.x+15,area.y+37,area.width-30,33));
+                    GUILayout.BeginArea(new Rect(area.x+151,area.y+47,area.width-175,32));
                     var enabled=GUI.enabled;GUI.enabled=enabled && !Busy;
                     StartMap.DistanceControls(int.Parse(range.Label),int.Parse(range.Detail),range.Slot,
                         (a,b)=>Send(OpeningAction.Distance,a.ToString(),b.ToString()));
                     GUI.enabled=enabled;GUILayout.EndArea();
                 }
             }
-            if(GUI.Button(new Rect(area.xMax-102,area.y+5,93,28),"离开房间"))leaving=true;
+            if(crew!=null && view!=null && view.Phase==OpeningPhase.Crew &&
+                GUI.Button(new Rect(area.xMax-215,area.y+8,108,31),view.GuestReady?"取消确认":"确认名单"))GuestProceed();
+            if(GUI.Button(new Rect(area.xMax-102,area.y+8,93,31),"离开房间"))leaving=true;
         }
     }
 }

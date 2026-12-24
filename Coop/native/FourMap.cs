@@ -68,23 +68,7 @@ namespace GalaxyCoop.Native
                 if(GUILayout.Button(NativeMod.Player(warpTwo,4)) && NativeMod.RoomSize>2)do{warpTwo=(warpTwo+1)%NativeMod.RoomSize;}while(warpOne==warpTwo);
             }
             GUILayout.EndHorizontal();
-            GUILayout.Label("各初始星的任意两颗之间");
-            if(!narrow)DistanceControls(low,high,Limit(Layout),SetDistance);
-            else{
-                for(int j=0;j<2;j++){
-                    GUILayout.BeginHorizontal();
-                    GUILayout.Label(j==0?"至少 "+low+" 格":"至多 "+high+" 格");
-                    if(GUILayout.Button("−",GUILayout.Width(32))){
-                        if(j==0 && low>3)SetDistance(low-1,high);
-                        if(j==1 && high>low)SetDistance(low,high-1);
-                    }
-                    if(GUILayout.Button("+",GUILayout.Width(32))){
-                        if(j==0 && low<high)SetDistance(low+1,high);
-                        if(j==1 && high<Limit(Layout))SetDistance(low,high+1);
-                    }
-                    GUILayout.EndHorizontal();
-                }
-            }
+            GUILayout.Label("初始星间距  "+low+" – "+high+" 格（顶部调整）");
             bool prior=GUI.enabled;
             GUI.enabled=prior && Complete(full) && displayedRevision==view.Revision && host.AllOnline();
             if(GUILayout.Button(view.HostReady?"取消我的确认":"确认星图和距离",GUILayout.Height(32))){
@@ -153,6 +137,7 @@ namespace GalaxyCoop.Native
             for(int i=0;i<group.Length;i++)if(!Page(i).Capture().GuestReady)return false;
             return true;
         }
+        internal bool HasSeat(int i){return group[i].HasGuest;}
         internal string SeatStatus(int i){
             if(!group[i].HasGuest)return "等待加入";
             if(!EditingMap && phase!=OpeningPhase.Crew)return "已连接";

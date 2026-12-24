@@ -37,28 +37,45 @@ namespace GalaxyCoop.Native
             bool active=NativeMod.FourActive;
             bool host=m.FourSeat==0;
             var chat=NativeMod.Chat;
+            if(fourLink && !showAssignment && chat!=null && chat.Online)Text(new Rect(191,4,164,34),chat.Ping,mint,14,TextAnchor.MiddleCenter);
             int online=Enumerable.Range(0,m.FourHomes.Length).Count(i=>NativeMod.FourOnline(i));
             Text(new Rect(15,4,175,34),NativeMod.Player(m.FourSeat,9)+(host?" · 房主":" · 我"),light,14);
             Text(new Rect(363,4,124,34),active?"在线 "+online+" / "+m.FourHomes.Length:"本地离线",light,14,TextAnchor.MiddleRight);
-            string[] tabs={"订阅","房间",chat!=null && chat.Unread>0?"聊天 "+chat.Unread:"聊天","存档","剧情","改派"};
+            string[] tabs={"订阅","存档","房间与改派","更多"};
             for(int i=0;i<tabs.Length;i++){
-                bool on=chatTab?i==2:fourHistoryPage?i==3:showFourStories?i==4:showAssignment?i==5:i==(fourLink?1:0);
-                if(Page(new Rect(16+85*i,52,83,39),tabs[i],on)){viewEditor=false;fourLink=i==1;fourHistoryPage=i==3;showFourStories=i==4;showAssignment=i==5;choice=historyError=null;safeList=null;chatTab=i==2;focusDraft=chatTab;LeaveField();}
+                bool on=fourHistoryPage?i==1:showFourStories?i==3:i==(fourLink?2:0);
+                if(Page(new Rect(16+128*i,52,125,39),tabs[i],on)){
+                    viewEditor=false;fourLink=i==2;fourHistoryPage=i==1;showFourStories=i==3;
+                    showAssignment=false;choice=historyError=null;safeList=null;LeaveField();
+                }
             }
-            if(NativeMod.FourRescuing && (!fourLink || fourHistoryPage || chatTab || showAssignment || showFourStories)){NativeMod.FourRescuePanel();return;}
-            if(NativeMod.ChangingOwner || (showAssignment && !chatTab && !fourHistoryPage)){NativeMod.FourAssignments();return;}
-            if(chatTab && chat!=null){DrawChat(chat);return;}
+            if(NativeMod.FourRescuing && (!fourLink || fourHistoryPage || showAssignment || showFourStories)){NativeMod.FourRescuePanel();return;}
+            if(NativeMod.ChangingOwner || (showAssignment && fourLink)){
+                NativeMod.FourAssignments();
+                if(!NativeMod.ChangingOwner && Hit(new Rect(194,5,160,33),"返回房间",tile,light))showAssignment=false;
+                return;
+            }
             if(fourHistoryPage){HistoryFour();return;}
             if(showFourStories){
                 int rows=NativeMod.StoryHeight();
-                Band(102,"公共剧情","个人成就和奖励独立");
+                PrintRuleRow(m,host,103);
+                Band(154,"公共剧情","个人成就和奖励独立");
                 if(rows==0){
                     Text(new Rect(30,204,482,46),"暂无公共剧情",light,20,TextAnchor.MiddleCenter,true);
                     Text(new Rect(35,251,472,56),"好友触发的公共剧情会出现在这里。\n你可以自行选择是否观看。",muted,15,TextAnchor.MiddleCenter);
                 }
+                ExportButton();
                 if(rows>0){
-                    storyOffset=GUI.BeginScrollView(new Rect(16,164,510,290),storyOffset,new Rect(0,0,482,rows));
+                    storyOffset=GUI.BeginScrollView(new Rect(16,200,510,225),storyOffset,new Rect(0,0,482,rows));
                     NativeMod.DrawStories(new Rect(0,-184,482,rows));GUI.EndScrollView();
+                }
+                return;
+            }
+            if(fourLink && Checking){
+                Text(new Rect(21,100,496,50),status,light,16);
+                CheckPanel();ExportButton();
+                if(Hit(new Rect(18,393,506,41),"离开房间，继续本地游戏",tile,light)){
+                    NativeMod.StopFourRetry();CloseFour();
                 }
                 return;
             }
@@ -91,16 +108,18 @@ namespace GalaxyCoop.Native
             }else{
                 try{
                     if(!active && !working && !HasLobby){
-                        Band(100,"恢复上次连接","存档 "+m.FourId.Substring(0,12));
-                        if(Hit(new Rect(16,140,510,40),NativeMod.RetryCaption,mint,ink)){
-                            fourError="";NativeMod.RetryFour(this);return;
-                        }
+                        if(offered!=CSteamID.Nil){
+                            Text(new Rect(24,97,244,40),inviter+" 邀请你加入",light,15);
+                            if(Hit(new Rect(276,97,148,37),"接受邀请",mint,ink)){Join(offered);return;}
+                            if(Hit(new Rect(430,97,90,37),"忽略",tile,light))offered=CSteamID.Nil;
+                        }else Band(100,"恢复上次连接","存档 "+m.FourId.Substring(0,12));
+                        Caption(new Rect(22,141,496,39),host?"使用已有连接，请在「存档」页一键重连。":"存档页可一键重连。星球和火箭归属由房主改派。");
                         NicknameRow(189);
                         if(host){
                             Band(244,"重新建房","重建后请重新邀请好友");
                             if(Hit(new Rect(17,288,252,40),"创建 Steam 房间",tile,light)){createFour=true;Create();if(!working)createFour=false;}
                             if(Hit(new Rect(274,288,252,40),"创建 TCP 房间",tile,light)){NativeMod.BeginFour(true);fourError="";}
-                            Text(new Rect(26,346,486,62),"沿用上次 TCP 地址和席位码时，选择「一键重连」。",muted,14);
+                            Text(new Rect(26,346,486,62),"改派归属需要先建房或重连，等全员上线并暂停后再操作。",muted,14);
                         }else{
                             Band(234,"其他连接方式","也可接受房主的 Steam 邀请");
                             JoinFields(268,true);
@@ -132,15 +151,21 @@ namespace GalaxyCoop.Native
                             Text(new Rect(24,287,496,86),NativeMod.PeerMode?NativeMod.PeerInfo:NativeMod.FourOnline(0)?
                                 "好友间优先直连，连接失败时自动由房主转发。":"正在核对房间，原连接最多保留 30 秒。",muted,14);
                         }
-                        if(Hit(new Rect(16,385,510,38),host?"关闭房间，继续本地游戏":"离开房间，继续本地游戏",tile,light)){
+                        if(host){
+                            if(Hit(new Rect(16,385,173,38),"改派归属",plum,light))showAssignment=true;
+                        }else{
+                            Block(new Rect(16,385,173,38),well);
+                            Text(new Rect(16,385,173,38),"仅房主可改派",muted,14,TextAnchor.MiddleCenter);
+                        }
+                        if(Hit(new Rect(197,385,329,38),host?"关闭房间，继续本地游戏":"离开房间，继续本地游戏",tile,light)){
                             NativeMod.StopFourRetry();CloseFour();
                         }
                     }else Text(new Rect(24,165,494,62),status,light,16,TextAnchor.MiddleCenter);
                 }catch(Exception e){fourError=e.GetBaseException().Message;}
             }
             string error=!string.IsNullOrEmpty(fourError)?fourError:NativeMod.FourIssue;
-            if(fourLink && error==null)PrintRuleRow(m,host,430);
-            Text(fourLink && error==null?new Rect(20,468,502,32):new Rect(24,434,492,60),error??(fourLink?(active?status:"每人先读取自己的最新存档，再恢复连接。"):"关闭的图层保留上次画面。星际运输与交割始终同步。"),error==null?muted:amber,14);
+
+            Text(new Rect(24,431,492,60),error??(fourLink?(active?status:"每人先读取自己的最新存档，再恢复连接。"):"关闭的图层保留上次画面。星际运输与交割始终同步。"),error==null?muted:amber,14);
         }
     }
 }

@@ -8,9 +8,11 @@ namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     internal static bool FourRescuing {get{return four!=null && four.recovering;}}
     internal static void FourRescuePanel(){if(four!=null)four.RecoveryPanel();}
+    internal static string GroupNotice {get{return four!=null && four.saveUntil>Time.realtimeSinceStartup?four.SaveNotice:null;}}
+    internal static bool AskingGroup {get{return four!=null && four.askAt>0;}}
     internal static void FourGroup(bool save){
         if(four==null || !FourActive || !FourHost)throw new IOException("请房主先建立多人房间");
-        if(save)four.GroupSave();else four.Match();
+        if(save)four.RequestGroupSave();else four.Match();
     }
     private sealed partial class FourSession {
         // Only opaque round IDs and shared identity hashes leave this computer.
@@ -121,6 +123,28 @@ namespace GalaxyCoop.Native {
             Atomic(Guard,"A",Branch,Epoch.ToString("N"));
             restoring=false;Remember(restored);
             Debug.Log("[Galaxy Four] restored branch "+Branch+" "+restored);
+        }
+        internal float saveUntil,askAt;
+        internal string SaveNotice;
+        internal void NotifySave(string msg,float duration){
+            SaveNotice=msg;saveUntil=Time.realtimeSinceStartup+duration;
+            if(msg!=null){Show(msg);Debug.Log("[Galaxy Save] "+msg);}
+        }
+        internal void RequestGroupSave(){
+            if(askAt>0){askAt=0;NotifySave("已取消共同存档",4);return;}
+            if(me!=0 || change!=null || Frozen || !Enumerable.Range(1,Size-1).All(Online))throw new IOException("共同存档需要所有玩家在线");
+            askAt=Time.realtimeSinceStartup;
+            NotifySave("已通知全员共同存档，请暂停游戏并等待队友。",60);
+        }
+        private void CheckGroupSave(){
+            if(askAt<=0 || me!=0)return;
+            if(!FourHost || change!=null || Frozen || !Enumerable.Range(1,Size-1).All(Online) || Time.realtimeSinceStartup-askAt>60){
+                askAt=0;NotifySave("共同存档已取消，请核对在线和暂停状态。",5);return;
+            }
+            if(Time.realtimeSinceStartup-askAt<2 || !ReadyForAssignment() ||
+                Enumerable.Range(1,Size-1).Any(i=>!assignReady[i] || links[i].Contact<askAt || Time.realtimeSinceStartup-links[i].Contact>5))return;
+            askAt=0;
+            try{GroupSave();}catch(IOException ex){NotifySave(ex.Message,6);}
         }
         internal void GroupSave(){RequestAssignment(0,1,-2,Guid.Empty);}
         private readonly List<string>[] catalogs=new List<string>[4];

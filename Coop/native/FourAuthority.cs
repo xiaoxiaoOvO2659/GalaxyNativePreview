@@ -173,6 +173,7 @@ namespace GalaxyCoop.Native {
             var p=Participant(a);
             if(p!=null && me==a.To)a.TargetOffer=p.AssignmentOffer(a.Id);
             if(p!=null)p.BeginAssignment(a,me==a.From);
+            if(a.World==-2){askAt=0;NotifySave("正在共同存档，请保持暂停…",8);}
             change=a;a.Last=Time.realtimeSinceStartup;Debug.Log("[Galaxy Four] prepared assignment "+a.Id);
         }
         private void WriteChange(BinaryWriter w){
@@ -324,7 +325,7 @@ namespace GalaxyCoop.Native {
             if(a.Phase!=5){next=0;return;}
             if(a.World==-2){
                 change=null;TrimGroups();
-                Show("共同安全档已保存 "+a.Id.ToString("N").Substring(0,8));return;
+                NotifySave("共同安全档已保存  "+a.Id.ToString("N").Substring(0,8),6);return;
             }
             if(a.World< -2){ReleaseEnroll(a);return;}
             Atomic(Guard,"A",Branch,Epoch.ToString("N"));TrimGroups();

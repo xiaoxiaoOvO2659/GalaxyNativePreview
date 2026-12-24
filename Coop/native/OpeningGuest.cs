@@ -10,6 +10,8 @@ namespace GalaxyCoop.Native
     {
         private readonly Guid client = Guid.NewGuid();
         private Task<byte[]> pending;
+        private float sentAt;
+        internal int Ping;
         private OpeningEdit queued;
         private OpeningSnapshot view;
         private float pollAt, firstFailure;
@@ -63,6 +65,7 @@ namespace GalaxyCoop.Native
             if (pending != null)
             {
                 if (!pending.IsCompleted) return false;
+                if(!pending.IsFaulted && !pending.IsCanceled)Ping=Math.Max(1,(int)((Time.realtimeSinceStartup-sentAt)*1000));
                 // Vanilla world generation can block the host thread longer than a TCP read.
                 // Recover by reading the room. Never replay an edit or confirmation.
                 if (view!=null && pending.IsFaulted)
@@ -113,6 +116,7 @@ namespace GalaxyCoop.Native
             request.Client=client;
             if(NativeMod.FourGuest)request.Nickname=NativeMod.LocalNickname;
             pollAt = Time.realtimeSinceStartup + 0.45f;
+            request.Ping=Ping;sentAt=Time.realtimeSinceStartup;
             pending = Exchange(OpeningProtocol.Request(request));
             if(!reading)queued = null;
             return false;

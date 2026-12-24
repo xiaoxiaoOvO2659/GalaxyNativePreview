@@ -90,6 +90,12 @@ namespace GalaxyCoop.Native
         {
             private static bool Prefix(CraftModuleInterface __instance)
             {
+                if(SplitFlight()){
+                    var tag=__instance.GetComponent<FlightIdentity>();
+                    if(tag==null || tag.Source<0 || !LocalScene(tag.Source)){
+                        Show("火箭发射星球未确认或已改派，暂停弃船");return false;
+                    }
+                }
                 if(four!=null && four.RescueAllowed(__instance.GetComponent<Clustercraft>()))return true;
                 if(!SplitFlight() || (pair!=null && committing==null && pair.CanUseShip(__instance.GetComponent<Clustercraft>())))return true;
                 Show("连接或火箭交割未就绪，暂停弃船");return false;

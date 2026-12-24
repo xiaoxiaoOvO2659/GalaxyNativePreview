@@ -45,6 +45,7 @@ namespace GalaxyCoop.Native
         }
         private KScreen map;
         private MinionSelectScreen crew;
+        private MinionStartingStats[] offeredRoster;
         private OpeningPhase phase;
         internal string notice;
         private bool mapWasOpened;
@@ -128,7 +129,7 @@ namespace GalaxyCoop.Native
 
         internal bool Advance(OpeningPhase from, bool connected)
         {
-            if (phase != from) return false;
+            if (phase != from || InvalidRoster) return false;
             if (group!=null && !AllGuestsReady()){notice="等待所有好友连接并确认当前选择";return false;}
             if (!connected || !HasGuest)
             {
@@ -196,11 +197,16 @@ namespace GalaxyCoop.Native
                         throw new InvalidDataException("请等待两组候选人生成完毕。");
                     if (edit.Action == OpeningAction.Ready)
                     {
+                        if(phase==OpeningPhase.Crew){
+                            if(view.GuestReady)throw new InvalidDataException("请先撤销上次确认");
+                            offeredRoster=edit.Key=="roster"?OpeningCompatibility.Unpack(edit.Value):null;
+                        }
                         view.Receipt = draft.Offer(edit);
                         seat.Edited(now);
                         return OpeningProtocol.Reply(view);
                     }
                     draft.Acknowledge(edit);
+                    if(phase==OpeningPhase.Crew)StartingCrew.Get(crew).Submit(index,offeredRoster);
                 }
                 else if (phase==OpeningPhase.Crew && view.GuestReady)throw new InvalidDataException("请先取消自己的选人确认");
                 else if (phase == OpeningPhase.Map)
@@ -244,8 +250,22 @@ namespace GalaxyCoop.Native
             return draft.Observe(view, context);
         }
 
+        internal bool CanShowDepart {get{return phase==OpeningPhase.Crew && crew!=null;}}
+        internal void DepartFromHeader(){
+            if(InvalidRoster || !CanShowDepart)return;
+            var button=AccessTools.Field(typeof(CharacterSelectionController),"proceedButton").GetValue(crew) as KButton;
+            if(button!=null)button.SignalClick(KKeyCode.Mouse0);
+        }
+        private bool InvalidRoster {
+            get{
+                if(phase!=OpeningPhase.Crew || crew==null)return false;
+                var team=StartingCrew.Get(crew);
+                return team!=null && !team.SlotsValid;
+            }
+        }
         internal string Status()
         {
+            if(InvalidRoster)return OpeningCompatibility.Mismatch;
             if(group!=null)return GroupStatus();
             if (Common != 0 && phase != OpeningPhase.Playing && phase != OpeningPhase.Launching && !HasGuest)
                 return "好友已离线，已保留开局选择。请重连并重新确认。";
@@ -257,7 +277,7 @@ namespace GalaxyCoop.Native
                 {
                     var view = Capture();
                     if(phase==OpeningPhase.Map)return view.HostReady && view.GuestReady?"双方已确认星球和距离，点击原版开始按钮。":"共同选星  ·  "+(view.HostReady?"你已确认":"你待确认")+"  /  "+(view.GuestReady?"好友已确认":"好友待确认");
-                    return view.GuestReady?"好友已确认自己的三人，准备好后点击原版出发。":"你负责主星选人  ·  好友正在选择自己的三人";
+                    return view.GuestReady?"好友已确认自己的名单，准备好后点击原版出发。":"你负责主星选人  ·  好友正在选择自己的名单";
                 }
                 catch (Exception error) { return "共享开局 · " + error.GetBaseException().Message; }
             }
@@ -274,6 +294,7 @@ namespace GalaxyCoop.Native
             private static void Postfix(MinionSelectScreen __instance)
             {
                 OpeningGuest.TrackCrew(__instance);
+                if(NativeMod.Opening!=null || OpeningGuest.Active!=null)OpeningCompatibility.Fit(__instance);
                 if (NativeMod.Opening != null && SaveLoader.Instance != null && !SaveLoader.Instance.loadedFromSave)
                     NativeMod.Opening.ShowCrew(__instance);
             }
@@ -318,6 +339,7 @@ namespace GalaxyCoop.Native
                 labels = new[] { "主星" };
                 return new[] { ((IEnumerable)Field(screen, "containers")).Cast<CharacterContainer>().ToArray() };
             }
+            ((StartingCrew)selection).RefreshHost();
             var pages = ((IEnumerable)Field(selection, "pages")).Cast<object>().ToArray();
             labels = pages.Select(page => Strings.Get(((ProcGen.World)Field(page, "World")).name).ToString()).ToArray();
             return pages.Select(page => (CharacterContainer[])Field(page, "Cards")).ToArray();
@@ -333,7 +355,7 @@ namespace GalaxyCoop.Native
         {
             string[] labels;
             var pages = CrewPages(screen, CrewSelection(screen), out labels);
-            return pages.Length > 0 && pages.All(page => page != null && page.All(card => card.Stats != null));
+            return pages.Length > 0 && pages.All(page => page != null && page.Length>0 && page.All(card => card!=null && card.Stats != null));
         }
 
         internal static void ReadCrew(MinionSelectScreen screen, OpeningSnapshot view,int slot=1)

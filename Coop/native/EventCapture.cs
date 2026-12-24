@@ -221,6 +221,7 @@ namespace GalaxyCoop.Native
                             // Cutting a link does not change either neighbour's prefab or contents.
                             if(row.Links.HasValue)row.Links=CabinConnections(obj,row.Cell,-1,true);
                             var d=row.Device;
+                            if(d.Custom!=null)d.Custom=PreviewFields(obj);
                             CaptureHealth(d,hp);
                             if(button!=null)d.Enabled=button.IsEnabled;
                             if(pipe!=null)RefreshPipe(d);
@@ -273,7 +274,7 @@ namespace GalaxyCoop.Native
                                     stack.Disease=p.DiseaseIdx;stack.Count=p.DiseaseCount;
                                     continue;
                                 }
-                                var fresh=StackOf(stores[i].items[j]);
+                                var fresh=PreviewStack(stores[i].items[j]);
                                 if(fresh==null){dirty=true;return;}
                                 d.Stores[i][j]=fresh;
                             }

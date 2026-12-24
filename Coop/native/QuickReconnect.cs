@@ -219,7 +219,7 @@ namespace GalaxyCoop.Native
             ProbeAgain();
         }
         private void ReconnectButton(){
-            expanded=true;otherWays=chatTab=records=authorityTab=showFriends=false;LeaveField();
+            expanded=true;otherWays=quickChat=records=authorityTab=showFriends=false;LeaveField();
             if(NativeMod.CheckRecoveryFirst()){records=true;NativeMod.LookForHistory();return;}
             NativeMod.QuickReconnect(this);
         }

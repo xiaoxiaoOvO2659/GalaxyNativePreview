@@ -72,14 +72,14 @@ namespace GalaxyCoop.Native
                     {
                         var stats = crew[i];
                         var prefab = Assets.GetPrefab(BaseMinionConfig.GetMinionIDForModel(stats.personality.model));
-                        var spawnPosition = Grid.CellToPosCBC(center + i - 1, Grid.SceneLayer.Move);
+                        var spawnPosition = Grid.CellToPosCBC(center + (i % 3) - 1, Grid.SceneLayer.Move);
                         var dupe = GameUtil.KInstantiate(prefab, spawnPosition, Grid.SceneLayer.Move);
                         Immigration.Instance.ApplyDefaultPersonalPriorities(dupe);
                         dupe.SetActive(true);
                         stats.Apply(dupe);
                         pad.AddNewBaseMinion(dupe, false);
                         if (stats.personality.model == GameTags.Minions.Models.Bionic)
-                            PlaceBionicSupplies(center + i - 1);
+                            PlaceBionicSupplies(center + (i % 3) - 1);
                     }
                     pad.ScheduleNewBaseEvents();
                     world.SetDupeVisited();

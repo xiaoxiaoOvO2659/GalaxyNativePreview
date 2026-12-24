@@ -287,7 +287,7 @@ namespace GalaxyCoop.Native
                         }
                         HostIn+=bytes.Length;ReadPlan(r,i);ReadCommunity(r,i);ReadAtHost(i,r);ReadFrame(r,p,i);
                         w.Write((byte)1);w.Write(serial);WritePlan(w,i);w.Write(Mark.StandardPrinting);
-                        w.Write(arm);if(arm)w.Write(change.Id.ToByteArray());
+                        w.Write((byte)(arm?1:askAt>0?2:0));if(arm)w.Write(change.Id.ToByteArray());
                         for(int k=0;k<Size;k++)w.Write(Online(k));
                         WritePeers(w,i);WriteCommunity(w,i);SendToGuest(i,w);WriteFrame(w,p);HostOut+=s.Length;
                         return s.ToArray();
@@ -332,13 +332,21 @@ namespace GalaxyCoop.Native
                     if(status==3 && r.ReadInt32()==sequence){ReadOrder(r);return;}
                     if(change!=null || status!=1 || r.ReadInt32()!=sequence)throw new IOException("房主确认与请求不匹配");
                     HostIn+=data.Length;ReadPlan(r,0);bool standardPrinting=r.ReadBoolean();
-                    var snapshot=r.ReadBoolean()?new Guid(r.ReadBytes(16)):Guid.Empty;
+                    byte order=r.ReadByte();
+                    if(order>2)throw new IOException("未知共同存档请求");
+                    var snapshot=order==1?new Guid(r.ReadBytes(16)):Guid.Empty;
                     for(int i=0;i<Size;i++){
                         bool online=r.ReadBoolean();links[i].Contact=online?Time.realtimeSinceStartup:-100;
                         if(!online)confirmed[i]=false;
                     }
                     ReadPeers(r);ReadCommunity(r,0);ReadAtGuest(r);ReadFrame(r,links[0],0);
                     ApplyPrintRule(Mark,standardPrinting);
+                    if(order==2){
+                        if(askAt==0)NotifySave("房主发起共同存档，请暂停游戏。全员就绪后自动保存。",60);
+                        askAt=Time.realtimeSinceStartup;
+                    }else if(askAt>0){
+                        askAt=0;if(order==0)NotifySave("本轮共同存档已取消",4);
+                    }
                     if(snapshot!=Guid.Empty)StartAssignment(new Assignment{World=-2,From=0,To=1,Before=Epoch,Id=snapshot,Phase=1});
                     next=Time.realtimeSinceStartup+(links[0].Receive==null && links[0].Send==null?PortraitDelay(0,.32f):0);
                 }
@@ -367,6 +375,7 @@ namespace GalaxyCoop.Native
                 if(waitingMatch){Match();return;}
                 if(change==null && committing==null && !Applying && activeSave==null && Game.Instance.CanSave())CommunityTick();
                 if(instance==Guid.Empty)return;
+                CheckGroupSave();
                 if(change==null)ViewTick();
                 if(switching){if(SafeSwitch)BeginPeers();return;}
                 if(peersOnly){PeerTick();if(!peersOnly)return;}

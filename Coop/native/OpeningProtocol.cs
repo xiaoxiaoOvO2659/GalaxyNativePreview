@@ -11,6 +11,7 @@ namespace GalaxyCoop.Native
     internal sealed class OpeningEdit
     {
         internal Guid Draft, Client;
+        internal int Ping;
         internal int Revision;
         internal byte Available;
         internal OpeningAction Action;
@@ -44,7 +45,8 @@ namespace GalaxyCoop.Native
     internal static class OpeningProtocol
     {
         private const int Signature = 0x3154474C;
-        internal const int MaxRequest = 2048;
+        internal const int MaxRequest = 100*1024;
+        internal const int TeamBudget=96*1024;
         private const int MaxRows = 512;
         // Bit zero identifies Spaced Out. Bits 1..4 are the optional world packs.
         internal static byte Local = 1;
@@ -73,7 +75,7 @@ namespace GalaxyCoop.Native
                 writer.Write(edit.Revision);
                 writer.Write((byte)edit.Action);
                 writer.Write(edit.Key);
-                writer.Write(edit.Value);writer.Write(edit.Nickname);
+                writer.Write(edit.Value);writer.Write(edit.Nickname);writer.Write((ushort)Math.Max(0,Math.Min(60000,edit.Ping)));
             });
         }
 
@@ -93,10 +95,10 @@ namespace GalaxyCoop.Native
                     Revision = reader.ReadInt32(),
                     Action = (OpeningAction)reader.ReadByte(),
                     Key = ReadText(reader, 256),
-                    Value = ReadText(reader, 128),Nickname = ReadText(reader, 16)
+                    Value = ReadText(reader, TeamBudget),Nickname = ReadText(reader, 16),Ping=reader.ReadUInt16()
                 };
                 End(reader);
-                if (edit.Client == Guid.Empty || edit.Action > OpeningAction.Ready || edit.Revision < 0 ||
+                if ((edit.Value.Length>128 && (edit.Action!=OpeningAction.Ready || edit.Key!="roster")) || edit.Client == Guid.Empty || edit.Action > OpeningAction.Ready || edit.Revision < 0 ||
                     (edit.Action != OpeningAction.Read && edit.Draft == Guid.Empty))
                     throw new InvalidDataException("Invalid opening edit");
                 return edit;

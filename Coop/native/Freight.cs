@@ -23,6 +23,9 @@ namespace GalaxyCoop.Native
                 }
                 int from=__instance.gameObject.GetMyWorldId();
                 int to=__instance.GetComponent<ClusterDestinationSelector>().GetDestinationWorld();
+                if(from<0 || to<0 || from==to || !LocalScene(from)){
+                    Show("发射源或目标星球无效，请重新选择目的地");return false;
+                }
                 if(PeerPlanet(marker,from))return false;
                 if(FourSave && LocalScene(from) && LocalScene(to))return true;
                 if(pair!=null && pair.LocalPlanet(from) && pair.LocalPlanet(to))return true;
@@ -61,11 +64,38 @@ namespace GalaxyCoop.Native
             }
         }
 
+        // Validate before ONI leaves its travelling state. StartLand would
+        // silently choose GetStartWorld() for an invalid cached destination.
+        private static bool CheckPayloadArrival(ClusterDestinationSelector selector){
+            var obj=selector.gameObject;
+            var mark=obj.GetComponent<TransitOrigin>();
+            if(mark==null || !SplitFlight())return true;
+            var gun=obj.GetSMI<RailGunPayload.StatesInstance>();
+            var life=obj.GetSMI<TravellingCargoLander.StatesInstance>();
+            if(gun==null && life==null)return true;
+            int to=selector.GetDestinationWorld();
+            int cached=gun!=null?gun.sm.destinationWorld.Get(gun):life.sm.destinationWorld.Get(life);
+            var world=ClusterManager.Instance.GetWorld(to);
+            if(world==null || world.IsModuleInterior || (mark.IntendedWorld>=0 && mark.IntendedWorld!=to) ||
+                (mark.RescueTarget>=0 && mark.RescueTarget!=to) ||
+                (cached!=to && ClusterManager.Instance.GetWorld(cached)!=null && mark.IntendedWorld!=to && mark.RescueTarget!=to)){
+                Show("在途货舱或逃生舱的目的地不一致，保留在轨，请核对存档");return false;
+            }
+            if(cached!=to){
+                if(gun!=null)gun.sm.destinationWorld.Set(to,gun);
+                else life.sm.destinationWorld.Set(to,life);
+                Debug.Log("[Galaxy Route] restored payload destination W"+to);
+            }
+            return true;
+        }
         [HarmonyPatch(typeof(ClusterDestinationSelector),"OnClusterLocationChanged")]
         private static class AtDestination
         {
             private static bool Prefix(ClusterDestinationSelector __instance,object data){
                 bool hostRole;
+                if(__instance.GetComponent<TransitOrigin>()!=null &&
+                    ((ClusterLocationChangedEvent)data).newLocation==__instance.GetDestination() &&
+                    !CheckPayloadArrival(__instance))return false;
                 if(InterceptRescue(__instance,(ClusterLocationChangedEvent)data))return false;
                 if(!ToSubscriber(__instance.gameObject,out hostRole) || !hostRole ||
                     ((ClusterLocationChangedEvent)data).newLocation!=__instance.GetDestination())return true;
@@ -251,6 +281,80 @@ namespace GalaxyCoop.Native
                 }catch(Exception e){reason=e.Message;return false;}
             }
 
+            // Negotiate registered loose goods without transferring executable types.
+            private static bool ParcelDefinition(GameObject obj){
+                if(!IsItem(obj,true) || KnownSpecial(obj))return false;
+                var p=obj.GetComponent<PrimaryElement>();
+                var id=obj.GetComponent<KPrefabID>();
+                if(id==null || id.PrefabTag==p.Element.tag || p.MassPerUnit<=0 || !Game.IsCorrectDlcActiveForCurrentSave(id))return false;
+                try{StateFields(obj,null,false,true);return true;}catch(InvalidDataException){return false;}
+            }
+            private static bool CatalogueEntry(GameObject obj){
+                if(!KnownSpecial(obj))return ParcelDefinition(obj);
+                if(obj.GetComponent<PrimaryElement>()==null)return false;
+                try{StateFields(obj,null,false,true);return true;}catch(InvalidDataException){return false;}
+            }
+            private static ulong ItemKey(GameObject prefab){
+                var p=prefab.GetComponent<PrimaryElement>();
+                var key=prefab.GetComponent<KPrefabID>().PrefabTag.Name+"|"+(int)p.ElementID+"|"+
+                    p.MassPerUnit.ToString("R",System.Globalization.CultureInfo.InvariantCulture);
+                var ext=StateFields(prefab,null,false,true);
+                key+="|"+string.Join(",",prefab.GetComponents<Storage>().Select(pocket=>PocketKey(pocket).Length+":"+PocketKey(pocket)).ToArray())+"|"+(ext==null?"":ext.Schema);
+                using(var sha=System.Security.Cryptography.SHA256.Create())
+                    return BitConverter.ToUInt64(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key)),0);
+            }
+            private static ulong[] catalogue;
+            private static object registeredPrefabs;
+            private static int registryCount;
+            private readonly HashSet<ulong> remoteItems=new HashSet<ulong>();
+            private int catalogOffset,catalogReceived;
+            private bool catalogReady;
+            private void WriteCatalogue(BinaryWriter w){
+                if(catalogue==null || !ReferenceEquals(registeredPrefabs,Assets.Prefabs) || registryCount!=Assets.Prefabs.Count){
+                    catalogue=Assets.Prefabs.Where(x=>x!=null && CatalogueEntry(x.gameObject)).Select(x=>ItemKey(x.gameObject)).Distinct().ToArray();
+                    registeredPrefabs=Assets.Prefabs;registryCount=Assets.Prefabs.Count;
+                }
+                if(catalogOffset>=catalogue.Length)catalogOffset=0;
+                w.Write(catalogReady);
+                if(peerHasCatalog){w.Write((byte)0);return;}
+                int n=Math.Min(32,catalogue.Length-catalogOffset);
+                w.Write((byte)(n+1));w.Write(catalogue.Length);w.Write(catalogOffset);
+                for(int i=0;i<n;i++)w.Write(catalogue[catalogOffset++]);
+            }
+            private bool peerHasCatalog;
+            private void ReadCatalogue(BinaryReader r){
+                peerHasCatalog=r.ReadBoolean();
+                int n=r.ReadByte()-1;if(n<0)return;
+                int total=r.ReadInt32(),start=r.ReadInt32();
+                if(total<0 || total>1000000 || start<0 || start>total || n>32 || n>total-start)
+                    throw new InvalidDataException("物品目录分段无效");
+                bool accept=!catalogReady && (start==0 || start==catalogReceived);
+                if(accept && start==0){remoteItems.Clear();catalogReceived=0;}
+                for(int i=0;i<n;i++){ulong key=r.ReadUInt64();if(accept)remoteItems.Add(key);}
+                if(accept){catalogReceived+=n;catalogReady=catalogReceived==total;}
+            }
+            private void CheckNestedDefinitions(Special s){
+                if(s==null)return;
+                if(!s.RegisteredParcel && (!catalogReady || !remoteItems.Contains(ItemKey(Prefab(s.Tag)))))
+                    throw new InvalidDataException("目标玩家尚未确认物品 "+s.Tag+"，已保留在发送端");
+                if(s.Bins==null)return;
+                foreach(var bin in s.Bins)foreach(var child in bin){
+                    if(child.Tag!=null && child.Tag!=ElementLoader.FindElementByHash(child.Element).tag.Name &&
+                        !KnownSpecial(Prefab(child.Tag)) && (!catalogReady || !remoteItems.Contains(ItemKey(Prefab(child.Tag)))))
+                        throw new InvalidDataException("目标玩家尚未确认内部物品 "+child.Tag);
+                    CheckNestedDefinitions(child.Extra);
+                }
+            }
+            private void PrepareParcel(GameObject obj,StackView item){
+                var prefab=Prefab(item.Tag);
+                if(!fourLane || !ParcelDefinition(prefab) || !ParcelDefinition(obj))
+                    throw new InvalidDataException("无法无损交割该物品，请核对扩展组件 "+item.Tag);
+                if(!catalogReady || !remoteItems.Contains(ItemKey(prefab)))
+                    throw new InvalidDataException(!catalogReady?"等待目标玩家同步物品目录":"目标玩家缺少匹配的物品定义 "+item.Tag+"，货物保留在发送端，请核对模组和 DLC");
+                if(item.Extra==null)item.Extra=CaptureSpecial(obj,false,new HashSet<int>{obj.GetInstanceID()},0);
+                item.Extra.RegisteredParcel=true;
+                CheckSpecial(item);
+            }
             private byte[] EncodeCargo(Storage store,bool loaded,RouteIds route)
             {
                 if(store.items.Count==0 || store.items.Count>128)throw new InvalidDataException("跨星发射需要 1 至 128 组原料");
@@ -260,12 +364,15 @@ namespace GalaxyCoop.Native
                     var seen=new HashSet<int>();
                     foreach(var obj in store.items){
                         var item=CabinStack(obj,false,seen);
+                        if(item!=null && (item.Extra==null || item.Extra.RegisteredParcel) && item.Tag!=null && new Tag(item.Tag)!=ElementLoader.FindElementByHash(item.Element).tag)
+                            PrepareParcel(obj,item);
                         if(item==null || item.Extra==null){
                             if(item==null || (item.Tag!=null && new Tag(item.Tag)!=ElementLoader.FindElementByHash(item.Element).tag) ||
                                 (item.Tag==null && obj.GetComponent<SubstanceChunk>()==null))
                                 throw new InvalidDataException("不支持此类货物，请移出发射器");
                             ValidateStack(item);
                         }
+                        if(fourLane)CheckNestedDefinitions(item.Extra);
                         w.Write((int)item.Element);w.Write(item.Mass);w.Write(item.Temp);w.Write(item.Disease);w.Write(item.Count);
                         w.Write(item.Extra==null?"":JsonConvert.SerializeObject(item.Extra,ItemFormat));
                     }
@@ -298,6 +405,7 @@ namespace GalaxyCoop.Native
                             v.Extra=JsonConvert.DeserializeObject<Special>(detail,ItemFormat);
                             if(v.Extra==null)throw new InvalidDataException("物品属性为空");
                             CheckSpecial(v);
+                            if(v.Extra.RegisteredParcel)v.Tag=v.Extra.Tag;
                         }else{
                             if(element.IsSolid)v.Tag=element.tag.Name;
                             ValidateStack(v);
@@ -431,6 +539,7 @@ namespace GalaxyCoop.Native
                         var source=ClusterManager.Instance.GetWorld(route.From).GetComponent<ClusterGridEntity>().Location;
                         var target=owned.GetComponent<ClusterGridEntity>().Location;
                         pod.GetComponent<TransitOrigin>().Source=route.From;
+                        pod.GetComponent<TransitOrigin>().IntendedWorld=route.To;
                         // The sender validated its own explored corridor. The host may
                         // still have fog between the same two worlds. Only this incoming
                         // ballistic entity can traverse it, without surveying any cell.

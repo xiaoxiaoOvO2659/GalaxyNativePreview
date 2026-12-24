@@ -48,13 +48,13 @@ namespace GalaxyCoop.Native
                 if(end-start-4>(transfer?OwnerStream.SceneLimit:SnapshotCodec.Limit))throw new InvalidDataException("建筑原版记录超过容量");
                 stream.Position=start;output.Write(checked((int)(end-start-4)));stream.Position=end;
             }
-            private static int ReadBuildings(BinaryReader r,List<SceneEntry> rows,bool transfer,out byte[] original)
+            private static int ReadBuildings(BinaryReader r,List<SceneEntry> rows,bool transfer,out byte[] original,int buildingCount)
             {
                 original=null;
                 int marker=r.ReadInt32();
                 if(marker!=BuildingArchive)return marker; // pre-54 durable handoff
                 int count=r.ReadInt32(),size=r.ReadInt32();
-                if(count!=rows.Count(e=>e.Kind=="building") || size<=0 || size>(transfer?OwnerStream.SceneLimit:SnapshotCodec.Limit) ||
+                if(count!=buildingCount || size<=0 || size>(transfer?OwnerStream.SceneLimit:SnapshotCodec.Limit) ||
                     size>r.BaseStream.Length-r.BaseStream.Position-4)throw new InvalidDataException("建筑原版记录不完整");
                 foreach(var e in rows)
                     if(e.Kind=="building" && !IsSite(e) && e.Tag==NuclearReactorConfig.ID && e.Device.Reaction==null)

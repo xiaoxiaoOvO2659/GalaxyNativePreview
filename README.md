@@ -98,9 +98,9 @@ When resuming a session, load your own local save first, then reconnect from the
 
 ## 仓库说明 | Repository notes
 
-公开源码版本为 **V0.3.23**。仓库根目录的 DLL 和 Mod 元数据仍是已发布的 V0.3.24 预览版。玩家请从 [Releases](https://github.com/xiaoxiaoOvO2659/GalaxyNativePreview/releases) 获取安装包，同一局请使用相同版本。
+当前版本 **V0.3.28**，联机协议 70。源码、根目录 DLL 与模组元数据版本一致。所有玩家请一起更新联机模组。本地模组列表无需完全相同。缺少可识别定义的只读物品会隐藏，跨玩家发射前会核对货物定义，不兼容的货物保留在发送端。
 
-The published source is **v0.3.23**. The prebuilt mod at the repository root remains v0.3.24. Use the same release on every computer in a session.
+**v0.3.28** uses protocol 70. Update Galaxy Together on all peers. Local mod lists may differ. Unsupported items are hidden from subscribed views and incompatible launcher loads stay with the sender.
 
 ### 源码与构建 | Building from source
 
@@ -125,8 +125,8 @@ Steam 创意工坊 | Steam Workshop: https://steamcommunity.com/sharedfiles/file
 
 Copyright (C) 2026 xiaoxiaoOvO2659
 
-本次公开的 Galaxy Together V0.3.23 源码采用 [GNU 通用公共许可证第 3 版](LICENSE)（GPL-3.0-only）。此声明仅适用于本次发布的项目源码，不包含游戏、第三方依赖或其他版本的预编译文件。
+本次公开的 Galaxy Together V0.3.28 源码采用 [GNU 通用公共许可证第 3 版](LICENSE)（GPL-3.0-only）。此声明仅适用于本次发布的项目源码，不包含游戏、第三方依赖或其他版本的预编译文件。
 
-The Galaxy Together v0.3.23 source code in this snapshot is licensed under the [GNU General Public License, version 3 only](LICENSE) (SPDX: GPL-3.0-only). This notice does not cover the game, third-party dependencies or prebuilt binaries of other versions.
+The Galaxy Together v0.3.28 source code in this snapshot is licensed under the [GNU General Public License, version 3 only](LICENSE) (SPDX: GPL-3.0-only). This notice does not cover the game, third-party dependencies or prebuilt binaries of other versions.
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY, without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.

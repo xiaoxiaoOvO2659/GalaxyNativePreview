@@ -56,10 +56,12 @@ namespace GalaxyCoop.Native
                 if(depth>PocketDepth || !seen.Add(obj.GetInstanceID()))
                     throw new InvalidDataException("物品重复引用或嵌套过深");
                 if(depth>0 && seen.Count>8192)throw new InvalidDataException("装备库存过大");
-                if(!KnownSpecial(obj))return StackOf(obj);
+                bool parcel=!KnownSpecial(obj);
+                if(parcel && !(IsItem(obj,true) && (obj.GetComponent<Storage>()!=null || StateFields(obj,null,false,true)!=null)))return StackOf(obj);
                 var p=obj.GetComponent<PrimaryElement>();
                 var v=new StackView{Tag=obj.GetComponent<KPrefabID>().PrefabTag.Name,Mass=p.Mass,Temp=p.Temperature,
                     Element=p.ElementID,Disease=p.DiseaseIdx,Count=p.DiseaseCount,Extra=CaptureSpecial(obj,worn,seen,depth)};
+                v.Extra.RegisteredParcel=parcel;
                 if(depth==0)ValidateCargoStack(v,true);
                 return v;
             }

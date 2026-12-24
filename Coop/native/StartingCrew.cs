@@ -24,6 +24,14 @@ namespace GalaxyCoop.Native
         }
 
         private readonly MinionSelectScreen screen;
+        private readonly Dictionary<int,MinionStartingStats[]> rosters=new Dictionary<int,MinionStartingStats[]>();
+        internal void Submit(int slot,MinionStartingStats[] team){
+            if(slot<=0 || slot>=pages.Length)throw new InvalidOperationException("开局席位无效");
+            if(team==null)rosters.Remove(slot);else rosters[slot]=team;
+        }
+        internal void RefreshHost(){
+            if(NativeMod.FourHost && NativeMod.Opening!=null)pages[0].Cards=OpeningCompatibility.Cards(screen);
+        }
         private readonly Page[] pages;
         private readonly bool chinese = Localization.GetLocale()!=null && (Localization.GetLocale().Code??"").StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         private int activePage;
@@ -180,8 +188,10 @@ namespace GalaxyCoop.Native
                     : global::STRINGS.UI.IMMIGRANTSCREEN.EMBARK.ToString();
         }
 
+        internal bool SlotsValid {get{RefreshHost();return OpeningCompatibility.Matches(screen,pages[0].Cards);}}
         private bool ConfirmOrShowNext()
         {
+            if(NativeMod.Opening!=null && !SlotsValid)return false;
             if(NativeMod.FourHost && NativeMod.Opening!=null){
                 for(int i=0;i<pages.Length;i++)if(pages[i].World.filePath!=NativeMod.Opening.HomeKey(i)){
                     Debug.LogWarning("[Galaxy Seats] crew page mismatch P"+(i+1));
@@ -203,6 +213,11 @@ namespace GalaxyCoop.Native
 
             var plan = pages.Skip(1).ToDictionary(page => page.World.filePath,
                 page => page.Cards.Select(card => card.Stats).ToArray());
+            foreach(var pair in rosters)plan[pages[pair.Key].World.filePath]=pair.Value;
+            if(NativeMod.FourHost){
+                NativeMod.InitialCounts=pages.Select((p,i)=>i==0?p.Cards.Length:plan[p.World.filePath].Length).ToArray();
+                UnityEngine.Debug.Log("[Galaxy Start] confirmed counts "+string.Join(",",NativeMod.InitialCounts));
+            }
             Confirmed.Remove(Game.Instance);
             Confirmed.Add(Game.Instance, plan);
             return true;

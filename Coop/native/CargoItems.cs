@@ -20,7 +20,8 @@ namespace GalaxyCoop.Native
                 public float? EquippedCycles;
                 public SimHashes FuelType;
                 public string[] Genes;
-                public bool Analyzed,Rehydrated,ArtifactAnalyzed;
+                public Extension Custom;
+                public bool Analyzed,Rehydrated,ArtifactAnalyzed,RegisteredParcel;
                 public string[] Spices;
                 public float[] Doses;
                 public StackView[] Contents=null; // Pre-38 single gas/liquid pocket, read only.
@@ -49,7 +50,7 @@ namespace GalaxyCoop.Native
             private static readonly System.Reflection.FieldInfo savedDurability=AccessTools.Field(typeof(Durability),"durability");
             private static Special CaptureSpecial(GameObject o,bool worn,HashSet<int> seen,int depth)
             {
-                var s=new Special{Tag=o.GetComponent<KPrefabID>().PrefabTag.Name,Units=o.GetComponent<PrimaryElement>().Units};
+                var s=new Special{Custom=StateFields(o),Tag=o.GetComponent<KPrefabID>().PrefabTag.Name,Units=o.GetComponent<PrimaryElement>().Units};
                 var artifact=o.GetComponent<SpaceArtifact>();
                 if(artifact!=null)s.ArtifactAnalyzed=!(bool)loadCharmed.GetValue(artifact);
                 var rot=o.GetSMI<Rottable.Instance>();
@@ -97,7 +98,12 @@ namespace GalaxyCoop.Native
             {
                 var s=v.Extra;
                 var prefab=Prefab(s.Tag);
-                if(!KnownSpecial(prefab) || !(s.Units>0 && s.Units<=10000 && s.Rot>=-1 && s.Rot<1e10f &&
+                if(prefab==null)throw new InvalidDataException("本机未注册物品 "+s.Tag+"，请核对内容模组和 DLC");
+                if(s.Custom!=null)StateFields(prefab,s.Custom);
+                else if(StateFields(prefab,null,false,true)!=null)throw new InvalidDataException("缺少扩展组件状态 "+s.Tag);
+                if(s.RegisteredParcel && (!ParcelDefinition(prefab) || prefab.GetComponent<PrimaryElement>().ElementID!=v.Element))
+                    throw new InvalidDataException("物品定义不匹配 "+s.Tag);
+                if((!s.RegisteredParcel && !KnownSpecial(prefab)) || !(s.Units>0 && s.Units<=10000 && s.Rot>=-1 && s.Rot<1e10f &&
                     s.Durability>=-1 && s.Durability<=1 && s.Fuel>=0 && s.Fuel<=100 &&
                     Math.Abs(prefab.GetComponent<PrimaryElement>().MassPerUnit*s.Units-v.Mass)<0.01f &&
                     v.Temp>=0 && v.Temp<=10000) || v.Count<0 ||
@@ -189,6 +195,7 @@ namespace GalaxyCoop.Native
                     var jet=obj.GetComponent<JetSuitTank>();
                     if(jet!=null){jet.amount=s.Fuel;jet.lastFuelUsed=s.FuelType;}
                     WriteBank(obj,s.Bank);
+                    if(s.Custom!=null)StateFields(obj,s.Custom,true);
                     obj.SetActive(true);
                     var relic=obj.GetComponent<SpaceArtifact>();
                     if(relic!=null && s.ArtifactAnalyzed)relic.RemoveCharm();
@@ -196,7 +203,7 @@ namespace GalaxyCoop.Native
                     if(food!=null && s.Spices!=null)
                         for(int i=0;i<s.Spices.Length;i++)food.SpiceEdible(new SpiceInstance{Id=new Tag(s.Spices[i]),TotalKG=s.Doses[i]},SpiceGrinderConfig.SpicedStatus);
                     v.Rot=s.Rot;
-                    RestoreStack(obj,v);
+                    RestoreStack(obj,v,true);
                     if(s.Egg!=null){
                         obj.GetComponent<StateMachineController>().Spawn();
                         var amounts=Db.Get().Amounts;

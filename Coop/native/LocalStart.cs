@@ -159,7 +159,7 @@ namespace GalaxyCoop.Native
                     }
                     if (keep.Count > 0) roots.Add(group.Key, keep);
                 }
-                if (removed != absent.Count || (!continuing && removed!=(fourHomes==null?3:3*(fourHomes.Length-1))) || File.Exists(path)) throw new InvalidDataException("无法安全生成独立初始存档。");
+                if (removed != absent.Count || (!continuing && removed!=(fourHomes==null?3:InitialCounts.Sum()-InitialCounts[fourSeat])) || File.Exists(path)) throw new InvalidDataException("无法安全生成独立初始存档。");
                 var loader = SaveLoader.Instance;
                 var originalInfo = loader.GameInfo;
                 var info = originalInfo;

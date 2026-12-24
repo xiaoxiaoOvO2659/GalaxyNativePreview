@@ -110,30 +110,36 @@ namespace GalaxyCoop.Native {
     private void HistoryFour(){
         try{
             if(NativeMod.FourHost){
-                if(Hit(new Rect(16,152,249,35),"全员共同保存",tile,mint))NativeMod.FourGroup(true);
-                if(Hit(new Rect(274,152,252,35),"查找共同回档点",tile,mint))NativeMod.FourGroup(false);
+                if(Hit(new Rect(16,152,249,35),NativeMod.AskingGroup?"取消共同存档":"共同存档",tile,mint))NativeMod.FourGroup(true);
+                if(Hit(new Rect(274,152,252,35),"共同回档",tile,mint))NativeMod.FourGroup(false);
+            }else if(!NativeMod.FourActive && !working && !HasLobby){
+                if(Hit(new Rect(16,152,510,36),NativeMod.RetryCaption,mint,ink)){
+                    try{fourError="";NativeMod.RetryFour(this);if(working || HasLobby){fourLink=true;fourHistoryPage=false;}}
+                    catch(Exception ex){historyError=ex.GetBaseException().Message;}
+                    return;
+                }
             }else Caption(new Rect(21,152,500,36),"全员暂停后，由房主发起共同保存或恢复。");
             if(safeList==null){safeList=NativeMod.FourFiles(false);storeInfo=NativeMod.StorageSummary();}
-            if(Hit(new Rect(16,106,202,35),"保存我的安全档",mint,tile)){
+            if(Hit(new Rect(16,106,202,35),"备份我的进度",mint,tile)){
                 safeList=NativeMod.FourFiles(true);storeInfo=NativeMod.StorageSummary();historyError=null;
             }
-            if(Hit(new Rect(227,106,150,35),CopyText("复制存档位置"),tile,light))CopyValue(NativeMod.HistoryLocation,"复制存档位置");
-            if(Hit(new Rect(386,106,140,35),"重新核对",tile,light)){safeList=NativeMod.FourFiles(false);storeInfo=NativeMod.StorageSummary();historyError=null;}
+            if(Hit(new Rect(227,106,150,35),CopyText("复制路径"),tile,light))CopyValue(NativeMod.HistoryLocation,"复制路径");
+            if(Hit(new Rect(386,106,140,35),"刷新",tile,light)){safeList=NativeMod.FourFiles(false);storeInfo=NativeMod.StorageSummary();historyError=null;}
             if(safeList.Count==0)Caption(new Rect(23,202,496,60),"没有通过文件校验并且全部交割记录均匹配的安全档。");
             int i=0;
             foreach(var file in safeList){
                 int y=192+i++*42;
                 Block(new Rect(16,y+2,510,39),choice==file?plum:well);
                 Text(new Rect(25,y,364,42),NativeMod.FourTitle(file),light,14);
-                if(Hit(new Rect(395,y+3,129,36),choice==file?"确认读档":"读取此档",choice==file?mint:tile,light)){
+                if(Hit(new Rect(395,y+3,129,36),choice==file?"确认读档":"读取",choice==file?mint:tile,light)){
                     if(NativeMod.FourActive)historyError="请先保存并离开房间，再读取本席档案。";
                     else if(choice!=file){choice=file;historyError="未保存的进度将丢失。再次点击确认读档。";}
                     else NativeMod.ResumeFile(file);
                 }
             }
         }catch(Exception e){historyError=e.GetBaseException().Message;safeList=new List<string>();}
-        Text(new Rect(22,408,500,31),storeInfo??"请重新核对本席存档",light,14);
-        Text(new Rect(22,439,500,48),historyError??NativeMod.StoreHint,historyError==null?muted:amber,13);
+        Text(new Rect(22,410,500,34),NativeMod.FourActive?"原版保存兼容。共同存档需全员在线并暂停，读档前请离房。":"离线可用原版保存。「备份我的进度」另存一份本地安全档。",light,14);
+        Text(new Rect(22,439,500,48),historyError??(NativeMod.GroupNotice??(storeInfo??NativeMod.StoreHint)),historyError==null?muted:amber,13);
     }
  }
 }

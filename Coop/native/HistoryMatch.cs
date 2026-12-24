@@ -254,6 +254,6 @@ namespace GalaxyCoop.Native
     }
     public sealed partial class SteamLobby{
         internal void LeaveForHistory(){ResetRoom("恢复后将重新连接原好友",true);}
-        internal void OpenHistory(){expanded=records=true;chatTab=authorityTab=showFriends=false;LeaveField();}
+        internal void OpenHistory(){expanded=records=true;quickChat=authorityTab=showFriends=false;LeaveField();}
     }
 }

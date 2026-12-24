@@ -115,6 +115,7 @@ namespace GalaxyCoop.Native
                 CheckManifest(content,inbound);
             }
             internal void ClearLane(){
+                remoteItems.Clear();peerHasCatalog=false;catalogOffset=0;catalogReceived=0;catalogReady=false;
                 ResetPortraits();peerPorts=0;peerWorld=-1;ClearPublic();CloseRadio();freightReady=false;lastContact=padSample=-100;remotePadStates.Clear();
                 padProbe=padEcho=receivedEcho=requestedReply=Guid.Empty;
                 laneBuffer=null;laneOffset=0;laneSending=Guid.Empty;
@@ -134,7 +135,7 @@ namespace GalaxyCoop.Native
                 var packet=new PairPacket{Freight=SendFreight()};
                 SendKnowledge(packet);SendPads(packet);
                 using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
-                    w.Write(LocalWorld);w.Write(RemoteWorld);
+                    w.Write(LocalWorld);w.Write(RemoteWorld);WriteCatalogue(w);
                     four.AddGroup(w,peerSeat);w.Write(four.WarpFrom);w.Write((byte)four.PortStatus(peerSeat));
                     PutBytes(w,SendRadio());
                     PutBytes(w,packet.Freight);PutBytes(w,packet.Offer);PutBytes(w,packet.Reply);
@@ -155,7 +156,7 @@ namespace GalaxyCoop.Native
                 using(var r=new BinaryReader(new MemoryStream(data,false))){
                     four.ReceiveChanges(peerSeat,r);ReadPortraits(r);
                     if(r.ReadInt32()!=RemoteWorld || r.ReadInt32()!=LocalWorld)throw new InvalidDataException("交割路由不匹配");
-                    four.ReadGroup(r,peerSeat);ReadPorts(r);
+                    ReadCatalogue(r);four.ReadGroup(r,peerSeat);ReadPorts(r);
                     ReceiveRadio(GetBytes(r,4096));
                     var p=new PairPacket{Freight=GetBytes(r,PairProtocol.FreightLimit),Offer=GetBytes(r,PairProtocol.KnowledgeLimit),
                         Reply=GetBytes(r,PairProtocol.KnowledgeLimit),PadProbe=new Guid(r.ReadBytes(16)),

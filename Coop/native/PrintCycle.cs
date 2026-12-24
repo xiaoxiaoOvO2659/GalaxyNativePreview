@@ -1,4 +1,8 @@
 using System;
+using System.Linq;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
 
@@ -6,6 +10,91 @@ namespace GalaxyCoop.Native
 {
     public sealed partial class NativeMod
     {
+        private static bool LocalPrinter(Telepad pad){
+            if(pad==null)return false;
+            if(!SplitFlight())return true;
+            int world=pad.GetMyWorldId();
+            var m=SkyMarker();
+            if(m.FourHomes!=null)return SeatOf(m,world)==m.FourSeat;
+            return LocalScene(world);
+        }
+        [HarmonyPatch(typeof(Immigration),"IsHalted")]
+        private static class PrinterClock {
+            private static void Postfix(ref bool __result){
+                if(__result || !SplitFlight())return;
+                foreach(var pad in Components.Telepads.Items){
+                    if(!LocalPrinter(pad))continue;
+                    var op=pad.GetComponent<Operational>();
+                    if(op!=null && op.IsOperational)return;
+                }
+                __result=true;
+            }
+        }
+        [HarmonyPatch(typeof(ImmigrantScreen),"InitializeImmigrantScreen")]
+        private static class OpenLocalPrinter {
+            private static bool Prefix(Telepad __0){
+                if(LocalPrinter(__0))return true;
+                Show("该打印舱仅供查看，请选择自己星球的打印舱");return false;
+            }
+        }
+        [HarmonyPatch]
+        private static class PrinterActions {
+            private static IEnumerable<MethodBase> TargetMethods(){
+                foreach(var name in new[]{"OnAcceptDelivery","RejectAll","Update"})
+                    yield return AccessTools.Method(typeof(Telepad),name);
+            }
+            private static bool Prefix(Telepad __instance){return LocalPrinter(__instance);}
+        }
+
+        // The scheduled bionic bonus closes over the pod that owns the queue
+        // but vanilla later looks up the colony's start world instead.
+        [HarmonyPatch]
+        private static class PrinterBonus {
+            private static FieldInfo origin;
+            private static MethodBase TargetMethod(){
+                var method=typeof(Telepad).GetNestedTypes(BindingFlags.NonPublic)
+                    .SelectMany(t=>AccessTools.GetDeclaredMethods(t))
+                    .Single(m=>m.Name.StartsWith("<ScheduleNewBaseEvents>") &&
+                        PatchProcessor.GetOriginalInstructions(m).Any(i=>i.Calls(AccessTools.Method(typeof(GameUtil),"GetTelepad"))));
+                origin=AccessTools.GetDeclaredFields(method.DeclaringType).Single(f=>f.FieldType==typeof(Telepad));
+                return method;
+            }
+            private static bool Prefix(object __instance){
+                return !SplitFlight() || LocalPrinter((Telepad)origin.GetValue(__instance));
+            }
+            private static GameObject Resolve(int world,Telepad source){
+                return SplitFlight()?source.gameObject:GameUtil.GetTelepad(world);
+            }
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code){
+                foreach(var i in code){
+                    if(!i.Calls(AccessTools.Method(typeof(GameUtil),"GetTelepad"))){yield return i;continue;}
+                    yield return new CodeInstruction(OpCodes.Ldarg_0);
+                    yield return new CodeInstruction(OpCodes.Ldfld,origin);
+                    yield return new CodeInstruction(OpCodes.Call,AccessTools.Method(typeof(PrinterBonus),"Resolve"));
+                }
+            }
+        }
+
+        // Recovery has no valid world on the stored dupe. A spectator camera
+        // must not send a recovered minion into a subscribed colony.
+        [HarmonyPatch(typeof(StoredMinionIdentity),"CleanupLimboMinions")]
+        private static class LimboRecovery {
+            private static GameObject RecoveryPod(){
+                var pad=GameUtil.GetActiveTelepad();
+                if(!SplitFlight() || (pad!=null && LocalPrinter(pad.GetComponent<Telepad>())))return pad;
+                var owned=Components.Telepads.Items.Where(LocalPrinter).OrderBy(x=>x.GetMyWorldId()).ThenBy(x=>Grid.PosToCell(x)).FirstOrDefault();
+                if(owned!=null)return owned.gameObject;
+                Show("没有可用的本地打印舱，无法安置待恢复的复制人");
+                return null;
+            }
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> code){
+                foreach(var i in code){
+                    if(i.Calls(AccessTools.Method(typeof(GameUtil),"GetActiveTelepad")))
+                        i.operand=AccessTools.Method(typeof(LimboRecovery),"RecoveryPod");
+                    yield return i;
+                }
+            }
+        }
         [HarmonyPatch(typeof(SaveGame),"OnSpawn")]
         private static class PrintCycle
         {

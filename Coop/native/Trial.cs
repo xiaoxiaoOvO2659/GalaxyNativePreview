@@ -26,14 +26,12 @@ namespace GalaxyCoop.Native
         internal static void CheckInstall()
         {
             var game=typeof(Game).Assembly.ManifestModule.ModuleVersionId;
-            var maps=AppDomain.CurrentDomain.GetAssemblies().Where(a=>a.GetName().Name=="ClusterTraitGenerationManager").ToArray();
             NetworkMod=NetworkConflict(AppDomain.CurrentDomain.GetAssemblies().Select(a=>a.GetName().Name).ToArray());
             ContentLabel=DlcManager.GetActiveContentLetters();
             OpeningProtocol.Local=MapContent.Available();
             if(game.ToString()!="41e84cff-1b2c-485b-a1a3-f7235d6240d6")SetupIssue="游戏版本不符，需要 766861。请核对双方游戏构建。";
             else if(!DlcManager.IsExpansion1Active())SetupIssue="请启用眼冒金星，重启游戏。";
             else if(NetworkMod!=null)SetupIssue="联机冲突，请停用 "+NetworkMod+" 后重启游戏。";
-            else if(maps.Length!=0)SetupIssue="请停用 CGM 后重启，Galaxy Together 已独立生成初始星。";
             else SetupIssue=null;
             PairProtocol.Profile=TrialProfile(PairProtocol.Release);
         }

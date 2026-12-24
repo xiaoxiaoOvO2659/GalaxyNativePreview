@@ -51,6 +51,9 @@ namespace GalaxyCoop.Native
             private string[] fourKeys;
             private void StampFour(SubscribedPlanet m,List<System.Action> undo){
                 m.FourNames=(string[])lobbyNames.Clone();
+                var oldPopulation=m.InitialPopulation;
+                if(InitialCounts!=null && fourSeat<InitialCounts.Length)m.InitialPopulation=InitialCounts[fourSeat];
+                undo.Add(()=>m.InitialPopulation=oldPopulation);
                 m.FourHomes=fourHomes;m.FourSeat=fourSeat;m.FourId=Room.ToString("N");
                 m.FourKeys=fourSeat==0?string.Join("",fourKeys):fourKeys[fourSeat];
                 m.FourSeen=new[]{"","","",""};m.FourHistory=FourColony(Room,fourSeat).ToString("N");
@@ -74,8 +77,8 @@ namespace GalaxyCoop.Native
                     return matches[0];
                 }).ToArray();
                 fourHomes=worlds.Select(w=>w.id).ToArray();
-                if(fourHomes.Distinct().Count()!=Seats || worlds.Any(w=>!w.IsDiscovered || Components.LiveMinionIdentities.GetWorldItems(w.id).Count!=3)
-                    || Components.LiveMinionIdentities.Count!=3*Seats || OpeningProtocol.Shared(Opening.Common,MapContent.SaveMask())!=MapContent.SaveMask())
+                if(fourHomes.Distinct().Count()!=Seats || worlds.Where((w,i)=>!w.IsDiscovered || Components.LiveMinionIdentities.GetWorldItems(w.id).Count!=InitialCounts[i]).Any()
+                    || Components.LiveMinionIdentities.Count!=InitialCounts.Sum() || OpeningProtocol.Shared(Opening.Common,MapContent.SaveMask())!=MapContent.SaveMask())
                     throw new InvalidDataException("初始星球、名单或 DLC 不匹配");
                 fourKeys=worlds.Select(w=>Guid.NewGuid().ToString("N")).ToArray();
                 seatFiles=new byte[Seats-1][];
@@ -90,7 +93,7 @@ namespace GalaxyCoop.Native
                         File.Delete(path);
                     }
                 }
-                Debug.Log("[Galaxy Four] split "+Seats+" x 3 worlds="+string.Join(",",fourHomes));
+                Debug.Log("[Galaxy Four] split "+string.Join(",",InitialCounts)+" worlds="+string.Join(",",fourHomes));
             }
         }
         private static void LoadFour(string path){
@@ -205,11 +208,12 @@ namespace GalaxyCoop.Native
                 bool fromMenu=MenuRoom;
                 if(loadingFour){
                     int count=Components.LiveMinionIdentities.Count;
-                    if(count<3){c.Wait("共同开局的复制人尚未到齐，已载入 "+count+" / 3");return;}
+                    int expected=m.InitialPopulation==0?3:m.InitialPopulation;
+                    if(count<expected){c.Wait("共同开局的复制人尚未到齐，已载入 "+count+" / "+expected);return;}
                     if(m.FourId!=initialId.ToString("N") || m.FourSeat!=initialSeat ||
-                        count!=3 || Components.LiveMinionIdentities.GetWorldItems(cm.GetStartWorld().id).Count!=3 ||
+                        count!=expected || Components.LiveMinionIdentities.GetWorldItems(cm.GetStartWorld().id).Count!=expected ||
                         cm.GetStartWorld().worldName!=initialWorld)
-                        throw new InvalidDataException("多人初始存档、席位或三人名单不匹配");
+                        throw new InvalidDataException("多人初始存档、席位或名单不匹配");
                     if(!SpeedControlScreen.Instance.IsPaused)SpeedControlScreen.Instance.Pause(false);
                     cm.SetActiveWorld(cm.GetStartWorld().id);CameraController.Instance.CameraGoHome();
                     loadingFour=false;guest=null;seatFiles=null;

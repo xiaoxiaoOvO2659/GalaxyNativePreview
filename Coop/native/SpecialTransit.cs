@@ -26,6 +26,23 @@ namespace GalaxyCoop.Native
             private static void Postfix(GameObject __result){__result.AddOrGet<TransitOrigin>();}
         }
 
+        // Hull, crew and cabin debris are created by three calls, sometimes
+        // on different frames. Each source is the original craft GameObject.
+        [ThreadStatic] private static FlightIdentity evacuation;
+        [HarmonyPatch]
+        private static class RescueSource {
+            private static IEnumerable<System.Reflection.MethodBase> TargetMethods(){
+                yield return AccessTools.Method(typeof(CraftModuleInterface),"CompleteSelfDestruct");
+                yield return AccessTools.Method(typeof(WorldContainer),"SpacePodAllDupes");
+                yield return AccessTools.Method(typeof(WorldContainer),"TransferResourcesToDebris");
+            }
+            [HarmonyPriority(Priority.First)]
+            private static void Prefix(Component __instance,out FlightIdentity __state){
+                __state=evacuation;
+                evacuation=__instance.GetComponent<FlightIdentity>();
+            }
+            private static void Finalizer(FlightIdentity __state){evacuation=__state;}
+        }
         // The original game chooses the nearest visible asteroid, splits the wreck
         // and launches the pods. Only intercept the destination event for a peer.
         [HarmonyPatch]
@@ -36,17 +53,25 @@ namespace GalaxyCoop.Native
                 yield return AccessTools.Method(typeof(TravellingCargoLander.StatesInstance),"Travel");
                 yield return AccessTools.Method(typeof(RailGunPayload.StatesInstance),"Travel");
             }
-            private static void Prefix(object __instance,AxialI __1)
+            private static void Prefix(object __instance,AxialI __0,AxialI __1)
             {
                 if(!SplitFlight())return;
                 var life=__instance as TravellingCargoLander.StatesInstance;
                 var obj=life!=null?life.gameObject:((RailGunPayload.StatesInstance)__instance).gameObject;
                 if(!IsEscapeOrDebris(obj))return;
                 int id=ClusterUtil.GetAsteroidWorldIdAtLocation(__1);
-                if(id<0 || LocalScene(id))return;
                 var mark=obj.GetComponent<TransitOrigin>();
+                if(mark.IntendedWorld<0)mark.IntendedWorld=id;
+                if(id<0 || LocalScene(id))return;
                 if(mark.RescueTarget<0){
-                    mark.Stamp(ClusterManager.Instance.GetStartWorld().id);
+                    int source=evacuation!=null?evacuation.Source:ClusterUtil.GetAsteroidWorldIdAtLocation(__0);
+                    if(source<0 || !LocalScene(source)){
+                        Show("逃生舱或残骸的发射星球无法确认，暂停跨星交割");
+                        source=-1;
+                    }
+                    // Never misattribute a rescue to the local starting planet.
+                    // A missing origin is rejected by CheckedRoute before any debit.
+                    if(string.IsNullOrEmpty(mark.Transfer))mark.Stamp(source);
                     mark.RescueTarget=id;
                 }
             }

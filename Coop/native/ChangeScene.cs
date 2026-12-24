@@ -8,6 +8,7 @@ namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     private sealed partial class PairRoom {
         private bool patching;
+        private static readonly int[] bridgeLayers={(int)ObjectLayer.LiquidConduitConnection,(int)ObjectLayer.GasConduitConnection,(int)ObjectLayer.SolidConduitConnection};
         // Only the native anchors in the named cells are authoritative for this patch.
         // In particular a footprint passing through one of these cells is not an anchor.
         private static IEnumerable<SaveLoadRoot> CellRoots(HashSet<int> cells,int mask){
@@ -26,10 +27,25 @@ namespace GalaxyCoop.Native {
                     }
                 }
                 if((mask&(Structures|Networks|Goods))==0)continue;
+                // Conduit bridges occupy their two ports, not their transform cell.
+                // Only publish a neighbour whose actual anchor is in this patch.
+                if((mask&Networks)!=0){
+                    for(int dir=0;dir<4;dir++){
+                        int port=cell+(dir==0?1:dir==1?-1:dir==2?Grid.WidthInCells:-Grid.WidthInCells);
+                        if(!Grid.IsValidCell(port) || Grid.WorldIdx[port]!=Grid.WorldIdx[cell])continue;
+                        foreach(int layer in bridgeLayers){
+                            var obj=Grid.Objects[port,layer];
+                            if(obj==null || Grid.PosToCell(obj)!=cell || !seen.Add(obj))continue;
+                            if(obj.GetComponent<BuildingComplete>()==null && obj.GetComponent<BuildingUnderConstruction>()==null)continue;
+                            var root=obj.GetComponent<SaveLoadRoot>();
+                            if(root!=null)yield return root;
+                        }
+                    }
+                }
                 for(int layer=0;layer<(int)ObjectLayer.NumLayers;layer++){
                     if(layer==(int)ObjectLayer.Pickupables || layer==(int)ObjectLayer.DigPlacer)continue;
                     var obj=Grid.Objects[cell,layer];
-                    if(obj==null || !seen.Add(obj) || Grid.PosToCell(obj)!=cell)continue;
+                    if(obj==null || Grid.PosToCell(obj)!=cell || !seen.Add(obj))continue;
                     if(obj.GetComponent<BuildingComplete>()==null && obj.GetComponent<BuildingUnderConstruction>()==null)continue;
                     var root=obj.GetComponent<SaveLoadRoot>();
                     if(root!=null)yield return root;
@@ -75,7 +91,11 @@ namespace GalaxyCoop.Native {
                     reveal.Add(r.ReadByte());
                     var u=new UpdateCell{Cell=c,Element=(SimHashes)r.ReadInt32(),Mass=r.ReadSingle()};
                     var element=ElementLoader.FindElementByHash(u.Element);
-                    if(element==null || ((layers&(element.IsSolid?SolidLayer:Fluid))==0 &&
+                    if(element==null){
+                        if((layers&Detail)!=0){r.ReadSingle();r.ReadByte();r.ReadInt32();}
+                        reveal.RemoveAt(reveal.Count-1);SkipView(u.Element.ToString());continue;
+                    }
+                    if(((layers&(element.IsSolid?SolidLayer:Fluid))==0 &&
                         !(u.Element==SimHashes.Vacuum && u.Mass==0 && (layers&SolidLayer)!=0)) || !(u.Mass>=0 && u.Mass<=float.MaxValue))
                         throw new IOException("实时物质异常");
                     if((layers&Detail)!=0){

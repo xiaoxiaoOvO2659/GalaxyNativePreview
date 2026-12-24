@@ -215,6 +215,10 @@ namespace GalaxyCoop.Native
                     openingStatus = Opening.Status();
                     openingStatusAt = Time.realtimeSinceStartup + 0.4f;
                 }
+                if(FourHost){
+                    StartMap.HostHeader(Opening.EditingMap,openingStatus??"等待队友确认");
+                    return true;
+                }
                 GUI.Box(new Rect(12, 12, 550, 32), openingStatus ?? "Galaxy Together");
                 if (Opening.Common!=0 && (!FourHost || Game.Instance==null && !Opening.EditingMap))GUI.Box(new Rect(12,82,550,30),MapContent.Label(Opening.Common));
                 if (openingTcp && GUI.Button(new Rect(568, 12, 122, 32), "关闭 TCP 房间")) ToggleOpeningTcp();

@@ -20,7 +20,7 @@ namespace GalaxyCoop.Native
             {
                 var d=row.Device;
                 return row.Kind=="building" && row.Materials.Length==1 && d!=null && row.Parked==null && !row.TowerHeight.HasValue &&
-                    d.Reaction==null && d.Panel==null && !d.Broken.HasValue && d.Machine==null && row.Cabin==null &&
+                    d.Custom==null && d.Reaction==null && d.Panel==null && !d.Broken.HasValue && d.Machine==null && row.Cabin==null &&
                     d.Stores.Length==0 && d.Signals==null && d.Rail==null && d.Station==null &&
                     d.StationName==null && d.Orders==null && d.Progress==0 && !d.Charge.HasValue &&
                     !d.Threshold.HasValue && !d.Flow.HasValue && !d.Above && !d.SwitchOn.HasValue &&

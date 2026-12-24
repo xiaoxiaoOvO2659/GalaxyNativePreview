@@ -16,6 +16,7 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int[] FourRulers;
         [KSerialization.Serialize] public string[] FourClosed;
         [KSerialization.Serialize] public int FourSeat;
+        [KSerialization.Serialize] public int InitialPopulation;
         [KSerialization.Serialize] public int[] FourHomes;
         [KSerialization.Serialize] public Dictionary<int,int> FourOwners=new Dictionary<int,int>();
         [KSerialization.Serialize] public string[] FourSeen;
@@ -540,6 +541,7 @@ namespace GalaxyCoop.Native
                         var change = new UpdateCell { Cell = cell, Element = (SimHashes)reader.ReadInt32(),
                             Mass = reader.ReadSingle(), Temperature = fine?reader.ReadSingle():Grid.Temperature[cell],
                             Disease = fine?reader.ReadByte():Grid.DiseaseIdx[cell], DiseaseCount = fine?reader.ReadInt32():Grid.DiseaseCount[cell] };
+                        if(!transferring && ElementLoader.FindElementByHash(change.Element)==null){SkipView(change.Element.ToString());continue;}
                         if (!(change.Mass >= 0 && change.Mass <= float.MaxValue && change.Temperature >= 0 &&
                             change.Temperature <= float.MaxValue) || change.DiseaseCount < 0 ||
                             ElementLoader.FindElementByHash(change.Element) == null)
@@ -557,10 +559,11 @@ namespace GalaxyCoop.Native
                                Grid.DiseaseCount[cell]!=change.DiseaseCount)changes.Add(change);
                         }
                     }
-                    var scene=DecodeScene(world,reader,0,0,transferring);
+                    int buildingCount=0;
+                    var scene=DecodeScene(world,reader,0,0,transferring,n=>buildingCount=n);
                     // Keep the raw archive opaque, separate from validated scene updates.
                     byte[] original;
-                    int count=ReadBuildings(reader,scene,transferring,out original);
+                    int count=ReadBuildings(reader,scene,transferring,out original,buildingCount);
                     if(transferring && count==SiteMarker){
                         var sites=ReadDetail<WorldSites>(reader);
                         count=reader.ReadInt32();

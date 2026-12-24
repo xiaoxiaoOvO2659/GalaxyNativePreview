@@ -40,7 +40,7 @@ namespace GalaxyCoop.Native
             if(n<0 || n>128)throw new InvalidDataException("候选人数据过长");
             return n;
         }
-        private static MinionStartingStats Decode(OpeningRow row){
+        internal static MinionStartingStats Decode(OpeningRow row){
             using(var r=new BinaryReader(new MemoryStream(Convert.FromBase64String(row.Summary),false))){
                 var db=Db.Get();
                 var personality=db.Personalities.TryGet(r.ReadString());
@@ -61,11 +61,12 @@ namespace GalaxyCoop.Native
                 return s;
             }
         }
+        internal bool Matches(MinionSelectScreen screen){return OpeningCompatibility.Matches(screen,slots);}
         internal void Apply(MinionSelectScreen screen,OpeningSnapshot view){
+            if(!Matches(screen))return;
             if(slots==null){
                 var all=(IEnumerable)AccessTools.Field(typeof(CharacterSelectionController),"containers").GetValue(screen);
                 slots=all.Cast<CharacterContainer>().ToArray();
-                if(slots.Length!=3)throw new InvalidDataException("选人界面需要三张卡片");
             }
             for(int i=0;i<3;i++){
                 var row=view.Rows.FirstOrDefault(v=>v.Key=="1:"+i);

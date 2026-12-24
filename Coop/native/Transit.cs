@@ -9,6 +9,7 @@ namespace GalaxyCoop.Native
     public sealed class TransitOrigin:KMonoBehaviour,ISaveLoadable
     {
         [KSerialization.Serialize] public int Source=-1;
+        [KSerialization.Serialize] public int IntendedWorld=-1;
         [KSerialization.Serialize] public string Transfer;
         [KSerialization.Serialize] public int RescueTarget=-1;
         [KSerialization.Serialize] public bool Queued,Descending;
@@ -35,9 +36,12 @@ namespace GalaxyCoop.Native
         [HarmonyPatch(typeof(RailGunPayload.StatesInstance),"Launch")]
         private static class StampFreight
         {
-            private static void Prefix(RailGunPayload.StatesInstance __instance,AxialI __0)
+            private static void Prefix(RailGunPayload.StatesInstance __instance,AxialI __0,AxialI __1)
             {
-                if(SplitFlight())__instance.gameObject.GetComponent<TransitOrigin>().Stamp(ClusterUtil.GetAsteroidWorldIdAtLocation(__0));
+                if(!SplitFlight())return;
+                var origin=__instance.gameObject.GetComponent<TransitOrigin>();
+                origin.Stamp(ClusterUtil.GetAsteroidWorldIdAtLocation(__0));
+                origin.IntendedWorld=ClusterUtil.GetAsteroidWorldIdAtLocation(__1);
             }
         }
         [HarmonyPatch(typeof(JettisonableCargoModule.StatesInstance),"FinalDeploy")]
@@ -139,6 +143,8 @@ namespace GalaxyCoop.Native
                 if(origin==null)throw new InvalidDataException("缺失发射记录");
                 int target=origin.RescueTarget>=0?origin.RescueTarget:IsDropLander(obj)?
                     obj.GetMyWorldId():obj.GetComponent<ClusterDestinationSelector>().GetDestinationWorld();
+                if(origin.IntendedWorld>=0 && origin.IntendedWorld!=target)
+                    throw new InvalidDataException("发射记录与货舱目标不一致，已暂停交割");
                 return CheckedRoute(origin.Source,target,false);
             }
             private GameObject ReceiveGoods(byte[] data)

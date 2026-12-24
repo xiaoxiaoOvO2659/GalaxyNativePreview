@@ -10,6 +10,8 @@ namespace GalaxyCoop.Native
     public sealed partial class NativeMod
     {
         internal static int RoomSize=4;
+        internal static readonly int[] LobbyPing=new int[3];
+        internal static string GuestDelay {get{return openingGuest==null || openingGuest.Ping<=0?"测量中":openingGuest.Ping+" ms";}}
         internal static int Seats {get{return four==null?RoomSize:four.Mark.FourHomes.Length;}}
         private const int FourPort=39771;
         private static RoomServer[] fourServers;
@@ -19,6 +21,7 @@ namespace GalaxyCoop.Native
         internal static bool FourActive {get{return FourHost || FourGuest;}}
         private static string fourIssue;
         private static string initialWorld;
+        internal static int[] InitialCounts;
         private static bool fourPlaying;
         private static bool MenuRoom {get{return FourActive && !fourPlaying && !loadingFour && four==null;}}
         private static Guid expectedRoom;
@@ -141,7 +144,7 @@ namespace GalaxyCoop.Native
             if(fourServers!=null)foreach(var listener in fourServers)if(listener!=null)listener.Dispose();
             fourServers=null;FourCodes=null;joiningCode=joiningAddress=null;
             if(four!=null)four.Disconnect();
-            initialWorld=null;initialId=Guid.Empty;initialSeat=0;initialPath=null;seatFiles=null;fourExchange=null;loadingFour=false;
+            InitialCounts=null;initialWorld=null;initialId=Guid.Empty;initialSeat=0;initialPath=null;seatFiles=null;fourExchange=null;loadingFour=false;
             if(FourHost)ResetOpening();
             if(FourGuest){
                 if(openingGuest!=null && !ClosingRoom)openingGuest.Release(false);
@@ -174,6 +177,7 @@ namespace GalaxyCoop.Native
                     if(fourPlaying && playerKeys[i]!=edit.Client)throw new InvalidDataException("已出发，不能更换席位");
                     var result=Opening.DispatchFour(i,request);
                     var state=OpeningProtocol.ReadReply(result);
+                    LobbyPing[i]=edit.Ping;
                     if(state.Error.Length==0 && edit.Action!=OpeningAction.Leave){playerKeys[i]=edit.Client;lobbyNames[i+1]=CleanNickname(edit.Nickname);}else if(edit.Action==OpeningAction.Leave)lobbyNames[i+1]=null;
                     return result;
                 }
@@ -191,7 +195,7 @@ namespace GalaxyCoop.Native
                 if(!fourPlaying && !FourSave && Opening!=null && Opening.Common!=0 && GameReady(Game.Instance) &&
                     !SaveLoader.Instance.loadedFromSave && Game.Instance.GameStarted() && Game.Instance.baseAlreadyCreated &&
                     Game.Instance.CanSave() && !string.IsNullOrEmpty(SaveLoader.GetActiveSaveFilePath()) &&
-                    Components.LiveMinionIdentities.Count>=3*Seats){
+                    InitialCounts!=null && InitialCounts.Length==Seats && Components.LiveMinionIdentities.Count>=InitialCounts.Sum()){
                     if(!SpeedControlScreen.Instance.IsPaused)SpeedControlScreen.Instance.Pause(false);
                     initialId=Guid.NewGuid();initialSeat=0;initialWorld=Opening.HomeKey(0);
                     new LocalStart(true,initialId,null,null).MakeFour();
@@ -224,7 +228,7 @@ namespace GalaxyCoop.Native
         internal void ShowRoomMode(bool loaded){
             startPending=false;lockedPeers=null;showFriends=false;
             fourError="";fourLink=loaded;expanded=true;records=false;
-            showAssignment=showFourStories=fourHistoryPage=chatTab=false;
+            showAssignment=showFourStories=fourHistoryPage=quickChat=false;
             focusDraft=false;EditMode(false);
         }
         private string fourIp="",fourCode="",fourError="";
@@ -262,7 +266,10 @@ namespace GalaxyCoop.Native
             int i=MemberIndex(sender);
             if(i<0 || packet.Lobby!=LobbyId)return;
             if(packet.Kind==SteamPacketKind.Probe)
+            {
+                if(NativeMod.Opening!=null && Array.IndexOf(NativeMod.Opening.JoinedGuests(),i)<0)TraceNet("probe received seat="+i+" seq="+packet.Sequence);
                 SendTo(sender,new SteamPacket(SteamPacketKind.ProbeReply,LobbyId,packet.Sequence,Empty));
+            }
             else if(packet.Kind==SteamPacketKind.Request)
                 SendTo(sender,new SteamPacket(SteamPacketKind.Reply,LobbyId,packet.Sequence,NativeMod.FourRequest(i,packet.Body)));
         }
@@ -322,7 +329,12 @@ namespace GalaxyCoop.Native
             }
             try{
                 if(!active){
-                    NicknameRow(103);
+                    if(offered==CSteamID.Nil)NicknameRow(103);
+                    else{
+                        Text(new Rect(23,101,250,43),inviter+" 邀请你加入",light,15);
+                        if(Hit(new Rect(278,103,145,39),"接受邀请",mint,ink)){Join(offered);return;}
+                        if(Hit(new Rect(430,103,92,39),"忽略",tile,light))offered=CSteamID.Nil;
+                    }
                     Band(151,"创建房间","最多 4 人");
                     Text(new Rect(24,186,492,36),"共同开局点「开始游戏」，续玩可建房后读取自己的 P1 档。",light,15);
                     if(Hit(new Rect(20,233,248,40),"创建 Steam 房间",mint,ink)){LeaveField();createFour=true;Create();if(!working)createFour=false;}
@@ -334,8 +346,9 @@ namespace GalaxyCoop.Native
                     bool waiting=host && NativeMod.Opening.Common==0;
                     int joined=NativeMod.JoinedCount;
                     Band(top,waiting?"联机大厅":host?"共同开局":"加入房间",host?NativeMod.Player(0,10)+"   ·   房主":"");
-                    Text(new Rect(23,97,498,44),waiting?"已加入   "+joined+" / 4     "+(joined>1?"确认好友到齐后即可开始":"等待好友加入"):
-                        host?NativeMod.FourProgress:NativeMod.FourGuest?"已连接房主，等待开局或读档":status,light,16);
+                    Text(new Rect(23,97,498,44),waiting?"已加入   "+joined+" / 4     "+(joined>1?"确认好友到齐后即可开始":(memberCount>joined?"Steam 房间 "+memberCount+" 人，等待连接":"等待好友加入")):
+                        host?NativeMod.FourProgress:NativeMod.FourGuest?"已连接房主   ·   "+NativeMod.GuestDelay+"   ·   等待开局或读档":status,light,16);
+                    if(Checking)CheckPanel();
                     if(host && NativeMod.FourCodes!=null){
                         SeatsList(146,true);AddressLine(295);
                         Text(new Rect(24,342,492,40),waiting?"将房主 IP 和不同的席位码分别发给好友。":"开局名单已确定，断线的好友可用原席位码重连。",muted,14);
@@ -345,7 +358,8 @@ namespace GalaxyCoop.Native
                         else for(int i=0;i<NativeMod.Seats-1;i++){
                             float y=196+i*51;Block(new Rect(17,y,508,47),tile);
                             SeatTag(i+1,26,y+10);
-                            Text(new Rect(178,y,320,46),NativeMod.Opening.SeatStatus(i),light,15);
+                            Text(new Rect(178,y,201,46),NativeMod.Opening.SeatStatus(i),light,15);
+                            if(NativeMod.Opening.HasSeat(i))Text(new Rect(380,y,126,46),NativeMod.LobbyPing[i]>0?NativeMod.LobbyPing[i]+" ms":"测量中",mint,15,TextAnchor.MiddleRight);
                         }
                     }
                     if(waiting && KeyButton(new Rect(208,394,316,43),joined>1?"开始游戏   ·   "+joined+" 人":"开始游戏",joined>1 && !startPending,true))RequestLobbyStart();
@@ -353,9 +367,10 @@ namespace GalaxyCoop.Native
                 }
             }catch(Exception ex){fourError=ex.GetBaseException().Message;}
             string issue=string.IsNullOrEmpty(fourError)?NativeMod.SetupIssue:fourError;
-            Text(new Rect(22,440,499,55),issue??(NativeMod.FourHost && NativeMod.Opening!=null && NativeMod.Opening.Common==0?
+            ExportButton();
+            Text(new Rect(22,440,350,55),issue??(NativeMod.FourHost && NativeMod.Opening!=null && NativeMod.Opening.Common==0?
                 "续玩时收起面板，读取自己的 P1 档。好友将收到对应存档提示。":NativeMod.FourCodes!=null?"TCP 端口 39771 至 39773":
-                active?status:"好友可先加入等待读档提示。旧版配对档仍请先读档再联机。"),issue==null?muted:amber,14);
+                active || started?status:"请先启动 Steam 或使用 TCP。"),issue==null?muted:amber,14);
         }
         private Vector2 fourScroll;
         private void FourFriends(){

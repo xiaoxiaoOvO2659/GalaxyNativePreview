@@ -116,7 +116,8 @@ namespace GalaxyCoop.Native
     public sealed partial class SteamLobby
     {
         private const string Composer="GalaxyChatText";
-        private bool chatTab,focusDraft,typing,authorityTab;
+        private bool focusDraft,typing,authorityTab,quickChat;
+        private Rect transcript;
         private RoomChat visibleRoom;
         private float noteUntil;
         private string note;
@@ -142,7 +143,7 @@ namespace GalaxyCoop.Native
                 layer.transform.SetParent(transform,false);
                 var canvas=layer.GetComponent<Canvas>();
                 canvas.renderMode=RenderMode.ScreenSpaceOverlay;canvas.sortingOrder=32760;
-                shields=new RectTransform[4];
+                shields=new RectTransform[5];
                 for(int i=0;i<shields.Length;i++){
                     var o=new GameObject("Panel hit area",typeof(RectTransform),typeof(UnityEngine.UI.Image));
                     var rt=(RectTransform)o.transform;rt.SetParent(layer.transform,false);
@@ -152,8 +153,10 @@ namespace GalaxyCoop.Native
                 }
             }
             SizeShield(shields[0],launcher);
-            SizeShield(shields[1],expanded?pane:default(Rect));
+            SizeShield(shields[1],quickChat?transcript:expanded?pane:default(Rect));
             SizeShield(shields[2],toast);
+            Rect header=StartMap.HeaderBounds;
+            SizeShield(shields[4],new Rect(header.position/zoom,header.size/zoom));
             Rect bounds=StartMap.Bounds;
             SizeShield(shields[3],new Rect(bounds.position/zoom,bounds.size/zoom));
         }
@@ -165,8 +168,16 @@ namespace GalaxyCoop.Native
             if(rt.anchoredPosition!=pos)rt.anchoredPosition=pos;
             if(rt.sizeDelta!=r.size*zoom)rt.sizeDelta=r.size*zoom;
         }
+        private static bool TextInputActive(){
+            var sys=UnityEngine.EventSystems.EventSystem.current;
+            var go=sys==null?null:sys.currentSelectedGameObject;
+            if(go==null)return false;
+            var field=go.GetComponentInParent<TMPro.TMP_InputField>();
+            var input=go.GetComponentInParent<UnityEngine.UI.InputField>();
+            return (field!=null && field.isFocused) || (input!=null && input.isFocused);
+        }
         private static bool ChatKey(){
-            return (Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl)) &&
+            return Instance!=null && Instance.visibleRoom!=null && !Instance.expanded && !TextInputActive() &&
                 (Input.GetKeyDown(KeyCode.Return)||Input.GetKeyDown(KeyCode.KeypadEnter));
         }
         internal static bool Editing {get{return Instance!=null && Instance.typing && Time.frameCount-Instance.uiFrame<=1;}}
@@ -180,7 +191,7 @@ namespace GalaxyCoop.Native
                 if(mouse){
                     var p=Input.mousePosition;
                     var at=new Vector2(p.x,Screen.height-p.y)/ui.zoom;
-                    if(!ui.launcher.Contains(at) && !ui.toast.Contains(at) && !(ui.expanded && ui.pane.Contains(at)))return true;
+                    if(!(ui.quickChat && ui.transcript.Contains(at)) && !ui.launcher.Contains(at) && !ui.toast.Contains(at) && !(ui.expanded && ui.pane.Contains(at)))return true;
                 }else if(!ui.typing && !(NativeMod.SubscriptionAvailable &&
                     (__0==(KKeyCode)KeyCode.Return || __0==(KKeyCode)KeyCode.KeypadEnter) && ChatKey()))return true;
                 __result=false;return false;
@@ -239,6 +250,20 @@ namespace GalaxyCoop.Native
             Block(r,rim);Block(new Rect(r.x+1,r.y+1,r.width-2,r.height-3),fill);
             Block(new Rect(r.x+2,r.y+1,r.width-4,1),Color.Lerp(fill,light,.22f));
             Text(r,s,fg,size,TextAnchor.MiddleCenter,true);
+            if(hover && Event.current.type==EventType.Repaint){
+                switch(s){
+                    case "共同存档":fullText="通知全体玩家暂停，各自保存同一轮安全档。60 秒内未就绪会取消。";break;
+                    case "共同回档":fullText="先查找所有玩家都拥有的兼容存档，核对后再恢复。";break;
+                    case "备份我的进度":fullText="在线、离线都能用。只保存自己的进度，不要求队友暂停。原版手动保存和自动保存也兼容。";break;
+                    case "复制路径":fullText="把联机存档文件夹的路径复制到剪贴板。";break;
+                    case "刷新":fullText="重新检查本机存档和交割记录，隐藏损坏或不匹配的档案。";break;
+                    case "改派归属":fullText="全员暂停后，房主可以将星球或火箭连同人员和物资交给队友。";break;
+                    case "一键重连":fullText="按当前存档和上次的联机方式恢复连接，无需重新分配星球。";break;
+                    case "导出连接诊断":fullText="将本次连接记录保存到桌面。不会自动发送。";break;
+                    case "聊天":fullText="按 Enter 展开聊天并输入消息，按 Esc 收起。";break;
+                }
+                if(s.StartsWith("按人数延长"))fullText="按存档参与人数延长打印周期。暂时离线不会缩短周期。";
+            }
             return GUI.Button(r,GUIContent.none,GUIStyle.none);
         }
         private Color32 SignalColor(RoomChat room){
@@ -298,8 +323,8 @@ namespace GalaxyCoop.Native
             bool hovering=area.Contains(Event.current.mousePosition);
             if(hovering)GUI.color=new Color(old.r,old.g,old.b,.24f);
             try{
-                Block(area,new Color32(33,35,46,hovering?(byte)28:(byte)166));
-                if(count==0)Text(new Rect(x+10,y,324,height),"聊天     Ctrl + Enter 输入消息",muted,14);
+                Block(area,new Color32(33,35,46,hovering?(byte)20:(byte)68));
+                if(count==0)Text(new Rect(x+10,y,324,height),"按 Enter 输入消息",muted,14);
                 for(int i=0;i<count;i++){
                     var line=room.Lines[room.Lines.Count-count+i];
                     float top=y+3+i*24;
@@ -318,50 +343,72 @@ namespace GalaxyCoop.Native
         }
         private void Dash(RoomChat room,float w,float h){
             int unread=room==null?0:room.Unread;
-            bool recover=NativeMod.CanReconnect && !working;
+            bool recover=!NativeMod.FourSave && NativeMod.CanReconnect && !working;
             bool colony=NativeMod.InColony;
             bool readOnly=colony && NativeMod.ViewingPeer;
             float grip=colony?24:0;
             PlaceDock(w,h,(recover?286:room==null?184:282)+grip,colony);
-            bool openKey=room!=null && Event.current.type==EventType.KeyDown && Event.current.control &&
+            bool openKey=room!=null && colony && !expanded && !quickChat && Event.current.type==EventType.KeyDown && !TextInputActive() &&
                 (Event.current.keyCode==KeyCode.Return || Event.current.keyCode==KeyCode.KeypadEnter) && !typing;
-            if(openKey){expanded=chatTab=focusDraft=true;records=false;Event.current.Use();}
+            if(openKey){quickChat=focusDraft=true;room.Follow=true;Event.current.Use();}
+            if(quickChat && (room==null || !colony || expanded ||
+                (Event.current.type==EventType.KeyDown && Event.current.keyCode==KeyCode.Escape && !composing))){
+                quickChat=false;LeaveField();
+                if(Event.current.type==EventType.KeyDown)Event.current.Use();
+            }
             if(expanded && Event.current.type==EventType.KeyDown && Event.current.keyCode==KeyCode.Escape && !composing){
                 if(!typing){if(tcpForm!=0)ClearTcp();else expanded=false;}
                 LeaveField();Event.current.Use();
             }
-            if(typing && Event.current.type==EventType.MouseDown && !pane.Contains(Event.current.mousePosition))LeaveField();
+            if(typing && Event.current.type==EventType.MouseDown && !(quickChat?transcript:pane).Contains(Event.current.mousePosition)){
+                quickChat=false;LeaveField();
+            }
             if(colony){
                 Block(new Rect(launcher.x,launcher.y,24,40),tile);
                 for(int i=0;i<3;i++)Block(new Rect(launcher.x+6,launcher.y+14+i*5,12,2),muted);
             }
             var launch=launcher;launch.x+=grip;launch.width=room==null?184:202;
-            var state=NativeMod.FourSave?(NativeMod.FourActive?(NativeMod.PeerMode?"好友直连":steamFour?"多人 Steam":"多人 TCP"):"本地离线"):NativeMod.HasRetry?"自动重连中":room!=null?room.Ping:recover?"未配对":HasLobby?"Steam 房间":"Steam / TCP";
-            if(room!=null && NativeMod.FourSave && room.Online && !NativeMod.PeerMode)state=(steamFour?"Steam":"TCP")+"   "+room.Ping;
+            var state=NativeMod.FourSave?(NativeMod.FourActive?(room!=null && room.Online?room.Ping:"等待队友"):"本地离线"):
+                NativeMod.HasRetry?"自动重连中":room!=null?room.Ping:recover?"未配对":NativeMod.FourGuest?NativeMod.GuestDelay:HasLobby?"房间中":"多人游戏";
             if(Hit(launch,"",tile,light)){
-                expanded=!expanded;LeaveField();
+                quickChat=false;expanded=!expanded;LeaveField();
             }
             Bars(launch.x+11,launch.y+11,room);
             Text(new Rect(launch.x+35,launch.y,45,40),readOnly?"只读":"联机",readOnly?amber:light,15,TextAnchor.MiddleLeft,true);
             Text(new Rect(launch.x+70,launch.y,launch.width-76,40),state,SignalColor(room),14,TextAnchor.MiddleCenter);
             if(recover && Hit(new Rect(launch.xMax,launch.y,102,40),"一键重连",mint,ink))ReconnectButton();
             if(room!=null && Hit(new Rect(launch.xMax,launch.y,80,40),unread>0?"聊天 "+unread:"聊天",unread>0?mint:tile,unread>0?ink:light)){
-                if(expanded && chatTab && !records){expanded=false;LeaveField();}
-                else{expanded=chatTab=focusDraft=true;records=false;showFriends=false;}
+                if(quickChat){quickChat=false;LeaveField();}
+                else{expanded=false;quickChat=focusDraft=true;records=false;showFriends=false;room.Follow=true;}
             }
             toast=default(Rect);
+            if(quickChat && room!=null){
+                transcript=new Rect(Mathf.Clamp(launcher.x,6,w-548),Mathf.Clamp(launcher.y-400,6,h-407),542,395);
+                Block(transcript,new Color32(32,34,46,246));
+                var save=pane;
+                pane=new Rect(transcript.x,transcript.y-96,542,491);
+                GUI.BeginGroup(pane);
+                try{DrawChat(room);}finally{GUI.EndGroup();pane=save;}
+                return;
+            }
             if(!expanded && colony)RecentChat(room);
             if(NativeMod.SaveInvitation && !expanded){
                 toast=new Rect(launcher.x,launcher.y-40,259,36);
                 if(Hit(toast,NativeMod.UpgradeInvitation?"保留双人档   ·   同意升级多人":"房主请求共同保存   ·   同意并保存",mint,ink,14))NativeMod.QueuePoint();
             }
-            if(!expanded){LeaveField();ClearTcp();return;}
-            if(room==null)chatTab=authorityTab=false;
+            if(!expanded){diagnosticOpen=false;LeaveField();ClearTcp();return;}
+            if(room==null)quickChat=authorityTab=false;
             GUI.BeginGroup(pane);
             try{
                 bool front=Game.Instance==null && room==null && !NativeMod.FourSave && !NativeMod.FourActive &&
                     !NativeMod.HasOpeningTcp && !NativeMod.PairConfigured && !HasLobby && !working && !recover;
                 WindowTitle(front?"联机游戏":NativeMod.FourActive || NativeMod.FourSave || steamFour?"多人联机":"联机游戏");
+                if(diagnosticOpen){DiagnosticPanel();return;}
+                if(Checking && !steamFour){
+                    Text(new Rect(21,100,496,50),status,light,16);CheckPanel();ExportButton();
+                    if(Hit(new Rect(18,393,506,41),"离开房间",tile,light))ResetRoom("已离开 Steam 房间",SteamReady());
+                    return;
+                }
                 if(NativeMod.FourSave){FourDashboard();return;}
                 if(front){
                     for(int i=0;i<2;i++){
@@ -381,19 +428,14 @@ namespace GalaxyCoop.Native
                     Bars(383,12,room);
                     Text(new Rect(407,4,88,34),room.Ping,light,14);
                 }
-                int selected=records?2:chatTab?1:authorityTab?3:0;
-                for(int i=0;i<4;i++){
-                    var tab=new Rect(16+i*128,56,125,36);
-                    string name=i==0?"房间与订阅":i==2?"存档与恢复":i==3?"归属管理":"聊天"+(unread==0?"":"  "+unread);
-                    if(Page(tab,name,selected==i)){
-                        LeaveField();ClearTcp();showFriends=false;records=i==2;chatTab=i==1 && room!=null;authorityTab=i==3 && room!=null;
-                        if((i==1 || i==3) && room==null){note="请先进入配对的双人存档";noteUntil=Time.realtimeSinceStartup+4;}
-                        focusDraft=chatTab;
+                int selected=records?1:authorityTab?2:0;
+                for(int i=0;i<3;i++){
+                    if(Page(new Rect(16+i*171,56,167,36),i==0?"房间与订阅":i==1?"存档与恢复":"归属管理",selected==i)){
+                        LeaveField();ClearTcp();showFriends=false;records=i==1;authorityTab=i==2 && room!=null;
+                        if(i==2 && room==null){note="请先进入配对的双人存档";noteUntil=Time.realtimeSinceStartup+4;}
                     }
-
                 }
                 if(records)NativeMod.DrawRecords(new Rect(5,-14,532,510));
-                else if(chatTab && room!=null)DrawChat(room);
                 else if(authorityTab && room!=null)NativeMod.DrawAuthority();
                 else DrawRoom(room);
             }finally{GUI.EndGroup();}
@@ -415,7 +457,7 @@ namespace GalaxyCoop.Native
             string desc=room==null?"游戏 766861  ·  原版双星  ·  "+NativeMod.ContentLabel:
                 room.Matching?"请在「存档与恢复」确认共同回档":room.Moving?"双方请保持暂停  ·  在「归属管理」查看传输进度":room.PadNotice!=null?room.PadNotice:
                 NativeMod.CheckingSafety?"正在核对双方安全档与交割记录…":
-                !room.Ready?"等待对方响应":room.Busy?"正在接收或应用星球数据":"星球同步空闲  ·  Ctrl + Enter 打开聊天";
+                !room.Ready?"等待对方响应":room.Busy?"正在接收或应用星球数据":"星球同步空闲  ·  Enter 打开聊天";
             if(pickup!=null && (room==null || (!room.Matching && !room.Moving && room.PadNotice==null)))desc=pickup;
             Text(new Rect(28,178,486,28),desc,pickup!=null?amber:room==null?muted:SignalColor(room),14);
             var invitation=NativeMod.Invitation;
@@ -423,7 +465,7 @@ namespace GalaxyCoop.Native
             if(tcpForm!=0){DrawTcpForm();return;}
             bool canStart=!working && NativeMod.SetupIssue==null && !NativeMod.TcpPaired && !NativeMod.HasRetry;
             int n=0;
-            bool recover=NativeMod.CanReconnect && !working;
+            bool recover=!NativeMod.FourSave && NativeMod.CanReconnect && !working;
             if(!recover || HasLobby || NativeMod.HasRetry)otherWays=false;
             if(recover && !otherWays && ActionButton(n++,"一键重连",true)){ReconnectButton();return;}
             if(recover && !HasLobby && canStart){
@@ -551,6 +593,7 @@ namespace GalaxyCoop.Native
             bool click=Hit(new Rect(442,403,84,42),"发送",ok?mint:tile,ok?ink:muted);
             if((click || send) && !string.IsNullOrWhiteSpace(room.Draft)){
                 room.Submit();GUI.FocusControl(null);focusDraft=true;
+                if(quickChat && room.Draft.Length==0){quickChat=false;LeaveField();}
             }
             Text(new Rect(18,452,418,36),room.Moving?"交接完成后自动发送队列中的消息":room.Error??"Enter 发送     Esc 退出输入     仅保留最近 60 条",room.Error==null?muted:amber,13);
             Text(new Rect(436,452,89,36),room.Draft.Length+" / "+PairProtocol.ChatLimit,muted,13,TextAnchor.MiddleRight);
@@ -565,13 +608,14 @@ namespace GalaxyCoop.Native
                 }
                 return;
             }
+            StartMap.HeaderBounds=default(Rect);
             NativeMod.DrawMovie();
             var room=NativeMod.Chat;
             if(room!=visibleRoom){
                 if(visibleRoom!=null && visibleRoom.Pending>0){
                     note="连接已结束，未确认的消息不会自动重发";noteUntil=Time.realtimeSinceStartup+6;
                 }
-                visibleRoom=room;logRevision=-1;LeaveField();
+                visibleRoom=room;logRevision=-1;quickChat=false;LeaveField();
             }
             if(label==null){
                 label=new GUIStyle(GUI.skin.label){richText=false,wordWrap=true,clipping=TextClipping.Clip,padding=new RectOffset(0,0,0,0)};
@@ -591,6 +635,11 @@ namespace GalaxyCoop.Native
                     return;
                 }
                 Dash(room,Screen.width/zoom,Screen.height/zoom);
+                if(NativeMod.GroupNotice!=null){
+                    float cx=Screen.width/zoom/2-235;
+                    Block(new Rect(cx,6,470,40),plum);
+                    Text(new Rect(cx+6,6,458,40),NativeMod.GroupNotice,light,15,TextAnchor.MiddleCenter,true);
+                }
 #if PARTY_LAB
                 PartyOverlay(Screen.width/zoom,Screen.height/zoom);
 #endif

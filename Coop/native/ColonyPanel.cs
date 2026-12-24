@@ -89,7 +89,9 @@ namespace GalaxyCoop.Native {
             SeatTag(i+1,25,top+9);
             bool online=NativeMod.FourOnline(i+1);
             string state=opening?NativeMod.Opening.SeatStatus(i):online?"已连接":"等待连接";
-            Text(new Rect(160,top,174,45),state,online || state=="已连接"?mint:light,15);
+            if(opening && NativeMod.Opening.HasSeat(i))
+                state+="   "+(NativeMod.LobbyPing[i]>0?NativeMod.LobbyPing[i]+" ms":"测量中");
+            Text(new Rect(160,top,174,45),state,online || state.StartsWith("已连接")?mint:light,15);
             string action="复制席位码",key=action+i;
             if(Hit(new Rect(340,top+5,178,35),CopyText(key)==key?action:"已复制",ink,light,14))CopyValue(codes[i],key);
         }

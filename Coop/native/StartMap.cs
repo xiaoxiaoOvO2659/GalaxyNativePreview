@@ -181,7 +181,57 @@ namespace GalaxyCoop.Native
             else throw new InvalidDataException("请选择可用的不同初始星、正整数种子或至少 3 格的有效距离");
             error=null;
         }
-        internal static Rect Bounds;
+        internal static Rect Bounds,HeaderBounds;
+        private static Vector2? headerPos,sidePos;
+        private static Vector2 mouseStart;
+        private static Rect FloatPanel(Rect rect,ref Vector2? saved,int key,float grip){
+            if(saved.HasValue)rect.position=saved.Value;
+            int id=GUIUtility.GetControlID(key,FocusType.Passive);
+            var ev=Event.current;
+            var handle=new Rect(rect.x,rect.y,grip,Mathf.Min(48,rect.height));
+            if(ev.type==EventType.MouseDown && handle.Contains(ev.mousePosition) && ev.button==0){
+                GUIUtility.hotControl=id;
+                mouseStart=ev.mousePosition-rect.position;
+                ev.Use();
+            }else if(GUIUtility.hotControl==id){
+                if(ev.type==EventType.MouseDrag){
+                    rect.position=ev.mousePosition-mouseStart;
+                    saved=rect.position;ev.Use();
+                }else if(ev.type==EventType.MouseUp){
+                    GUIUtility.hotControl=0;ev.Use();
+                }
+            }
+            rect.x=Mathf.Clamp(rect.x,4,Mathf.Max(4,Screen.width-rect.width-4));
+            rect.y=Mathf.Clamp(rect.y,4,Mathf.Max(4,Screen.height-rect.height-4));
+            return rect;
+        }
+        internal static Rect SetupHeader(bool map,string title,string status){
+            float w=Mathf.Min(Screen.width-24,810);
+            var area=new Rect((Screen.width-w)*.5f,8,w,map?84:48);
+            area=FloatPanel(area,ref headerPos,724031,131);
+            HeaderBounds=area;
+            Backdrop(area);
+            var old=GUI.color;
+            GUI.color=new Color(.63f,.28f,.43f,1);GUI.DrawTexture(new Rect(area.x,area.y,131,area.height),Texture2D.whiteTexture);
+            GUI.color=old;
+            var font=new GUIStyle(GUI.skin.label){fontSize=17,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter,richText=false};
+            font.normal.textColor=Color.white;
+            GUI.Label(new Rect(area.x,area.y,131,area.height-15),title,font);
+            font.fontSize=12;GUI.Label(new Rect(area.x,area.yMax-20,131,18),"拖动调整位置",font);
+            font.fontSize=15;font.wordWrap=true;font.fontStyle=FontStyle.Normal;
+            GUI.Label(new Rect(area.x+137,area.y+1,w-248-(!map && OpeningGuest.Active!=null?118:0),46),status,font);
+            return area;
+        }
+        internal static void HostHeader(bool map,string status){
+            var area=SetupHeader(map,map?"01   选择星球":"02   选择复制人",status);
+            if(!map && NativeMod.Opening!=null && NativeMod.Opening.CanShowDepart &&
+                GUI.Button(new Rect(area.xMax-106,area.y+8,102,31),"出发"))NativeMod.Opening.DepartFromHeader();
+            if(map && screen!=null && Layout!=null && Allowed(Layout)){
+                GUILayout.BeginArea(new Rect(area.x+151,area.y+47,area.width-175,32));
+                DistanceControls(low,high,Limit(Layout),SetDistance);
+                GUILayout.EndArea();
+            }
+        }
         internal static void Backdrop(Rect r){
             var old=GUI.color;
             GUI.color=new Color(.105f,.113f,.164f,.99f);
@@ -189,7 +239,7 @@ namespace GalaxyCoop.Native
             GUI.color=old;
         }
         internal static void Draw(){
-            Bounds=default(Rect);
+            Bounds=HeaderBounds=default(Rect);
             if(screen==null || !screen.gameObject.activeInHierarchy || plan!=null)return;
             bool paired=NativeMod.Opening!=null;
             float left=Screen.width>=1920?22:Screen.width-400;
@@ -201,8 +251,11 @@ namespace GalaxyCoop.Native
             }
             float height=Math.Min(NativeMod.FourHost?410:paired?288:452,Screen.height-top-56);
             Bounds=new Rect(left,top,width,expanded?height+38:36);
+            Bounds=FloatPanel(Bounds,ref sidePos,724032,48);
+            left=Bounds.x;top=Bounds.y;
             Backdrop(Bounds);
-            if(GUI.Button(new Rect(left,top,width,36),NativeMod.FourHost?"多人开局    ·    星球和间距":expanded?"双星开局    ·    收起设置":"双星开局设置  ·  "+(paired||solo?low+" – "+high+" 格":"单星")))expanded=!expanded;
+            GUI.Label(new Rect(left+4,top+7,44,26),"拖动");
+            if(GUI.Button(new Rect(left+48,top,width-48,36),NativeMod.FourHost?(expanded?"多人开局 · 收起":"多人开局 · 展开"):expanded?"双星开局    ·    收起设置":"双星开局设置  ·  "+(paired||solo?low+" – "+high+" 格":"单星")))expanded=!expanded;
             if(!expanded)return;
             GUILayout.BeginArea(new Rect(left+10,top+38,width-20,height-8));
             if(!paired && GUILayout.Button(solo?"切换为原版单星":"启用双星开局")){solo=!solo;if(solo)Defaults();}

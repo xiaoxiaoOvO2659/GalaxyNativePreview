@@ -160,6 +160,11 @@ namespace GalaxyCoop.Native
             private static bool Prefix(Clustercraft __instance,LaunchPad __0,bool __1)
             {
                 if(__0==null || __1)return true;
+                // ONI only asserts that the cached pad belongs to this orbit.
+                // A stale reference must not change the actual transfer destination.
+                if(SplitFlight() && !AtPadWorld(__instance.Location,__0)){
+                    Show("火箭平台与当前轨道不符，留在轨道，请重新选择平台");return false;
+                }
                 if(FourSave && ReadOnlyWorld(__0.GetMyWorldId())){
                     var lane=FreightFor(__0.GetMyWorldId());
                     if(lane!=null && lane.TradeReady && !four.Locked(__instance))return lane.RouteLanding(__instance,__0);
@@ -176,6 +181,16 @@ namespace GalaxyCoop.Native
                 }
                 if(pair==null)return !SplitFlight();
                 return pair.RouteLanding(__instance,__0);
+            }
+        }
+        private static bool AtPadWorld(AxialI orbit,LaunchPad pad){
+            return pad!=null && pad.GetMyWorldLocation()==orbit &&
+                ClusterUtil.GetAsteroidWorldIdAtLocation(orbit)==pad.GetMyWorldId();
+        }
+        [HarmonyPatch(typeof(CraftModuleInterface),"GetPreferredLaunchPadForWorld")]
+        private static class PreferredPadWorld {
+            private static void Postfix(int __0,ref LaunchPad __result){
+                if(__result!=null && SplitFlight() && __result.GetMyWorldId()!=__0)__result=null;
             }
         }
         private sealed partial class PairRoom
@@ -338,6 +353,7 @@ namespace GalaxyCoop.Native
                         foreach(var mat in mats)w.Write(mat.Name);
                         w.Write(e.Temperature);
                         var device=CaptureEquipment(m.gameObject,Grid.PosToCell(m));
+                        if(device.Custom==null)device.Custom=StateFields(m.gameObject);
                         device.Stores=CabinStores(m.gameObject);
                     nestedCrew|=HasPassenger(device.Stores);
                         WriteDetail(w,device);

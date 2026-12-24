@@ -319,10 +319,11 @@ namespace GalaxyCoop.Native {
                     Vector3 pos=new Vector3(x,y,Grid.GetLayerZ(Grid.SceneLayer.Move));
                     Portrait p;
                     if(!actors.TryGetValue(id,out p)){
-                        if(size==0 || actors.Count>=PairProtocol.GroundCrew){r.BaseStream.Position=next;continue;}
+                        if(size==0 || (flags&32)!=0 || actors.Count>=PairProtocol.GroundCrew){r.BaseStream.Position=next;continue;}
                         actors[id]=p=new Portrait();p.Create((flags&8)!=0,pos);
                     }
-                    if(size!=0 && p.Style!=revision)p.Dress(r,revision);
+                    // Ignore optional legacy profile payloads from protocol 68 peers.
+                    if((flags&32)==0 && size!=0 && p.Style!=revision)p.Dress(r,revision);
                     if(r.BaseStream.Position>next)throw new InvalidDataException("人物外观长度无效");
                     r.BaseStream.Position=next;
                     if(!p.Pose(f,action,index,at,flags,pos,angle,now))PortraitMisses++;else PortraitSamples++;
