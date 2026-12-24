@@ -13,8 +13,8 @@ namespace GalaxyCoop.Native {
     internal static void PullView(int id){if(FourActive)four.QueueViews(id,true);}
     internal static string ViewStatus(int id){
         float last=id<0?(four.LastView<0?-1:Time.realtimeSinceStartup-four.LastView):four.Age(id);
-        return !FourActive?"离线 · 保留上次画面":(last<0?"等待刷新":(int)last+" 秒前更新")+
-            "   ·   接收 "+four.Rate.ToString("0.0")+" KiB/s   ·   采集 "+four.LastCost.ToString("0.0")+" ms";
+        return !FourActive?"离线 · 保留上次画面":(last<0?"等待刷新":(int)last+" "+LocaleGT.T("秒前更新"))+
+             "   "+LocaleGT.T("·   接收")+" "+four.Rate.ToString("0.0")+ " "+LocaleGT.T("KiB/s   ·   采集")+" "+four.LastCost.ToString("0.0")+" ms";
     }
  }
 
@@ -33,7 +33,7 @@ namespace GalaxyCoop.Native {
     }
     private void DrawViewBar(){
         var book=NativeMod.Preferences;
-        Band(337,"远端画面   ·   "+Rule.Names[book.Rule(-1).Tier],"本机偏好  /  可为每颗星球单独设置");
+        Band(337,LocaleGT.T("远端画面   ·")+"   "+LocaleGT.T(Rule.Names[book.Rule(-1).Tier]),"本机偏好  /  可为每颗星球单独设置");
         if(Hit(new Rect(16,376,252,34),"订阅设置",mint,ink))EditView(-1);
         bool prior=GUI.enabled;GUI.enabled=prior && NativeMod.FourActive;
         if(Hit(new Rect(273,376,253,34),"立即刷新全部",tile,light))NativeMod.PullView(-1);

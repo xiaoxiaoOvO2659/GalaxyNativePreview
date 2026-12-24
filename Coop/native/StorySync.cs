@@ -316,8 +316,8 @@ namespace GalaxyCoop.Native
                 if(StoryRows()==0)return;
                 float top=panel.y+184;
                 foreach(var row in replica.PublicStories){
-                    GUI.Label(new Rect(panel.x+12,top,461,24),StoryLabel(row.Key,row.Value)+
-                        (LocalPlanet(row.Key)?"  ·  本方":"  ·  好友"));
+                    GUI.Label(new Rect(panel.x+12,top,461,24),LocaleGT.T(StoryLabel(row.Key,row.Value)+
+                        (LocalPlanet(row.Key)?"  ·  本方":"  ·  好友")));
                     top+=23;
                 }
             }

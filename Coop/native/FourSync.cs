@@ -218,10 +218,12 @@ namespace GalaxyCoop.Native
                 p.Priority=false;
                 var f=p.Send;
                 if(f==null){w.Write((byte)0);return;}
+                int pressure=Pressure(to);
                 // Leave the next two exchanges to control data. Bound deferral under sustained traffic.
-                if(slow && priority && p.Deferred<2){p.Deferred++;w.Write((byte)0);return;}
+                if((slow || pressure>0) && priority && p.Deferred<2){p.Deferred++;w.Write((byte)0);return;}
                 p.Deferred=0;
                 int budget=slow?(priority?2048:6144):Slice;
+                if(pressure>0)budget=Math.Min(budget,priority || pressure==2?2048:6144);
                 int n=Math.Min(budget,f.Body.Length-p.Offset);
                 w.Write((byte)(f.Seat+1));w.Write(f.Version);w.Write(f.Base);w.Write(f.Body.Length);w.Write(p.Offset);w.Write(f.Hash);
                 w.Write(f.Body,p.Offset,n);ViewTx+=n;

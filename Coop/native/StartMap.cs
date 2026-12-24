@@ -216,16 +216,16 @@ namespace GalaxyCoop.Native
             GUI.color=old;
             var font=new GUIStyle(GUI.skin.label){fontSize=17,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter,richText=false};
             font.normal.textColor=Color.white;
-            GUI.Label(new Rect(area.x,area.y,131,area.height-15),title,font);
-            font.fontSize=12;GUI.Label(new Rect(area.x,area.yMax-20,131,18),"拖动调整位置",font);
+            GUI.Label(new Rect(area.x,area.y,131,area.height-15),LocaleGT.T(title),font);
+            font.fontSize=12;GUI.Label(new Rect(area.x,area.yMax-20,131,18),LocaleGT.T("拖动调整位置"),font);
             font.fontSize=15;font.wordWrap=true;font.fontStyle=FontStyle.Normal;
-            GUI.Label(new Rect(area.x+137,area.y+1,w-248-(!map && OpeningGuest.Active!=null?118:0),46),status,font);
+            GUI.Label(new Rect(area.x+137,area.y+1,w-248-(!map && OpeningGuest.Active!=null?118:0),46),LocaleGT.T(status),font);
             return area;
         }
         internal static void HostHeader(bool map,string status){
             var area=SetupHeader(map,map?"01   选择星球":"02   选择复制人",status);
             if(!map && NativeMod.Opening!=null && NativeMod.Opening.CanShowDepart &&
-                GUI.Button(new Rect(area.xMax-106,area.y+8,102,31),"出发"))NativeMod.Opening.DepartFromHeader();
+                GUI.Button(new Rect(area.xMax-106,area.y+8,102,31),LocaleGT.T("出发")))NativeMod.Opening.DepartFromHeader();
             if(map && screen!=null && Layout!=null && Allowed(Layout)){
                 GUILayout.BeginArea(new Rect(area.x+151,area.y+47,area.width-175,32));
                 DistanceControls(low,high,Limit(Layout),SetDistance);
@@ -254,24 +254,24 @@ namespace GalaxyCoop.Native
             Bounds=FloatPanel(Bounds,ref sidePos,724032,48);
             left=Bounds.x;top=Bounds.y;
             Backdrop(Bounds);
-            GUI.Label(new Rect(left+4,top+7,44,26),"拖动");
-            if(GUI.Button(new Rect(left+48,top,width-48,36),NativeMod.FourHost?(expanded?"多人开局 · 收起":"多人开局 · 展开"):expanded?"双星开局    ·    收起设置":"双星开局设置  ·  "+(paired||solo?low+" – "+high+" 格":"单星")))expanded=!expanded;
+            GUI.Label(new Rect(left+4,top+7,44,26),LocaleGT.T("拖动"));
+            if(GUI.Button(new Rect(left+48,top,width-48,36),NativeMod.FourHost?(expanded?LocaleGT.T("多人开局 · 收起"):LocaleGT.T("多人开局 · 展开")):expanded?LocaleGT.T("双星开局    ·    收起设置"):LocaleGT.T("双星开局设置  ·  ")+(paired||solo?low+" – "+high+LocaleGT.T(" 格"):LocaleGT.T("单星"))))expanded=!expanded;
             if(!expanded)return;
             GUILayout.BeginArea(new Rect(left+10,top+38,width-20,height-8));
-            if(!paired && GUILayout.Button(solo?"切换为原版单星":"启用双星开局")){solo=!solo;if(solo)Defaults();}
+            if(!paired && GUILayout.Button(solo?LocaleGT.T("切换为原版单星"):LocaleGT.T("启用双星开局"))){solo=!solo;if(solo)Defaults();}
             if(paired || solo){
-                if(!Allowed(Layout))GUILayout.Label("请先选择双方共有的原版星群");
-                else if(paired && !NativeMod.Opening.EditingMap)GUILayout.Label("等待好友加入并确认共有 DLC…");
+                if(!Allowed(Layout))GUILayout.Label(LocaleGT.T("请先选择双方共有的原版星群"));
+                else if(paired && !NativeMod.Opening.EditingMap)GUILayout.Label(LocaleGT.T("等待好友加入并确认共有 DLC…"));
                 else if(NativeMod.FourHost)DrawFour(NativeMod.Opening,width<355);
                 else if(paired)DrawShared(NativeMod.Opening);
                 else{
                     var view=new OpeningSnapshot();
                     ReadMap(screen,view);
                     var main=view.Rows.FirstOrDefault(r=>r.Slot==1);
-                    GUILayout.Label("主星  ·  "+(main==null?Layout.GetStartWorld():main.Label)+"    在原版列表切换");
+                    GUILayout.Label(LocaleGT.T("主星  ·  ")+(main==null?Layout.GetStartWorld():main.Label)+LocaleGT.T("    在原版列表切换"));
                     DistanceControls(low,high,Limit(Layout),SetDistance);
                     var selected=view.Rows.FirstOrDefault(r=>r.Slot==2);
-                    GUILayout.Label("附加星  ·  "+(selected==null?"未选择":selected.Label)+"   /   迷你打印舱");
+                    GUILayout.Label(LocaleGT.T("附加星  ·  ")+(selected==null?LocaleGT.T("未选择"):selected.Label)+LocaleGT.T("   /   迷你打印舱"));
                     scroll=GUILayout.BeginScrollView(scroll);
                     foreach(var row in view.Rows.Where(r=>r.Key!="@distance" && r.Slot!=1)){
                         if(GUILayout.Button((row.Slot==2?"●  ":"")+row.Label,GUILayout.Height(27))){extra=row.Key;error=null;}
@@ -287,31 +287,31 @@ namespace GalaxyCoop.Native
             var view=room.Capture();
             var primary=view.Rows.FirstOrDefault(r=>r.Slot==1);
             var secondary=view.Rows.FirstOrDefault(r=>r.Slot==2);
-            GUILayout.Label("我的主星   ·   "+(primary==null?"请在原版列表选择":primary.Label),GUILayout.Height(27));
-            GUILayout.Label("好友星球   ·   "+(secondary==null?"等待好友选择":secondary.Label),GUILayout.Height(27));
+            GUILayout.Label(LocaleGT.T("我的主星   ·   ")+(primary==null?LocaleGT.T("请在原版列表选择"):primary.Label),GUILayout.Height(27));
+            GUILayout.Label(LocaleGT.T("好友星球   ·   ")+(secondary==null?LocaleGT.T("等待好友选择"):secondary.Label),GUILayout.Height(27));
             GUILayout.Space(5);
-            GUILayout.Label("两星距离   ·   "+low+" – "+high+" 格     第 "+view.Revision+" 版");
+            GUILayout.Label(LocaleGT.T("两星距离   ·   ")+low+" – "+high+LocaleGT.T(" 格     第 ")+view.Revision+LocaleGT.T(" 版"));
             DistanceControls(low,high,Limit(Layout),SetDistance);
             GUILayout.Space(6);
             bool online=room.HasGuest;
-            GUILayout.Label(!online?"好友已离线，等待重新连接":view.GuestReady?"好友已确认":"等待好友确认星球和距离");
+            GUILayout.Label(!online?LocaleGT.T("好友已离线，等待重新连接"):view.GuestReady?LocaleGT.T("好友已确认"):LocaleGT.T("等待好友确认星球和距离"));
             bool enabled=GUI.enabled;
             GUI.enabled=enabled && online && primary!=null && secondary!=null && displayedRevision==view.Revision;
-            if(GUILayout.Button(view.HostReady?"取消我的确认":"确认星球和距离",GUILayout.Height(34))){
+            if(GUILayout.Button(view.HostReady?LocaleGT.T("取消我的确认"):LocaleGT.T("确认星球和距离"),GUILayout.Height(34))){
                 try{room.ConfirmMap(displayedRevision,!view.HostReady);error=null;}
                 catch(InvalidDataException e){error=e.Message;}
             }
             GUI.enabled=enabled;
             if(Event.current.type==EventType.Repaint)displayedRevision=view.Revision;
             if(view.HostReady && view.GuestReady && error=="请先在双星面板由双方确认同一版星球和距离")error=null;
-            if(error==null)GUILayout.Label(view.HostReady && view.GuestReady?"请点击原版开始按钮":"任一方更改选星或间距后，双方都需要重新确认。");
+            if(error==null)GUILayout.Label(view.HostReady && view.GuestReady?LocaleGT.T("请点击原版开始按钮"):LocaleGT.T("任一方更改选星或间距后，双方都需要重新确认。"));
         }
         internal static void DistanceControls(int min,int max,int cap,Action<int,int> set){
             GUILayout.BeginHorizontal();
-            GUILayout.Label("最少 "+min+" 格");
+            GUILayout.Label(LocaleGT.T("最少 ")+min+LocaleGT.T(" 格"));
             if(GUILayout.Button("−",GUILayout.Width(32)) && min>3)set(min-1,max);
             if(GUILayout.Button("+",GUILayout.Width(32)) && min<max)set(min+1,max);
-            GUILayout.Label("最多 "+max+" 格");
+            GUILayout.Label(LocaleGT.T("最多 ")+max+LocaleGT.T(" 格"));
             if(GUILayout.Button("−",GUILayout.Width(32)) && max>min)set(min,max-1);
             if(GUILayout.Button("+",GUILayout.Width(32)) && max<cap)set(min,max+1);
             GUILayout.EndHorizontal();

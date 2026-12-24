@@ -188,6 +188,7 @@ namespace GalaxyCoop.Native
                 var ui=Instance;
                 if(ui==null || Time.frameCount-ui.uiFrame>1)return true;
                 bool mouse=((int)__0>=323 && (int)__0<=329) || __0==KKeyCode.MouseScrollUp || __0==KKeyCode.MouseScrollDown;
+                if(mouse && ui.choosing!=null){__result=false;return false;}
                 if(mouse){
                     var p=Input.mousePosition;
                     var at=new Vector2(p.x,Screen.height-p.y)/ui.zoom;
@@ -222,11 +223,11 @@ namespace GalaxyCoop.Native
             try{return Hit(r,s,GUI.enabled && primary?mint:tile,GUI.enabled?(primary?ink:light):muted,14) && GUI.enabled;}
             finally{GUI.enabled=old;}
         }
-        private void Text(Rect r,string s,Color c,int size=15,TextAnchor align=TextAnchor.MiddleLeft,bool bold=false){
+        private void Text(Rect r,string s,Color c,int size=15,TextAnchor align=TextAnchor.MiddleLeft,bool bold=false,bool translate=true){
             label.fontSize=size;label.alignment=align;label.normal.textColor=c;
             label.fontStyle=bold?FontStyle.Bold:FontStyle.Normal;
             if(string.IsNullOrEmpty(s))return;
-            var content=new GUIContent(s);
+            if(translate)s=LocaleGT.T(s);var content=new GUIContent(s);
             while(label.fontSize>12 && label.CalcHeight(content,r.width)>r.height)label.fontSize--;
             if(label.CalcHeight(content,r.width)>r.height){
                 if(Event.current.type==EventType.Repaint && r.Contains(Event.current.mousePosition))fullText=s;
@@ -328,15 +329,15 @@ namespace GalaxyCoop.Native
                 for(int i=0;i<count;i++){
                     var line=room.Lines[room.Lines.Count-count+i];
                     float top=y+3+i*24;
-                    Text(new Rect(x+8,top,81,24),Speaker(room,line,5),SpeakerColor(line),13,TextAnchor.MiddleLeft,true);
-                    Text(new Rect(x+92,top,191,24),line.Text,light,14);
+                    Text(new Rect(x+8,top,81,24),Speaker(room,line,5),SpeakerColor(line),13,TextAnchor.MiddleLeft,true,false);
+                    Text(new Rect(x+92,top,191,24),line.Text,light,14,TextAnchor.MiddleLeft,false,false);
                     Text(new Rect(x+285,top,51,24),line.Mine && line.Id>room.Ack?"发送中":line.Time,
                         muted,12,TextAnchor.MiddleRight);
                 }
             }finally{GUI.color=old;}
         }
         private string Speaker(RoomChat room,RoomChat.Line line,int max){
-            return line.Mine?"我":line.PlayerIndex>=0?NativeMod.Player(line.PlayerIndex,max):line.Seat??(room.Host?"好友":"房主");
+            return line.Mine?LocaleGT.T("我"):line.PlayerIndex>=0?NativeMod.Player(line.PlayerIndex,max):line.Seat??(room.Host?"好友":"房主");
         }
         private Color SpeakerColor(RoomChat.Line line){
             return line.Mine?mint:line.PlayerIndex>=0?playerTints[line.PlayerIndex]:amber;
@@ -374,7 +375,7 @@ namespace GalaxyCoop.Native
                 quickChat=false;expanded=!expanded;LeaveField();
             }
             Bars(launch.x+11,launch.y+11,room);
-            Text(new Rect(launch.x+35,launch.y,45,40),readOnly?"只读":"联机",readOnly?amber:light,15,TextAnchor.MiddleLeft,true);
+            Text(new Rect(launch.x+35,launch.y,51,40),readOnly?"只读":"联机",readOnly?amber:light,15,TextAnchor.MiddleLeft,true);
             Text(new Rect(launch.x+70,launch.y,launch.width-76,40),state,SignalColor(room),14,TextAnchor.MiddleCenter);
             if(recover && Hit(new Rect(launch.xMax,launch.y,102,40),"一键重连",mint,ink))ReconnectButton();
             if(room!=null && Hit(new Rect(launch.xMax,launch.y,80,40),unread>0?"聊天 "+unread:"聊天",unread>0?mint:tile,unread>0?ink:light)){
@@ -595,6 +596,7 @@ namespace GalaxyCoop.Native
         private float logHeight;
         private void DrawChat(RoomChat room){
             Band(100,room.Broadcast!=null?"房间聊天":"双人聊天",room.Ready?(NativeMod.PeerMode?"好友直连":"往返延迟  "+room.Ping):"等待好友连接");
+            if(Game.Instance!=null && Hit(new Rect(174,101,153,30),"地图标记",tile,light,14))BeginPin(room);
             const float view=253;
             Block(new Rect(16,136,510,view),well);
             if(room.Revision!=logRevision){
@@ -614,9 +616,12 @@ namespace GalaxyCoop.Native
                 float x=line.Mine?28:8,hh=heights[i];
                 if(y+hh>=room.Scroll.y && y<=room.Scroll.y+view){
                     Block(new Rect(x,y,456,hh),line.Mine?new Color32(82,54,76,255):ink);
-                    Text(new Rect(x+11,y+3,424,22),Speaker(room,line,14)+"      "+line.Time,line.Mine?(Color)pink:SpeakerColor(line),14);
+                    Text(new Rect(x+11,y+3,424,22),Speaker(room,line,14)+"      "+line.Time,line.Mine?(Color)pink:SpeakerColor(line),14,TextAnchor.MiddleLeft,false,false);
                     if(line.Mine)Text(new Rect(x+342,y+3,103,22),line.Id<=room.Ack?(room.Broadcast==null?"已送达":"已发送"):"发送中",muted,12,TextAnchor.MiddleRight);
-                    GUI.Label(new Rect(x+11,y+24,434,hh-26),line.Text,body);
+                    var area=new Rect(x+11,y+24,434,hh-26);
+                    if(line.Text.StartsWith(PinPrefix,StringComparison.Ordinal) && Game.Instance!=null){
+                        if(Hit(area,LocaleGT.T("定位")+"   "+line.Text,tile,pink,14))VisitPin(room,line.Text);
+                    }else GUI.Label(area,line.Text,body);
                 }
                 y+=hh+5;
             }
@@ -633,7 +638,10 @@ namespace GalaxyCoop.Native
             string text=GUI.TextField(box,room.Draft,PairProtocol.ChatLimit,field);
             if(text=="" && !typing)Text(new Rect(28,403,380,42),"输入消息…",muted,15);
             if(text!=room.Draft){room.Draft=text;room.Error=null;}
-            if(focusDraft){GUI.FocusControl(Composer);focusDraft=false;}
+            if(focusDraft || (quickChat && e.type==EventType.Repaint && Application.isFocused && GUI.GetNameOfFocusedControl()!=Composer)){
+                GUI.FocusControl(Composer);
+                if(Application.isFocused && e.type==EventType.Repaint && GUI.GetNameOfFocusedControl()==Composer)focusDraft=false;
+            }
             EditMode(GUI.GetNameOfFocusedControl()==Composer);
             if(typing){
                 Input.compositionCursorPos=new Vector2((pane.x+box.x+10)*zoom,(pane.y+box.yMax)*zoom);
@@ -684,7 +692,7 @@ namespace GalaxyCoop.Native
                     if(Event.current.type==EventType.Repaint){Shield();SizeShield(shields[1],new Rect(0,0,Screen.width/zoom,Screen.height/zoom));}
                     return;
                 }
-                Dash(room,Screen.width/zoom,Screen.height/zoom);
+                PickPin(room);PaintPin(room);if(choosing!=null)return;Dash(room,Screen.width/zoom,Screen.height/zoom);
                 if(NativeMod.GroupNotice!=null){
                     float cx=Screen.width/zoom/2-235;
                     Block(new Rect(cx,6,470,40),plum);

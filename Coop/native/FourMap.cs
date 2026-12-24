@@ -53,31 +53,31 @@ namespace GalaxyCoop.Native
             var view=host.Capture();
             var full=new OpeningSnapshot();ReadMap(screen,full);
             var primary=full.Rows.FirstOrDefault(r=>r.Slot==1);
-            GUILayout.Label(NativeMod.Player(0,7)+"（房主）  "+(primary==null?"请先选择主星":primary.Label));
+            GUILayout.Label(NativeMod.Player(0,7)+LocaleGT.T("（房主）  ")+(primary==null?LocaleGT.T("请先选择主星"):primary.Label));
             for(int i=0;i<NativeMod.RoomSize-1;i++){
                 var row=full.Rows.FirstOrDefault(r=>r.Key==picks[i] && r.Slot!=1);
-                GUILayout.Label(NativeMod.Player(i+1,6)+"  "+host.SeatStatus(i)+"  "+(row==null?"待选星":row.Label));
+                GUILayout.Label(NativeMod.Player(i+1,6)+"  "+host.SeatStatus(i)+"  "+(row==null?LocaleGT.T("待选星"):row.Label));
             }
             GUILayout.BeginHorizontal();
             var settings=CustomGameSettings.Instance;
             var config=Klei.CustomSettings.CustomGameSettingConfigs.Teleporters;
             bool on=settings.GetCurrentQualitySetting(config).id=="Enabled";
-            if(GUILayout.Button(on?"传送器已开":"传送器已关"))settings.SetQualitySetting(config,on?"Disabled":"Enabled");
+            if(GUILayout.Button(on?LocaleGT.T("传送器已开"):LocaleGT.T("传送器已关")))settings.SetQualitySetting(config,on?"Disabled":"Enabled");
             if(on){
                 if(GUILayout.Button(NativeMod.Player(warpOne,4)) && NativeMod.RoomSize>2)do{warpOne=(warpOne+1)%NativeMod.RoomSize;}while(warpOne==warpTwo);
                 if(GUILayout.Button(NativeMod.Player(warpTwo,4)) && NativeMod.RoomSize>2)do{warpTwo=(warpTwo+1)%NativeMod.RoomSize;}while(warpOne==warpTwo);
             }
             GUILayout.EndHorizontal();
-            GUILayout.Label("初始星间距  "+low+" – "+high+" 格（顶部调整）");
+            GUILayout.Label(LocaleGT.T("初始星间距  ")+low+" – "+high+LocaleGT.T(" 格（顶部调整）"));
             bool prior=GUI.enabled;
             GUI.enabled=prior && Complete(full) && displayedRevision==view.Revision && host.AllOnline();
-            if(GUILayout.Button(view.HostReady?"取消我的确认":"确认星图和距离",GUILayout.Height(32))){
+            if(GUILayout.Button(view.HostReady?LocaleGT.T("取消我的确认"):LocaleGT.T("确认星图和距离"),GUILayout.Height(32))){
                 try{host.ConfirmMap(view.Revision,!view.HostReady);error=null;}
                 catch(Exception ex){error=ex.Message;}
             }
             GUI.enabled=prior;
             if(Event.current.type==EventType.Repaint)displayedRevision=view.Revision;
-            GUILayout.Label(view.HostReady && host.AllGuestsReady()?"全部已确认，请点击原版开始按钮":"星图、规则或间距更改后需要重新确认");
+            GUILayout.Label(view.HostReady && host.AllGuestsReady()?LocaleGT.T("全部已确认，请点击原版开始按钮"):LocaleGT.T("星图、规则或间距更改后需要重新确认"));
         }
     }
     internal sealed partial class OpeningHost

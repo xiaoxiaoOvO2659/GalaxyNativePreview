@@ -38,7 +38,7 @@ namespace GalaxyCoop.Native {
             internal Guid Call;
             internal Task<byte[]> Flight;
             internal TaskCompletionSource<byte[]> SteamWait;
-            internal float Next,Deadline;
+            internal float Next,Deadline,Started;
             internal uint Serial;
         }
         private readonly RouteCard[] cards=new RouteCard[4];
@@ -257,14 +257,14 @@ namespace GalaxyCoop.Native {
                         links[i].Contact=-100;confirmed[i]=false;c.Call=Guid.Empty;c.Next=now+2;continue;
                     }
                     if(links[i].Sequence>0 && !Online(i)){c.Call=Guid.Empty;confirmed[i]=false;continue;}
-                    ReadDirect(i,t.Result,false);
+                    ReadDirect(i,t.Result,false);ObserveDelay(i,(int)((now-c.Started)*1000));
                     c.Next=now+(links[i].Send==null && links[i].Receive==null?PortraitDelay(i,.32f):0);
                 }
                 if(now<c.Next || Applying || committing!=null)continue;
                 if(c.Call==Guid.Empty || (links[i].Sequence>0 && !Online(i))){
                     c.Call=Guid.NewGuid();NewPipe(i,c.Call);
                 }
-                byte[] packet=PeerPacket(i,checked(links[i].Sequence+1));
+                c.Started=now;byte[] packet=PeerPacket(i,checked(links[i].Sequence+1));
                 if(meshSteam){
                     c.SteamWait=new TaskCompletionSource<byte[]>();c.Flight=c.SteamWait.Task;c.Deadline=now+45;
                     try{c.Serial=SteamLobby.Instance.PeerRequest(c.Steam,packet);}

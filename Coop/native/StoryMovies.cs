@@ -130,9 +130,9 @@ namespace GalaxyCoop.Native
             if(bit==0 || !MovieReady(mark))return;
             var rect=new Rect((Screen.width-460)*0.5f,56,460,55);
             GUI.Box(rect,"");
-            GUI.Label(new Rect(rect.x+13,rect.y+14,260,27),filmError??("特别剧情  ·  "+MovieAchievement(bit).Name));
-            if(GUI.Button(new Rect(rect.x+276,rect.y+11,80,32),"观看"))ChooseMovie(mark,bit,true);
-            if(GUI.Button(new Rect(rect.x+365,rect.y+11,82,32),"跳过"))ChooseMovie(mark,bit,false);
+            GUI.Label(new Rect(rect.x+13,rect.y+14,260,27),LocaleGT.T(filmError??("特别剧情  ·  "+MovieAchievement(bit).Name)));
+            if(GUI.Button(new Rect(rect.x+276,rect.y+11,80,32),LocaleGT.T("观看")))ChooseMovie(mark,bit,true);
+            if(GUI.Button(new Rect(rect.x+365,rect.y+11,82,32),LocaleGT.T("跳过")))ChooseMovie(mark,bit,false);
         }
     }
 }

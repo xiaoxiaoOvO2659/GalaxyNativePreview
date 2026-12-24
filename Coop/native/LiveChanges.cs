@@ -165,6 +165,8 @@ namespace GalaxyCoop.Native {
         private void Follow(int i){
             var p=links[i];
             int id=StreamWorld(i),mask=id<0?0:Views.Rule(id).StreamMask;
+            // Keep the last detailed readings until the next scheduled or manual snapshot.
+            if((mask&Detail)!=0 && Pressure(i)>0)mask&=~Detail;
             if(p.LocalView==id && p.LocalMask==mask)return;
             p.Generation++;p.LocalView=id;p.LocalMask=mask;p.Changes.Clear();
         }

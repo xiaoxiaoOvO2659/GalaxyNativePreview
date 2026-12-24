@@ -181,7 +181,7 @@ namespace GalaxyCoop.Native
             }
             private static void Caption(TextMeshProUGUI label,string value)
             {
-                if(label.text!=value)label.text=value;
+                value=LocaleGT.T(value);if(label.text!=value)label.text=value;
             }
             private float refreshAt;
             internal void RefreshFleet(ClusterMapScreen screen)

@@ -98,7 +98,10 @@ namespace GalaxyCoop.Native {
                 if(new Guid(r.ReadBytes(16))!=Epoch)throw new InvalidDataException("好友归属版本不同，请等待房主核对");
                 int serial=r.ReadInt32(),ack=r.ReadInt32();
                 if(serial<=0 || serial>h.Received+1 || ack<0 || ack>h.Sent)throw new InvalidDataException("好友传输次序异常");
-                if(ack==h.Sent)h.Pending=null;
+                if(ack==h.Sent && h.Pending!=null){
+                    ObserveDelay(i,(int)((Time.realtimeSinceStartup-h.Since)*1000));
+                    h.Pending=null;
+                }
                 if(direct){h.LastGood=Time.realtimeSinceStartup;h.Direct++;}else h.Relay++;
                 if(serial<=h.Received){h.Duplicates++;return true;}
                 var lane=ReadMail(r);

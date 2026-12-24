@@ -108,6 +108,7 @@ namespace GalaxyCoop.Native {
             bool manual=t.Manual;
             if(take)t.Manual=false;
             if(away && rule.Away==2 && !manual && !first)return 0;
+            int pressure=Pressure(SeatOf(Mark,id));
             int mask=0;
             for(int k=0;k<7;k++){
                 int bit=1<<k;if((bit&rule.Mask)==0)continue;
@@ -116,8 +117,9 @@ namespace GalaxyCoop.Native {
                 bool onDemand=gap==-1 || (gap==0 && rule.Mode==2);
                 double now=clock?GameClock.Instance.GetTimeAsDouble():Time.realtimeSinceStartup;
                 if(!manual && !first && (onDemand || now<t.Due[k]))continue;
+                int factor=pressure==0?1:(pressure+1)*(away?2:1)*((bit&(Detail|Life|Goods|Networks))!=0?2:1);
                 mask|=bit;
-                if(take)t.Due[k]=now+(gap>0?gap:rule.Every)*(clock?600d:1d)*(away && rule.Away==1?4:1);
+                if(take)t.Due[k]=now+factor*(gap>0?gap:rule.Every)*(clock?600d:1d)*(away && rule.Away==1?4:1);
             }
             // Detail is a refinement of the current material, inventories belong to a building.
             if((mask&Detail)!=0)mask|=rule.Mask&3;

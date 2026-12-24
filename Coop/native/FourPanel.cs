@@ -35,7 +35,7 @@ namespace GalaxyCoop.Native
             if(Game.Instance==null)return "主菜单";
             if(NativeMod.FourSave){
                 var m=NativeMod.FourMarker;
-                return m==null || m.FourHomes==null?"多人存档 · 核对中":"多人存档 · "+m.FourHomes.Length+" 人";
+                return m==null || m.FourHomes==null?"多人存档 · 核对中":LocaleGT.T("多人存档 ·")+" "+m.FourHomes.Length+" "+LocaleGT.T("人");
             }
             return NativeMod.IsLocalPair?"双人存档 · 兼容模式":"单人存档";
         }
@@ -87,6 +87,10 @@ namespace GalaxyCoop.Native
             if(showFourStories){
                 int rows=NativeMod.StoryHeight();
                 PrintRuleRow(m,host,103);
+                if(!diagnosticOpen){
+                    if(Hit(new Rect(16,449,190,36),LocaleGT.Auto?"自适应同步 · 开":"自适应同步 · 关",tile,light,14))LocaleGT.Toggle();
+                    if(Hit(new Rect(211,449,161,36),LocaleGT.Language,tile,light,14))LocaleGT.Cycle();
+                }
                 Band(154,"公共剧情","个人成就和奖励独立");
                 if(rows==0){
                     Text(new Rect(30,204,482,46),"暂无公共剧情",light,20,TextAnchor.MiddleCenter,true);

@@ -277,12 +277,12 @@ namespace GalaxyCoop.Native {
                 life[from]=r.ReadInt32();votes[from]=r.ReadInt32();
                 int latency=r.ReadInt32();
                 if(life[from]<0 || life[from]>2 || latency<0 || latency>15000)throw new InvalidDataException("席位状态异常");
-                if(latency>0)Group.Sample(latency);
+                if(latency>0){Group.Sample(latency);ObserveDelay(from,latency);}
                 int count=r.ReadInt32();if(count<0 || count>64)throw new InvalidDataException("占领记录过多");
                 var ids=new int[count];for(int i=0;i<count;i++)ids[i]=r.ReadInt32();
                 Plan(from,ids);
             }else{
-                Group.Sample(Math.Min(15000,Math.Max(1,(int)((Group.Last-pollTime)*1000))));
+                int rtt=Math.Min(15000,Math.Max(1,(int)((Group.Last-pollTime)*1000)));Group.Sample(rtt);ObserveDelay(from,rtt);
                 challenge=r.ReadInt32();ending=r.ReadInt32();
                 if(ending!=0 && ending!=challenge)throw new InvalidDataException("失败确认次序异常");
                 var next=new Dictionary<int,int>();

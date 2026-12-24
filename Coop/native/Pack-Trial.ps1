@@ -2,7 +2,7 @@
 param()
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/../..").Path
-$version='0.3.37'
+$version='0.3.38'
 $stage="$root/build/trial-$version-"+[guid]::NewGuid().ToString('N')
 [void][IO.Directory]::CreateDirectory($stage)
 Copy-Item -LiteralPath "$root/P0/scripts/Environment.ps1" -Destination "$stage/Environment.ps1"

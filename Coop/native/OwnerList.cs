@@ -153,9 +153,9 @@ namespace GalaxyCoop.Native
                         sorted=OwnerSort.Revision;
                     }
                     for(int i=0;i<headings.Length;i++){
-                        string name=i==2?"未占领星球":i==0?"房主":"好友";
+                        string name=i==2?LocaleGT.T("未占领星球"):i==0?"房主":"好友";
                         if(ValidFour(mark)){
-                            name=i==mark.FourHomes.Length?"未占领星球":SeatLabel(mark,i,10)+(i==0?"  房主":"")+(i==mark.FourSeat?"（我）":"");
+                            name=i==mark.FourHomes.Length?LocaleGT.T("未占领星球"):SeatLabel(mark,i,10)+(i==0?"  "+LocaleGT.T("房主"):"")+(i==mark.FourSeat?LocaleGT.T("（我）"):"");
                         }else if(i!=2){
                             var lobby=SteamLobby.Instance;
                             var user=lobby==null?null:lobby.ListName(i==0);
@@ -236,7 +236,7 @@ namespace GalaxyCoop.Native
                 var name=rect.Find("Cabin").GetComponent<TextMeshProUGUI>();
                 name.rectTransform.offsetMin=new Vector2(x+16,0);
                 name.text=string.IsNullOrWhiteSpace(c.Name)?"太空舱":c.Name;
-                rect.Find("Phase").GetComponent<TextMeshProUGUI>().text=c.Status;
+                rect.Find("Phase").GetComponent<TextMeshProUGUI>().text=LocaleGT.T(c.Status);
                 rect.SetSiblingIndex(order);rect.gameObject.SetActive(!folded);
             }
             private static bool ChartOnly(WorldContainer world,MultiToggle row)

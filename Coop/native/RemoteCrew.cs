@@ -121,7 +121,7 @@ namespace GalaxyCoop.Native {
         }
         private float PortraitDelay(int i,float normal){
             if(lanes[i]!=null){
-                int id=Observed(i),hz=Math.Max(id<0?0:Views.Rule(id).Hz,lanes[i].Watching?lanes[i].RequestedHz:0);
+                int id=Observed(i),hz=Math.Max(id<0?0:EffectiveHz(i,id),lanes[i].Watching?lanes[i].RequestedHz:0);
                 if(hz>0)return Math.Min(normal,Math.Max(.015f,.88f/hz-.057f));
                 if(StreamWorld(i)>=0 || links[i].Watch>=0)return Math.Min(normal,.060f);
             }
@@ -218,7 +218,7 @@ namespace GalaxyCoop.Native {
                 int room=Math.Min(8192,28*1024-4-body.Length);
                 if(room>=24 && (requested>=0 || want>=0 || announced>=0)){
                     using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
-                        w.Write(requested);w.Write(viewToken);w.Write((byte)(requested<0?0:four.Views.Rule(requested).Hz));announced=requested;
+                        w.Write(requested);w.Write(viewToken);w.Write((byte)(requested<0?0:four.EffectiveHz(SeatOf(four.Mark,requested),requested)));announced=requested;
                         float now=Time.realtimeSinceStartup;
                         if(Watching && now>=nextPoseAt && room>=150){
                             w.Write(want);w.Write(remoteToken);w.Write(System.DateTime.UtcNow.Ticks);

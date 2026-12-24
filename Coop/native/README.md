@@ -1,6 +1,6 @@
-# Galaxy Together · 0.3.37
+# Galaxy Together · 0.3.38
 
-## V0.3.37 连接状态
+## V0.3.38 连接状态
 
 多人存档进入游戏后，联机面板顶部显示通道和往返延迟。收、发为最近约 2 秒的房主通道业务速率。房主看合计，副机看与房主之间的流量。大订阅分批传输，聊天和交割优先。等待期间请保留房间，避免反复重新测试。
 
@@ -14,7 +14,7 @@
 
 ## 断线后继续游戏
 
-- 所有人更新到 0.3.37。各自读入同一局、原席位的存档。选「存档 → 一键重连」优先找原房间。房主重建了 Steam 房间时，使用新邀请。
+- 所有人更新到 0.3.38。各自读入同一局、原席位的存档。选「存档 → 一键重连」优先找原房间。房主重建了 Steam 房间时，使用新邀请。
 - 三、四人档中，已交换直连信息的好友可以在「房间与改派」切换到好友直连。主动切换时，请其他好友也切换。收到邀请后可直接选择「接受邀请并切换」。需要返回旧房间时点「返回原房间」。切换前等当前写档结束。
 - 等待响应时本地游戏继续。临时网络故障自动重试，原房间重试间隔从 2 秒逐步延长到 20 秒，不限制次数。进入 Steam 房间后的连接探测每 30 秒重试一轮。点击「离开房间」停止重试并独自经营。退出游戏后不在后台重连。
 - 传输中断期间，必须在线确认的交割、改派和共同存档等待相关玩家恢复。旧 Steam 房间已经关闭时，需要房主邀请加入新房间。账号、版本、存档或实际归属不符时按提示核对。
@@ -732,3 +732,11 @@ V0.2.78 支持普通火箭离线航行和离线拾取公共漂浮物、文物。
 `Run-Steam-Lab.ps1` 使用独立配置启动一个客户端，验证实际 Steam 开房和邀请入口。`Run-Lab.ps1` 只给房主放置第一阶段 `Shack` 双星测试档，好友的存档目录为空。传入 `-VerifyWork -GuestWithoutMapMod` 可启用仅限实验用的原版工单和视图采样工具。
 
 `SessionTest.cs` 在独立进程中使用真实回环 TCP 验证加入、两端指令顺序和分页、非法指令、错误存档、房间变化和无效游标，同时验证 Steam 消息封装、游戏握手以及启动参数解析。Steam 跨账号连接要在两个账号的真实客户端验收。使用 `Run-OpeningLab.ps1 -Lab ...` 可用两个隔离客户端复现 TCP 从零建档与共同选人。
+
+## 0.3.38 · 观看、标记和语言 / Views, pins and language
+
+- 联机 → 更多。默认启用自适应同步，可关闭。语言按钮按跟随游戏、中文、English 切换。两项偏好仅保存在本机 GalaxyDisplay.txt。
+- 当前观看的星球优先。往返耗时达到 350 / 950 毫秒时，复制人动画上限为 5 / 2 Hz，Lobby 至少使用第一档。连续五个较好样本恢复一档。高负载下温度与病菌细节跟随定时快照，后台自动订阅进一步放慢。已关闭、手动项保持原设置。「立即刷新」直接请求所选图层，仍按带宽排队。
+- 在游戏中按 Enter 输入，点击「标记画面中心」发送坐标。队友在聊天记录里点「定位」切换到已探索的位置。十字标记显示 15 秒。标记只用于查看，不下达指令。
+- Co-op → More toggles adaptive sync and cycles Auto / Chinese / English. Manual settings remain intact. Refresh requests the enabled layers immediately, subject to transfer bandwidth.
+- Press Enter to chat. Choose Map pin and click a cell or hold for 0.3 seconds and drag to share an area. Right-click or Esc cancels. Click Locate in chat to view a discovered location for 15 seconds. This does not issue orders.
