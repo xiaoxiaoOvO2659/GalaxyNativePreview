@@ -15,7 +15,7 @@ namespace GalaxyCoop.Native
         private const string LobbyProtocol = "native-5-766861";
         private static string RoomVersion { get { return LobbyProtocol + (NativeMod.PairConfigured ? "-pair-" : "-opening-") + PairProtocol.Version+"-"+PairProtocol.Profile.ToString("X16"); } }
         private const int Channel = 28641;
-        private const float Timeout = 15f;
+        private const float Timeout = 45f;
         private static readonly byte[] Empty = new byte[0];
         private readonly IntPtr[] messages = new IntPtr[16];
         private readonly Queue<SteamPacket> gameRequests = new Queue<SteamPacket>();
@@ -117,7 +117,7 @@ namespace GalaxyCoop.Native
                 if (directScope==0 && SteamMatchmaking.GetLobbyOwner(lobby) != owner)
                 {
                     if(steamFour && NativeMod.ContinueSteam())DetachLobby();
-                    else ResetRoom("房主已离开，原房间已关闭。已配对的玩家可一键重连。", true);
+                    else {if(steamFour)NativeMod.LostSteam();ResetRoom("原房间不可用。已配对的玩家会重试，也可接受新邀请。", true);}
                     return;
                 }
 
@@ -128,32 +128,35 @@ namespace GalaxyCoop.Native
                     advertised=steamFour?FourVersion:RoomVersion;
                 }
                 UpdatePeer();
+                Rendezvous(Time.realtimeSinceStartup);
                 SampleNet(Time.realtimeSinceStartup);
                 Receive();
+                try{RoomTick(Time.realtimeSinceStartup);}catch(Exception ex){TraceNet("lobby "+ex.GetType().Name);}
+                try{ClassicTick(Time.realtimeSinceStartup);}catch(Exception ex){TraceNet("legacy "+ex.GetType().Name);}
                 if(steamFour && IsHost)return;
                 float now = Time.realtimeSinceStartup;
                 if (pending != null && now >= pendingUntil)
-                    FailPending("Steam game request timed out");
+                    FailPending("等待 Steam 响应超时，正在尝试恢复连接");
                 if (connected && now - lastContact > (NativeMod.WaitingForWorld ? 120f : NativeMod.OwnerBusy ? NativeMod.OwnerWaitSeconds : Timeout))
                 {
                     connected = false;
                     NativeMod.OpeningPeerChanged();
                     gameRequests.Clear();
-                    FailPending("The 暂未收到对方的 Steam 响应");
+                    FailPending("暂未收到对方的 Steam 响应");
+                    if(steamFour && !IsHost)BeginCheck(now);
                     SetStatus("暂未收到对方的 Steam 响应");
                 }
                 if(Checking){
                     if(Advance(now))RestartChannel();
-                    if(attempt>3)return;
                 }
-                if (!IsHost && peer != CSteamID.Nil && now >= probeAt)
+                if (!roomSelected && !classicSelected && !IsHost && peer != CSteamID.Nil && now >= probeAt)
                 {
                     probeAt = now + 2f;
                     try
                     {
                         probeSequence = NextSequence();
                         if(probes.Count>=10){
-                            foreach(var key in new List<uint>(probes.Keys))if(now-probes[key]>15)probes.Remove(key);
+                            foreach(var key in new List<uint>(probes.Keys))if(now-probes[key]>30)probes.Remove(key);
                         }
                         probes[probeSequence]=now;
                         if(!connected)TraceNet("probe send seq="+probeSequence);
@@ -165,7 +168,7 @@ namespace GalaxyCoop.Native
             catch (Exception error)
             {
                 TraceNet("update exception "+error.GetType().Name);
-                if (HasLobby || working) ResetRoom(error.Message, started && !wasOffline);
+                if (HasLobby || working){if(steamFour)NativeMod.LostSteam();else NativeMod.RetrySteamFailure();ResetRoom(error.Message, started && !wasOffline);}
                 else SetStatus(error.Message);
             }
             finally{float ms=(Time.realtimeSinceStartup-entered)*1000;if(ms>250)TraceNet("slow update ms="+(int)ms);}
@@ -174,6 +177,7 @@ namespace GalaxyCoop.Native
         private void LateUpdate()
         {
             if(NativeMod.ClosingRoom)return;
+            SampleRates();
             HealthTick(Time.realtimeSinceStartup);
             NativeMod.RunLocalRetry();
             NativeMod.CheckFourRetry(this);
@@ -255,6 +259,8 @@ namespace GalaxyCoop.Native
         {
             if(NativeMod.ClosingRoom)return;
             expanded = true;
+            if(requested==CSteamID.Nil || requested==lobby || working || HasLobby || NativeMod.ClosingRoom)return;
+            if(NativeMod.FourRetrying)NativeMod.StopFourRetry();
             if(NativeMod.PeerMode && !NativeMod.LeaveForInvite()){SetStatus("请等待交割保存结束后再接受邀请");return;}
             if(NativeMod.SetupIssue!=null || NativeMod.FourActive || NativeMod.HasOpeningTcp || NativeMod.TcpPaired || NativeMod.HasRetry){
                 SetStatus(NativeMod.SetupIssue??(NativeMod.HasRetry?"请先停止重连":NativeMod.FourActive?"请先离开当前多人房间":"请先断开 TCP"));return;
@@ -289,8 +295,8 @@ namespace GalaxyCoop.Native
             joining = CSteamID.Nil;
             if (ioFailed || result.m_EChatRoomEnterResponse != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess)
             {
-                if(ioFailed)NativeMod.RetrySteamFailure();else NativeMod.StopFourRetry();
-                SetStatus("Steam 房间不可用，请让房主重新邀请 " + result.m_EChatRoomEnterResponse);
+                NativeMod.RetrySteamFailure();
+                SetStatus("Steam 房间不可用（"+result.m_EChatRoomEnterResponse+"），请核对最新房号和好友加入权限，或请房主重新邀请。");
                 return;
             }
             lobby = entered;
@@ -325,6 +331,7 @@ namespace GalaxyCoop.Native
                 CloseChannel();
                 SetStatus("好友已离开房间");
             }
+            if(peer!=CSteamID.Nil)ClearClassic();
             peer = member;probes.Clear();
             TraceNet("peer="+Token(member.m_SteamID));
             NativeMod.OpeningPeerChanged();
@@ -339,13 +346,13 @@ namespace GalaxyCoop.Native
             var identity = request.m_identityRemote;
             if(NativeMod.AllowSteamPeer(identity.GetSteamID())){SteamNetworkingMessages.AcceptSessionWithUser(ref identity);return;}
             if (!HasLobby){
-                if(joining!=CSteamID.Nil && held.Count<12)held[identity.GetSteamID()]=Time.realtimeSinceStartup+12;
+                if(joining!=CSteamID.Nil && held.Count<12)held[identity.GetSteamID()]=Time.realtimeSinceStartup+90;
                 return;
             }
             UpdatePeer();
             var user=identity.GetSteamID();
             if(Known(user) && Allow(user))return;
-            if(held.Count<12){held[user]=Time.realtimeSinceStartup+12;TraceNet("pending member "+Token(user.m_SteamID));}
+            if(held.Count<12){held[user]=Time.realtimeSinceStartup+90;TraceNet("pending member "+Token(user.m_SteamID));}
         }
 
         private void Receive(bool direct=false)
@@ -371,7 +378,7 @@ namespace GalaxyCoop.Native
                     if(p.Lobby==PeerScope)NativeMod.DirectPacket(sender,p,this);
                     continue;
                 }
-                try { if(steamFour && IsHost)RouteFour(sender,SteamPacket.Decode(bytes));else Route(SteamPacket.Decode(bytes)); }
+                try { if(steamFour && IsHost)RouteFour(sender,SteamPacket.Decode(bytes));else if(!roomSelected && !classicSelected)Route(SteamPacket.Decode(bytes)); }
                 catch (InvalidDataException error) { SetStatus(error.Message); }
                 catch (IOException error) { if(Checking){reason="Steam 收发失败";TraceNet("io "+error.GetType().Name);} SetStatus(error.Message); }
             }
@@ -380,12 +387,15 @@ namespace GalaxyCoop.Native
         private void Route(SteamPacket packet)
         {
             if (packet.Lobby != LobbyId){if(Checking)TraceNet("wrong room");return;}
+            if(steamFour && !IsHost && Checking && packet.Kind==SteamPacketKind.Probe){
+                TraceNet("reverse probe received");probeAt=0;return;
+            }
             if (IsHost && packet.Kind == SteamPacketKind.Probe)
             {
                 Send(new SteamPacket(SteamPacketKind.ProbeReply, LobbyId, packet.Sequence, Empty));
                 MarkConnected();
             }
-            else if (!IsHost && packet.Kind == SteamPacketKind.ProbeReply && Ack(packet.Sequence,Time.realtimeSinceStartup))
+            else if (!IsHost && packet.Kind == SteamPacketKind.ProbeReply && !classicProbes.Contains(packet.Sequence) && Ack(packet.Sequence,Time.realtimeSinceStartup))
                 MarkConnected();
             else if(Checking && packet.Kind==SteamPacketKind.ProbeReply)TraceNet("late or unknown seq="+packet.Sequence);
             else if (IsHost && connected && packet.Kind == SteamPacketKind.Request && gameRequests.Count < 8)
@@ -404,7 +414,8 @@ namespace GalaxyCoop.Native
             if (connected) return;
             connected = true;startCheck=-1;probes.Clear();TraceNet("connected; start registration");
             if(steamFour && !IsHost && !NativeMod.FourGuest){NativeMod.JoinFour(null,null,this);lastFourLobby=lobby;}
-            SetStatus("Steam 连接成功");
+            if(!roomSelected)ClearPipes();
+            SetStatus(roomSelected?"Steam 连接成功 · Lobby 备用":classicSelected?"Steam 连接成功 · 旧版 P2P":"Steam 连接成功");
         }
 
         private uint NextSequence()
@@ -413,7 +424,12 @@ namespace GalaxyCoop.Native
             return sequence;
         }
 
-        private void Send(SteamPacket packet){SendTo(peer,packet);}
+        private void Send(SteamPacket packet){
+            if(roomSelected){
+                var pipe=pipes[peer];
+                if(roomPing!=0){roomPing=0;pipe.ConfirmByResponse();}
+                pipe.Queue(packet.Encode(),Time.realtimeSinceStartup);
+            }else if(classicSelected)SendClassic(peer,packet);else SendTo(peer,packet);}
         private void SendTo(CSteamID target,SteamPacket packet,int channel=Channel)
         {
             var identity = new SteamNetworkingIdentity();
@@ -558,6 +574,9 @@ namespace GalaxyCoop.Native
         {
             EditMode(false);
             if (HasLobby || working) ResetRoom("已离开 Steam 房间", CanLeaveAtShutdown());
+            if(classicInvite!=null)classicInvite.Dispose();
+            if(classicFail!=null)classicFail.Dispose();
+            if(roomMessages!=null)roomMessages.Dispose();
             if(offers!=null)offers.Dispose();
             if(failures!=null)failures.Dispose();
             if (invite != null) invite.Dispose();

@@ -8,7 +8,8 @@ namespace GalaxyCoop.Native {
     private sealed partial class FourSession {
         private sealed partial class Pipe {
             internal int Ask,Requested,Known;
-            internal bool Dirty=true,RetryFirstPlan;
+            internal bool Dirty=true,RetryFirstPlan,ForceFull;
+            internal int RequestedBasis;
             internal ViewRequest Awaiting,ToCapture;
             internal byte[] Previous;
             internal Task<SnapshotCodec.Frame> Packing;
@@ -30,7 +31,7 @@ namespace GalaxyCoop.Native {
             var p=links[seat];
             if(p.RetryFirstPlan){
                 p.RetryFirstPlan=false;
-                WriteRequest(w,p.Ask,basisVersion[seat],p.Awaiting);
+                WriteRequest(w,p.Ask,p.RequestedBasis,p.Awaiting);
                 return;
             }
             if(p.Awaiting!=null || !p.Dirty){w.Write(0);return;}
@@ -41,7 +42,10 @@ namespace GalaxyCoop.Native {
             }
             p.Dirty=false;p.Awaiting=plan;
             p.Ask=checked(p.Ask+1);
-            WriteRequest(w,p.Ask,basisVersion[seat],plan);
+            // Never invalidate a delta while an earlier response is still in flight.
+            p.RequestedBasis=p.ForceFull || p.Ask==1?0:basisVersion[seat];
+            p.ForceFull=false;
+            WriteRequest(w,p.Ask,p.RequestedBasis,plan);
         }
         private static void WriteRequest(BinaryWriter w,int serial,int basis,ViewRequest plan){
             w.Write(serial);w.Write(basis);w.Write(checked((byte)plan.Layers.Count));
@@ -70,7 +74,7 @@ namespace GalaxyCoop.Native {
                 int i=captureCursor++%Size;var p=links[i];
                 if(i==me || !Online(i) || p.ToCapture==null)continue;
                 float start=Time.realtimeSinceStartup;
-                p.Packing=Codec.CaptureFour(p.Previous,p.Known,p.ToCapture);
+                p.Packing=Codec.CaptureFour(p.Known==0?null:p.Previous,p.Known,p.ToCapture);
                 LastCost=(Time.realtimeSinceStartup-start)*1000;
                 p.ToCapture=null;return;
             }
@@ -90,6 +94,11 @@ namespace GalaxyCoop.Native {
             foreach(var entry in p.Awaiting.Layers)Timer(entry.Key).Last=LastView;
             p.Delivered=p.Ask;
             confirmed[i]=true;ViewPackets++;p.Awaiting=null;
+            if(Codec.RefreshedHistory){
+                checkNote=Player(i,8)+" · 订阅历史不同，已按所有者进度更新只读副本。";
+                Show(checkNote);
+            }else if(checkNote!=null && checkNote.StartsWith("正在核对",StringComparison.Ordinal))
+                checkNote=null;
             decodingSeat=-1;decodingPipe=null;
         }
     }

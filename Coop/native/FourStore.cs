@@ -8,14 +8,11 @@ using UnityEngine;
 
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
-    // Only advance an older, recognised ancestor along its own seat's lineage.
-    // No ledger is rewritten here. BindLane checks the loaded books a second time.
+    // Only interrupted ownership assignments may redirect a selected save.
     [HarmonyPatch(typeof(LoadScreen),"DoLoad",new Type[]{typeof(string)})]
     private static class LatestLocalPoint {
-        internal static string notice;
         private static void Prefix(ref string __0){
             if(string.IsNullOrEmpty(__0) || loadingFour || (FourActive && !MenuRoom))return;
-            notice=null;
             try{
                 SaveGame.Header h;
                 var id=SaveLoader.LoadHeader(__0,out h).colonyGuid;
@@ -25,10 +22,6 @@ namespace GalaxyCoop.Native {
                     Debug.Log("[Galaxy Capture] staged ownership "+Path.GetFileName(staged));
                     __0=staged;return;
                 }
-                var next=FourSession.Advance(id,__0);
-                if(next==null)return;
-                Debug.Log("[Galaxy Capture] local resume "+Path.GetFileName(__0)+" -> "+Path.GetFileName(next));
-                notice="已恢复本席最新交割进度，其他玩家无需回档";__0=next;
             }catch(Exception e){Debug.LogWarning("[Galaxy Capture] no automatic selection "+e.Message);}
         }
     }
@@ -98,6 +91,55 @@ namespace GalaxyCoop.Native {
             Describe(copy,raw,digest,kind,peer,tx);
             pendingCleanup=true;
         }
+        // Read the published GTB2 block only. Never deserialize a second world or touch
+        // KSerialization.Manager while the selected colony is running.
+        internal byte[] ConfirmedBook(int peer,string expected){
+            try{
+                var h=HeadAt(LocalId,peer);
+                if(h==null || h[0]!=expected || blocked || restoring)return null;
+                var copy=Path.Combine(Transfers,Path.GetFileName(h[1]));
+                var a=ReadPoint(copy,LocalId);
+                if(a[2]!=Contract || a[3]!=Branch || a[4]!=Epoch.ToString("N") ||
+                   a[9]!=peer.ToString() || a[6]!=h[3] || a[10]!=Guid.Parse(h[2]).ToString("N") ||
+                   a[5].Split('|')[peer]!=expected || !LiveBranch(LocalId,a) ||
+                   !PlainPath(copy) || new FileInfo(copy).Length>128*1024*1024 || !ValidCopy(copy,a))return null;
+                string tail=Mark.FourHistory.Substring(Mark.FourHistory.Length-32);
+                if(a[7].IndexOf(tail,StringComparison.Ordinal)%32!=0)return null;
+                var raw=File.ReadAllBytes(copy);
+                if(BitConverter.ToInt32(raw,12)==0)return FindBook(raw,raw.Length,expected);
+                int attempts=0;
+                for(int p=checked(16+BitConverter.ToInt32(raw,4));p<raw.Length-6 && attempts<32;p++){
+                    if(raw[p]!=120 || (raw[p]*256+raw[p+1])%31!=0 || (raw[p+1]&32)!=0)continue;
+                    attempts++;
+                    try{
+                        using(var chunk=new MemoryStream(raw,p+2,raw.Length-p-6,false))
+                        using(var zip=new System.IO.Compression.DeflateStream(chunk,System.IO.Compression.CompressionMode.Decompress))
+                        using(var plain=new MemoryStream()){
+                            byte[] block=new byte[65536];int n;
+                            while((n=zip.Read(block,0,block.Length))>0){
+                                if(plain.Length+n>256*1024*1024)return null;
+                                plain.Write(block,0,n);
+                            }
+                            var hit=FindBook(plain.GetBuffer(),(int)plain.Length,expected);
+                            if(hit!=null)return hit;
+                        }
+                    }catch(InvalidDataException){continue;}catch(IOException){continue;}
+                }
+            }catch(Exception ex){Debug.LogWarning("[Galaxy ledger] "+ex.Message);}
+            return null;
+        }
+        private static byte[] FindBook(byte[] raw,int end,string expected){
+            for(int i=4;i<=end-36;i++){
+                if(raw[i]!=71 || BitConverter.ToInt32(raw,i)!=0x32425447)continue;
+                int len=BitConverter.ToInt32(raw,i-4);
+                if(len<36 || len>end-i)continue;
+                using(var sha=System.Security.Cryptography.SHA256.Create()){
+                    if(BitConverter.ToString(sha.ComputeHash(raw,i,len)).Replace("-","")!=expected)continue;
+                }
+                byte[] result=new byte[len];Buffer.BlockCopy(raw,i,result,0,len);return result;
+            }
+            return null;
+        }
         private static string[] HeadAt(string local,int i){
             string path=Path.Combine(FreightRoot,"Four",local+"-"+i+".head");
             if(!File.Exists(path))return null;
@@ -137,43 +179,7 @@ namespace GalaxyCoop.Native {
         private static bool ValidCopy(string file,string[] a){
             return PlainPath(file) && Digest(file)==a[6] && CheckFile(Guid.ParseExact(a[1],"N"),file)!=null;
         }
-        private static bool Descends(string old,string line){
-            var last=old.Substring(old.Length-32);
-            int at=line.IndexOf(last,StringComparison.Ordinal);
-            return at>=0 && at%32==0 && at+32<line.Length;
-        }
         private static string RawFile(string[] a){return Path.GetFullPath(Path.Combine(Util.RootFolder(),a[11]));}
-        // If a point was copied to another path its digest, not its name, identifies it.
-        internal static string Advance(Guid id,string input){
-            string local=id.ToString("N");
-            if(!Directory.Exists(Shelf("Transit",local)))return null;
-            string digest=Digest(input);
-            var rows=new Dictionary<string,string[]>();
-            string[] src=null;
-            foreach(var file in Points(local)){
-                try{
-                    var a=ReadPoint(file,local);
-                    rows.Add(file,a);
-                    if(a[6]==digest)src=a;
-                }catch(IOException){continue;}
-            }
-            if(src==null || !LiveBranch(local,src) || Current(src))return null;
-            string chosen=null;string[] prior=src;
-            foreach(var row in rows){
-                var a=row.Value;
-                if(a[2]!=src[2] || a[3]!=src[3] || a[4]!=src[4] || !Current(a) || !Descends(src[7],a[7]))continue;
-                if(chosen!=null && Descends(a[7],prior[7]))continue;
-                if(chosen!=null && !Descends(prior[7],a[7]) && a[6]!=prior[6])return null;
-                string path=row.Key;
-                if(!ValidCopy(path,a)){
-                    if(a[9]=="-1" || !ValidCopy(RawFile(a),a))continue;
-                    path=RawFile(a);
-                }
-                prior=a;chosen=path;
-            }
-            return chosen;
-        }
-
         private bool pendingCleanup=true;
         private float sweepAt;
         private readonly Queue<string> obsolete=new Queue<string>();

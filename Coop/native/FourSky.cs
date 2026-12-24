@@ -130,19 +130,29 @@ namespace GalaxyCoop.Native {
         }
         internal void WritePublic(BinaryWriter w){
             if(!publicLane)throw new InvalidDataException("公共事件路由不符");
+            WriteWarnings(w);
             if(binding.Host)w.Write(four.TeamCount());
             PutBytes(w,SendMining());PutBytes(w,SendSky());
             PutBytes(w,SendCells());
         }
         internal void ReadPublic(BinaryReader r){
             if(!publicLane)throw new InvalidDataException("公共事件来源不符");
+            bool consistent=ReadWarnings(r);
             if(!binding.Host){
                 Total=r.ReadInt32();
                 if(Total<0 || Total>16384)throw new InvalidDataException("打印舱计数异常");
             }
-            ReceiveMining(GetBytes(r,PairProtocol.MiningLimit));
-            ReceiveSky(GetBytes(r,PairProtocol.SkyLimit));
-            ReceiveCells(GetBytes(r,PairProtocol.CellLimit));HasStock=true;
+            var mine=GetBytes(r,PairProtocol.MiningLimit);
+            var events=GetBytes(r,PairProtocol.SkyLimit);
+            var cells=GetBytes(r,PairProtocol.CellLimit);
+            if(!consistent || Diverged){HasStock=false;return;}
+            try{ReceiveMining(mine);ReceiveSky(events);}
+            catch(InvalidDataException e){
+                if(!e.Message.Contains("分叉"))throw;
+                Debug.LogWarning("[Galaxy rollback] "+e.Message);
+                FlagDifference(true);HasStock=false;return;
+            }
+            ReceiveCells(cells);HasStock=true;
         }
         private void InitPublic(){
             if(!publicLane)return;

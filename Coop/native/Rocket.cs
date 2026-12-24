@@ -11,6 +11,8 @@ namespace GalaxyCoop.Native
     public sealed class FlightIdentity:KMonoBehaviour,ISaveLoadable
     {
         [KSerialization.Serialize] public string Flight;
+        [KSerialization.Serialize] public string Handoff;
+        [KSerialization.Serialize] public string Entity;
         [KSerialization.Serialize] public string HoldId;
         [KSerialization.Serialize] public int LandingCell=-1;
         [KSerialization.Serialize] public int Source=-1;
@@ -69,7 +71,7 @@ namespace GalaxyCoop.Native
                 if((pair==null && !SplitFlight()) || __0!=Clustercraft.CraftStatus.Launching)return;
                 var tag=__instance.GetComponent<FlightIdentity>();
                 tag.Source=ClusterUtil.GetAsteroidWorldIdAtLocation(__instance.Location);
-                tag.LandingCell=-1;
+                tag.LandingCell=-1;tag.Handoff=null;
                 tag.Flight=Guid.NewGuid().ToString();
                 tag.Owner=tag.Launcher=SaveLoader.Instance.GameInfo.colonyGuid.ToString();
                 Debug.Log("[Galaxy Crew] launch "+tag.Flight+" owner "+tag.Launcher);
@@ -145,9 +147,12 @@ namespace GalaxyCoop.Native
                 if(y<=0.0025f){StopView();return;}
                 Lift(y);
             }
+            // Game teardown destroys the visibility manager before some modules.
+            // There is no surviving scene to restore when the application quits.
+            private void OnApplicationQuit(){shown=false;enabled=false;}
             private void OnDisable()
             {
-                if(!shown)return;
+                if(!shown || Game.Instance==null)return;
                 shown=false;
                 for(int i=0;i<modules.Length;i++)if(modules[i]!=null)modules[i].Offset=original[i];
             }
@@ -266,7 +271,8 @@ namespace GalaxyCoop.Native
                     ship.CanLandAtPad(pad,out reason)==Clustercraft.PadLandingStatus.CanLandImmediately)return true;
                 // No inventory or crew has been packed yet. Return the ship to vanilla orbit.
                 landingPads.Remove(pod);
-                pod.GetComponent<FlightIdentity>().LandingCell=-1;
+                var identity=pod.GetComponent<FlightIdentity>();
+                identity.LandingCell=-1;identity.Handoff=null;
                 departures.Dequeue();
                 Show((reason??"目标平台已变化")+"，火箭未交割，可重新选择平台");
                 return false;
@@ -321,6 +327,8 @@ namespace GalaxyCoop.Native
                 }
                 if(!PeerDestination(target))return ClaimPioneer(ship.gameObject,target);
                 if(landingPads.ContainsKey(ship.gameObject))return false;
+                // Each accepted landing is a new transaction. Retries use this persisted id.
+                tag.Handoff=Guid.NewGuid().ToString();
                 tag.LandingCell=Grid.PosToCell(pad);
                 landingPads.Add(ship.gameObject,tag.LandingCell);
                 AtBoundary(ship.gameObject);
@@ -340,8 +348,12 @@ namespace GalaxyCoop.Native
                 using(var s=new MemoryStream())
                 using(var w=new BinaryWriter(s)){
                     w.Write(route.From);w.Write(route.To);w.Write(RocketCode);w.Write(pad);
-                    w.Write(ship.Name);
-                    w.Write(parts.Count);
+                    var arrivalKey=Guid.NewGuid();
+                    string baseName=System.Text.RegularExpressions.Regex.Replace(ship.Name??"火箭"," · [A-F0-9]{8}$","");
+                    if(baseName.Length>245)baseName=baseName.Substring(0,char.IsHighSurrogate(baseName[244])?244:245);
+                    w.Write(baseName+" · "+arrivalKey.ToString("N").Substring(0,8).ToUpperInvariant());
+                    w.Write(-parts.Count);
+                    w.Write(arrivalKey.ToByteArray());
                     foreach(var m in parts){
                         var b=m.GetComponent<BuildingComplete>();
                         var decon=m.GetComponent<Deconstructable>();
@@ -448,6 +460,11 @@ namespace GalaxyCoop.Native
                         throw new InvalidDataException("目标平台不可用，请清空平台后以交割档重连");
                     var name=r.ReadString();
                     int n=r.ReadInt32();
+                    Guid entity=Guid.Empty;
+                    if(n<0){
+                        n=checked(-n);entity=new Guid(r.ReadBytes(16));
+                        if(entity==Guid.Empty)throw new InvalidDataException("火箭身份无效");
+                    }
                     if(name.Length>256 || n<1 || n>32)throw new InvalidDataException("火箭结构错误");
                     arrivingModules=new List<SceneEntry>();
                     arrivingCrew.Clear();arrivingLoad.Clear();
@@ -492,6 +509,27 @@ namespace GalaxyCoop.Native
                     else ship.Init(pad.GetMyWorldLocation(),pad);
                     ship.SetRocketName(name);
                     var tag=go.GetComponent<FlightIdentity>();
+                    if(entity!=Guid.Empty){
+                        var used=new HashSet<Guid>();
+                        foreach(var other in Components.Clustercrafts.Items){
+                            if(other==null || other==ship)continue;
+                            var origin=other.GetComponent<FlightIdentity>();
+                            if(origin!=null)used.Add(string.IsNullOrEmpty(origin.Entity)?LocalEntity(other.GetComponent<KPrefabID>()):Guid.Parse(origin.Entity));
+                        }
+                        var unique=entity;
+                        while(used.Contains(unique))unique=Guid.NewGuid();
+                        tag.Entity=unique.ToString("N");
+                        if(unique!=entity && four!=null){
+                            four.AskIdentity("火箭 "+name,()=>{
+                                if(tag==null || tag.Entity!=unique.ToString("N"))return false;
+                                var old=Components.Clustercrafts.Items.Where(x=>x!=null && x!=ship)
+                                    .Select(x=>x.GetComponent<FlightIdentity>()).Where(x=>x!=null &&
+                                        (string.IsNullOrEmpty(x.Entity)?LocalEntity(x.GetComponent<KPrefabID>()):Guid.Parse(x.Entity))==entity).ToArray();
+                                if(old.Length!=1)return false;
+                                old[0].Entity=unique.ToString("N");tag.Entity=entity.ToString("N");return true;
+                            });
+                        }
+                    }
                     if(placing!=null){
                         tag.Source=owned.id;tag.Owner=tag.Launcher=binding.Local.ToString();tag.Flight=placing.Identity.ToString();
                         return go;

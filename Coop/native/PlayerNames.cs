@@ -93,7 +93,7 @@ namespace GalaxyCoop.Native {
         Text(new Rect(24,y,87,34),"我的昵称",light,15);
         GUI.SetNextControlName("GTnickname");
         nameDraft=GUI.TextField(new Rect(114,y,275,34),nameDraft,16,field);
-        EditMode(GUI.GetNameOfFocusedControl()=="GTnickname" || GUI.GetNameOfFocusedControl()=="GTfourIP" || GUI.GetNameOfFocusedControl()=="GTfourKey");
+        EditMode(GUI.GetNameOfFocusedControl()=="GTnumber" || GUI.GetNameOfFocusedControl()=="GTnickname" || GUI.GetNameOfFocusedControl()=="GTfourIP" || GUI.GetNameOfFocusedControl()=="GTfourKey");
         bool changed=nameDraft!=NativeMod.LocalNickname;
         if(KeyButton(new Rect(397,y,125,34),changed?"保存昵称":nameDraft==""?"使用默认":"已使用",changed,changed)){
             NativeMod.SetNickname(nameDraft);nameDraft=NativeMod.LocalNickname;LeaveField();fourError="";

@@ -226,7 +226,7 @@ namespace GalaxyCoop.Native
                 RefreshSubscriptions();
                 Debug.Log("[Galaxy Four] local P"+(m.FourSeat+1)+" W"+cm.GetStartWorld().id+" crew="+Components.LiveMinionIdentities.Count);
                 Debug.Log("[Galaxy Seats] loaded P"+(m.FourSeat+1)+" W"+cm.GetStartWorld().id+" "+cm.GetStartWorld().worldName);
-                if(four.LocalBlocked)Show(four.PendingMove?"改派待核对，请原班玩家重连。全员结果一致后自动补确认。":"本席进度异常，已锁定跨星操作。请到安全存档核对本席进度。");
+                if(four.LocalBlocked)Show(four.PendingMove?"改派待核对，请原班玩家重连。全员结果一致后自动补确认。":four.CheckNote+"。请在存档页读取匹配档。");
                 else if(Published(m,m.FourSeat).Length==0)Show("暂无所属星球 · 保留席位，可查看好友星球并接收改派");
                 else Show("本地经营 · "+Player(m.FourSeat)+" · "+string.Join("、",Published(m,m.FourSeat).Select(i=>"W"+i).ToArray())+" · 好友星球只读");
             }catch(Exception e){
@@ -240,10 +240,6 @@ namespace GalaxyCoop.Native
         }
         private static void EnterFour(){
             if(!SaveLoader.Instance.loadedFromSave || !Game.Instance.GameStarted() || !Game.Instance.baseAlreadyCreated)return;
-            if(LatestLocalPoint.notice!=null){
-                if(!four.LocalBlocked)Show(LatestLocalPoint.notice);
-                LatestLocalPoint.notice=null;
-            }
             ClockTick(false);TickColony();four.Tick();
         }
         private static void CleanupFour(){

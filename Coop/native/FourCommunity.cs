@@ -106,6 +106,7 @@ namespace GalaxyCoop.Native {
             var others=Enumerable.Range(0,Size).Where(i=>i!=me && Online(i)).ToArray();
             if(others.Length==0 || others.Any(i=>inbox[i].Count>=8))return false;
             foreach(int i in others)inbox[i].Enqueue(text);
+            if(me!=0)next=0;
             Group.Add(0,text,true);return true;
         }
         internal string Checkpoint(string label){return Codec.FourCheckpoint(label);}
@@ -302,6 +303,7 @@ namespace GalaxyCoop.Native {
             }
         }
         internal void AddGroup(BinaryWriter w,int to){
+            if(inbox[to].Count>0)links[to].Priority=true;
             w.Write(inbox[to].Count>0?inbox[to].Dequeue():"");
             w.Write(Mark.FilmLocal&(StayMovie|ArtifactMovie));
             var rows=Mark.LocalStories;

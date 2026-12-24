@@ -79,12 +79,12 @@ namespace GalaxyCoop {
         }
         internal static byte[] Exchange(IPAddress address,int port,string key,byte[] request,int replyWaitMs=20000){
             using(var c=new TcpClient()){
-                c.ReceiveTimeout=20000;c.SendTimeout=5000;c.NoDelay=true;
+                c.ReceiveTimeout=20000;c.SendTimeout=replyWaitMs>=45000?15000:5000;c.NoDelay=true;
                 // The socket owns the connection's completion handle. Do not
                 // dispose an IAsyncResult wait handle while a callback can still signal it.
                 var connect=c.ConnectAsync(address,port);
                 try{
-                    if(!connect.Wait(3000)){
+                    if(!connect.Wait(replyWaitMs>=45000?12000:3000)){
                         connect.ContinueWith(t=>{t.Exception.Handle(_=>true);},
                             System.Threading.Tasks.TaskContinuationOptions.OnlyOnFaulted);
                         throw new TimeoutException();

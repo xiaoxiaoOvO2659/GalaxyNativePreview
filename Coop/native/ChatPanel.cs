@@ -30,8 +30,8 @@ namespace GalaxyCoop.Native
         internal string Link;
         internal int Pending { get{return sent+outgoing.Count-Ack;} }
         internal float Age {get{return Time.realtimeSinceStartup-Last;}}
-        internal bool Ready {get{return Online && (Moving || Age<5f);}}
-        internal string Ping {get{return !Online?"等待配对":Matching?"待确认":Moving?"交接中":!Ready?"响应超时":Current==0?"测量中":Current+" ms";}}
+        internal bool Ready {get{return Online && (Moving || Age<(Broadcast!=null?15f:5f));}}
+        internal string Ping {get{return !Online?"等待配对":Matching?"待确认":Moving?"交接中":!Ready?(Age<45?"等待回应":"响应超时"):Age>=6?"等待回应":Current==0?"测量中":Current+" ms";}}
         internal void Sample(int ms){
             if(ms<=0)return;
             Current=Samples[Cursor]=ms;

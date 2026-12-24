@@ -91,10 +91,10 @@ namespace GalaxyCoop.Native {
         }
         private int lastWorld=-1;
         private float nextViewTick;
-        internal void QueueViews(int only){
+        internal void QueueViews(int only,bool force=false){
             for(int i=0;i<Size;i++)if(i!=me){
                 foreach(int id in Published(Mark,i))if(only<0 || id==only){
-                    Timer(id).Manual=true;links[i].Dirty=true;
+                    Timer(id).Manual=true;links[i].Dirty=true;if(force)links[i].ForceFull=true;
                 }
             }
         }
@@ -107,7 +107,7 @@ namespace GalaxyCoop.Native {
             bool away=id!=ClusterManager.Instance.activeWorldId;
             bool manual=t.Manual;
             if(take)t.Manual=false;
-            if(away && rule.Away==2 && !manual)return 0;
+            if(away && rule.Away==2 && !manual && !first)return 0;
             int mask=0;
             for(int k=0;k<7;k++){
                 int bit=1<<k;if((bit&rule.Mask)==0)continue;

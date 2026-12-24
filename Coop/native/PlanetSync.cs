@@ -20,6 +20,7 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int[] FourHomes;
         [KSerialization.Serialize] public Dictionary<int,int> FourOwners=new Dictionary<int,int>();
         [KSerialization.Serialize] public string[] FourSeen;
+        [KSerialization.Serialize] public Dictionary<int,string> CrewTransfers=new Dictionary<int,string>();
         [KSerialization.Serialize] public string[] FourNames;
         [KSerialization.Serialize] public Dictionary<int,byte[]> FourBooks=new Dictionary<int,byte[]>();
         internal int ExcludedFrames;
@@ -536,7 +537,7 @@ namespace GalaxyCoop.Native
                         byte visible=reader.ReadByte(),spawnable=0;
                         if(layers==0){spawnable=reader.ReadByte();reader.ReadSingle();}
                         if(transferring && spawnable!=Grid.Spawnable[cell])spawnability.Add(new KeyValuePair<int,byte>(cell,spawnable));
-                        if(visible>Grid.Visible[cell])reveals.Add(new KeyValuePair<int,byte>(cell,visible));
+                        if((fourCodec && !transferring && layers!=0 && visible!=Grid.Visible[cell]) || visible>Grid.Visible[cell])reveals.Add(new KeyValuePair<int,byte>(cell,visible));
                         bool foundation = reader.ReadBoolean();
                         var change = new UpdateCell { Cell = cell, Element = (SimHashes)reader.ReadInt32(),
                             Mass = reader.ReadSingle(), Temperature = fine?reader.ReadSingle():Grid.Temperature[cell],

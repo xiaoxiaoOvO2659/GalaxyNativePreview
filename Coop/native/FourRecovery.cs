@@ -21,7 +21,7 @@ namespace GalaxyCoop.Native {
         private string Guard {get{return Path.Combine(Groups,"current");}}
         private string Branch {get{return string.IsNullOrEmpty(Mark.FourGeneration)?Guid.Empty.ToString("N"):Guid.ParseExact(Mark.FourGeneration,"N").ToString("N");}}
         private string Journal(int i){return Path.Combine(FreightRoot,"Four",LocalId+"-"+i+".head");}
-        private static void Atomic(string path,params string[] lines){
+        internal static void Atomic(string path,params string[] lines){
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var tmp=Path.Combine(Path.GetDirectoryName(path),Guid.NewGuid().ToString("N")+".tmp");
             File.WriteAllLines(tmp,lines);
@@ -83,7 +83,39 @@ namespace GalaxyCoop.Native {
         private bool blocked,restoring,waitingMatch;
         internal bool recovering;
         private string reason;
-        internal void BadLedger(int i){Block(Player(i)+" 交割记录不匹配");}
+        internal string CheckNote {
+            get{
+                if(blocked)return reason;
+                if(lastAlert!=null)return lastAlert;
+                if(instance==Guid.Empty)return null;
+                for(int i=0;i<Size;i++)if(i!=me && Online(i)){
+                    var stage=!confirmed[i]?"核对归属与只读订阅":lanes[i].CheckStage;
+                    if(stage!=null)return Player(i,8)+" · "+stage;
+                }
+                return checkNote;
+            }
+        }
+        private string checkNote;
+        // Advisory gossip only. A relayed notice cannot change another pair's ledger.
+        private int alerts;
+        private string lastAlert;
+        internal int Alerts {get{return alerts;}}
+        private void ResetWarnings(){
+            alerts=0;lastAlert=null;
+            for(int i=0;i<Size;i++)if(i!=me && lanes[i].Diverged)WarnLane(i);
+        }
+        internal void Announce(int mask){
+            for(int i=0;i<Size;i++)for(int j=i+1;j<Size;j++){
+                int bit=1<<(4*i+j);
+                if((mask&bit)==0 || (alerts&bit)!=0)continue;
+                alerts|=bit;
+                lastAlert=SeatLabel(Mark,i,8)+" 与 "+SeatLabel(Mark,j,8)+" 交割记录不同。保留各自进度，人员、载具或物资可能重复或缺失。";
+                Show(lastAlert);
+            }
+        }
+        internal void WarnLane(int other){
+            Announce(1<<(4*Math.Min(me,other)+Math.Max(me,other)));
+        }
         private void Block(string why){
             blocked=true;reason=why;
             if(!SpeedControlScreen.Instance.IsPaused)SpeedControlScreen.Instance.Pause(false);
@@ -114,7 +146,10 @@ namespace GalaxyCoop.Native {
                 // Its next authenticated publication anchors the jointly approved branch.
                 Mark.FourSeen=new string[4];restoring=true;return;
             }
-            Block(g.Length>0 && g[0]=="P"?"上次改派中断":"本席进度与已确认分支不同");
+            if(g.Length>0 && (g[0]=="A" || g[0]=="P")){
+                Show("归属凭据与所选进度不同，保留本地星球，连接后核对实际归属");return;
+            }
+            Block("共同恢复记录异常");
         }
         internal void FinishRestore(){
             if(!restoring)return;

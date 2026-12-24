@@ -104,7 +104,7 @@ namespace GalaxyCoop.Native
             {
                 var ship=pod.GetComponent<FlightIdentity>();
                 Guid id;
-                if(!Guid.TryParse(ship!=null?ship.Flight:pod.GetComponent<TransitOrigin>().Transfer,out id) || id==Guid.Empty)
+                if(!Guid.TryParse(ship!=null?(ship.Handoff??ship.Flight):pod.GetComponent<TransitOrigin>().Transfer,out id) || id==Guid.Empty)
                     throw new InvalidDataException("缺少有效运输编号");
                 return id;
             }

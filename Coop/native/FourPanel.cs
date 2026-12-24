@@ -39,6 +39,21 @@ namespace GalaxyCoop.Native
             }
             return NativeMod.IsLocalPair?"双人存档 · 兼容模式":"单人存档";
         }
+        private long lastIn,lastOut;
+        private float rateAt;
+        private string rates="收 —    发 —";
+        private static string SpeedText(long bytes,float seconds){
+            float kb=bytes/1024f/seconds;
+            return kb>=1024?(kb/1024).ToString("0.0")+" MiB/s":kb.ToString("0.0")+" KiB/s";
+        }
+        private void SampleRates(){
+            float now=Time.realtimeSinceStartup;
+            long rx=NativeMod.LinkIn,tx=NativeMod.LinkOut;
+            if(rateAt>0 && now-rateAt<2 && rx>=lastIn && tx>=lastOut)return;
+            rates=rateAt>0 && rx>=lastIn && tx>=lastOut && now>rateAt?
+                "收 "+SpeedText(rx-lastIn,now-rateAt)+"     发 "+SpeedText(tx-lastOut,now-rateAt):"收 —    发 —";
+            rateAt=now;lastIn=rx;lastOut=tx;
+        }
         private void FourDashboard(){
             var m=NativeMod.FourMarker;
             if(m==null){LocalCheckPanel();return;}
@@ -46,10 +61,14 @@ namespace GalaxyCoop.Native
             bool active=NativeMod.FourActive;
             bool host=m.FourSeat==0;
             var chat=NativeMod.Chat;
-            if(fourLink && !showAssignment && chat!=null && chat.Online)Text(new Rect(191,4,164,34),chat.Ping,mint,14,TextAnchor.MiddleCenter);
+            Block(new Rect(4,4,492,37),plum);
+            if(!showAssignment && !NativeMod.ChangingOwner){
+                Text(new Rect(161,3,210,19),RouteLabel()+"  ·  "+(active && chat!=null?chat.Ping:"未连接"),mint,14,TextAnchor.MiddleCenter);
+                Text(new Rect(70,21,392,19),active?(NativeMod.PeerMode?"直连合计   ":"房主通道   ")+rates:"等待连接",light,13,TextAnchor.MiddleCenter);
+            }
             int online=Enumerable.Range(0,m.FourHomes.Length).Count(i=>NativeMod.FourOnline(i));
-            Text(new Rect(15,4,175,34),NativeMod.Player(m.FourSeat,9)+(host?" · 房主":" · 我"),light,14);
-            Text(new Rect(363,4,124,34),active?"在线 "+online+" / "+m.FourHomes.Length:"本地离线",light,14,TextAnchor.MiddleRight);
+            Text(new Rect(15,1,146,22),NativeMod.Player(m.FourSeat,9)+(host?" · 房主":" · 我"),light,14);
+            Text(new Rect(370,1,117,22),active?"在线 "+online+" / "+m.FourHomes.Length:"本地离线",light,14,TextAnchor.MiddleRight);
             var tabs=saveTabs;
             for(int i=0;i<tabs.Length;i++){
                 bool on=fourHistoryPage?i==1:showFourStories?i==3:i==(fourLink?2:0);
@@ -116,7 +135,13 @@ namespace GalaxyCoop.Native
                 DrawViewBar();
             }else{
                 try{
-                    if(!active && !working && !HasLobby){
+                    if(!active && (NativeMod.FourRetrying || working) && offered==CSteamID.Nil){
+                        Band(100,"正在恢复原房间","本地游戏继续");
+                        Text(new Rect(24,159,490,88),working?status:"正在等待下一次连接。恢复后自动核对本地进度，离开房间后停止重试。",light,15);
+                        if(Hit(new Rect(16,385,510,38),"离开房间，停止重试",tile,light)){
+                            NativeMod.StopFourRetry();if(working)ResetRoom("已离开房间",SteamReady());else CloseFour();
+                        }
+                    }else if(!active && !working && !HasLobby){
                         if(offered!=CSteamID.Nil){
                             Text(new Rect(24,97,244,40),inviter+" 邀请你加入",light,15);
                             if(Hit(new Rect(276,97,148,37),"接受邀请",mint,ink)){Join(offered);return;}
@@ -130,8 +155,7 @@ namespace GalaxyCoop.Native
                             if(Hit(new Rect(274,288,252,40),"创建 TCP 房间",tile,light)){NativeMod.BeginFour(true);fourError="";}
                             Text(new Rect(26,346,486,62),"改派归属需要先建房或重连，等全员上线并暂停后再操作。",muted,14);
                         }else{
-                            Band(234,"其他连接方式","也可接受房主的 Steam 邀请");
-                            JoinFields(268,true);
+                            NumberFields(233,true);
                             if(m.FourHomes.Length>=3 && Hit(new Rect(21,383,245,35),"房主离线时与好友直连",tile,light,14)){
                                 fourError="";NativeMod.ResumeFriends(this);return;
                             }
@@ -140,11 +164,18 @@ namespace GalaxyCoop.Native
                     }else if(active){
                         string way=NativeMod.PeerMode?"好友直连":steamFour?"Steam":"TCP";
                         Band(100,way+" 联机","Galaxy4-"+m.FourId.Substring(0,12)+"-P"+(m.FourSeat+1));
-                        if(host && NativeMod.FourCodes!=null){
+                        if(NativeMod.IdentityNotice!=null && offered==CSteamID.Nil){
+                            Text(new Rect(24,146,489,92),NativeMod.IdentityNotice+" 编号冲突。覆盖只交换本地与来访实体的编号，不删除人员或舱内物资。",amber,15);
+                            if(Hit(new Rect(16,251,250,42),"确认覆盖编号",plum,light))NativeMod.DecideIdentity(true);
+                            if(Hit(new Rect(276,251,250,42),"保留本地编号",tile,light))NativeMod.DecideIdentity(false);
+                        }else if(host && NativeMod.PublicApproval){
+                            Text(new Rect(24,146,489,91),"与"+NativeMod.PublicPartner+"的公共结算冲突。确认后采用房主星图资源，旧公共记录不再重放。各自星球、人员和库存保留。",amber,15);
+                            if(Hit(new Rect(20,251,501,42),"确认使用房主公共资源",plum,light))NativeMod.ApprovePublic();
+                        }else if(host && NativeMod.FourCodes!=null){
                             SeatsList(140,false);AddressLine(296);
                             Text(new Rect(23,339,494,36),"请把对应的席位码单独发给每位好友。",muted,14);
                         }else if(host && steamFour){
-                            if(Hit(new Rect(20,155,501,40),"邀请 Steam 好友",mint,ink))Invite();
+                            NumberHost(149);
                             if(showFriends)FourFriends();
                         }else{
                             int k=0;
@@ -157,14 +188,18 @@ namespace GalaxyCoop.Native
                                 Text(new Rect(337,y,176,45),i==0 && NativeMod.FourOnline(0)?way+"   ·   已连接":route,
                                     !NativeMod.FourOnline(i)?muted:route=="房主中转"?amber:mint,15,TextAnchor.MiddleRight);
                             }
-                            Text(new Rect(24,287,496,86),NativeMod.PeerMode?NativeMod.PeerInfo:NativeMod.FourOnline(0)?
-                                "好友间优先直连，连接失败时自动由房主转发。":"正在核对房间，原连接最多保留 30 秒。",muted,14);
+                            if(NativeMod.PeerMode && offered!=CSteamID.Nil){
+                                Text(new Rect(22,287,496,40),inviter+" 邀请你返回 Steam 房间",mint,15);
+                                if(Hit(new Rect(16,331,322,38),"接受邀请并切换",mint,ink)){Join(offered);return;}
+                                if(Hit(new Rect(346,331,180,38),"忽略邀请",tile,light))offered=CSteamID.Nil;
+                            }else Text(new Rect(24,287,496,86),NativeMod.PeerMode?NativeMod.PeerInfo:NativeMod.PrimaryHealth,muted,14);
                         }
                         if(host){
                             if(Hit(new Rect(16,385,173,38),"改派归属",plum,light))showAssignment=true;
                         }else{
-                            Block(new Rect(16,385,173,38),well);
-                            Text(new Rect(16,385,173,38),"仅房主可改派",muted,14,TextAnchor.MiddleCenter);
+                            if(NativeMod.PeerMode){
+                                if(Hit(new Rect(16,385,173,38),"返回原房间",mint,ink)){NativeMod.RetryFour(this);return;}
+                            }else if(m.FourHomes.Length>2 && Hit(new Rect(16,385,173,38),"转为好友直连",tile,light)){NativeMod.SwitchDirect(this);return;}
                         }
                         if(Hit(new Rect(197,385,329,38),host?"关闭房间，继续本地游戏":"离开房间，继续本地游戏",tile,light)){
                             NativeMod.StopFourRetry();CloseFour();
@@ -174,7 +209,7 @@ namespace GalaxyCoop.Native
             }
             string error=!string.IsNullOrEmpty(fourError)?fourError:NativeMod.FourIssue;
 
-            Text(new Rect(24,431,492,60),error??(fourLink?(active?status:"每人先读取自己的最新存档，再恢复连接。"):"关闭的图层保留上次画面。星际运输与交割始终同步。"),error==null?muted:amber,14);
+            Text(new Rect(24,431,492,60),error??(fourLink?(active?status:"每人先读取自己的最新存档，再恢复连接。"):(NativeMod.RollbackNotice??"关闭的图层保留上次画面。星际运输与交割始终同步。")),error==null?muted:amber,14);
         }
     }
 }

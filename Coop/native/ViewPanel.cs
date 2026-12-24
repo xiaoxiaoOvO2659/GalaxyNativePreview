@@ -10,7 +10,7 @@ namespace GalaxyCoop.Native {
     internal static void ApplyRule(int id,ViewRule rule){
         four.Views.Store(id,rule);four.RuleChanged(id);
     }
-    internal static void PullView(int id){if(FourActive)four.QueueViews(id);}
+    internal static void PullView(int id){if(FourActive)four.QueueViews(id,true);}
     internal static string ViewStatus(int id){
         float last=id<0?(four.LastView<0?-1:Time.realtimeSinceStartup-four.LastView):four.Age(id);
         return !FourActive?"离线 · 保留上次画面":(last<0?"等待刷新":(int)last+" 秒前更新")+

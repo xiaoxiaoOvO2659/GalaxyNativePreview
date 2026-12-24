@@ -9,13 +9,15 @@ namespace GalaxyCoop.Native {
     private static string joiningAddress,joiningCode;
     private static string[] reuseCodes;
     internal static bool FourRetrying {get{return four!=null && four.retryAt>0;}}
-    internal static string RetryCaption {get{return FourRetrying?"重连 "+Math.Max(0,(int)Math.Ceiling(four.retryAt-Time.realtimeSinceStartup))+" 秒  ·  停止": "一键重连";}}
+    internal static string RetryCaption {get{return FourRetrying?"重连 "+Math.Max(0,(int)Math.Ceiling(four.retryAt-Time.realtimeSinceStartup))+" 秒  ·  离开房间": "一键重连";}}
     internal static void StopFourRetry(){if(four!=null)four.CancelAuto();}
     internal static void RetryFour(SteamLobby ui){
-        if(four==null || FourActive)return;
+        if(four==null)return;
+        if(FourActive && !PeerMode)return;
+        if(PeerMode && !four.SafeSwitch)throw new IOException("请等待本地保存完成再返回原房间");
         if(FourRetrying){four.CancelAuto();fourIssue="已停止自动重连";return;}
         four.CancelAuto();
-        if(four.Frozen || four.ownershipPending || !four.RestoreFriends(ui,false))four.ConnectLast(ui);
+        four.ConnectLast(ui);
     }
     internal static void CheckFourRetry(SteamLobby ui){
         if(four==null || FourActive || !FourRetrying || Time.realtimeSinceStartup<four.retryAt || !ui.FreeToReconnect)return;
@@ -31,24 +33,47 @@ namespace GalaxyCoop.Native {
     }
     private sealed partial class FourSession {
         internal bool linkSaved,steamRetry;
+        private float retryPrimaryAt;
+        private int primaryFailures;
+        private bool SoftLoss(Exception error){
+            if(me==0 || ClosingRoom || damaged || change!=null || Frozen || recovering || waitingMatch ||
+                error is InvalidDataException || !(error is IOException || error is System.Net.Sockets.SocketException ||
+                error is TimeoutException || error is OperationCanceledException))return false;
+            primaryFailures=Math.Min(10,primaryFailures+1);
+            retryPrimaryAt=Time.realtimeSinceStartup+2*primaryFailures;
+            if(sequence>1 || Online(0))priorPrimary=instance;
+            confirmed[0]=false;links[0].Contact=-100;
+            Show("等待房主响应，"+(2*primaryFailures)+" 秒后继续重连。离开房间可停止");
+            return true;
+        }
+        private bool ResumePrimary(){
+            if(retryPrimaryAt==0)return false;
+            if(Time.realtimeSinceStartup<retryPrimaryAt || committing!=null || Applying || activeSave!=null)return true;
+            if(joiningCode==null && (SteamLobby.Instance==null || !SteamLobby.Instance.Connected))return true;
+            bool saved=linkSaved;
+            Connect();linkSaved=saved;
+            return false;
+        }
         internal float retryAt;
         private int attempts;
         private string LastPath {get{return Path.Combine(FreightRoot,"Reconnect","four-"+LocalId+".txt");}}
         private string LinkScope {get{return Identity+"|"+me+"|"+Branch+"|"+Epoch.ToString("N");}}
         internal void CancelAuto(){attempts=0;retryAt=0;steamRetry=false;}
         internal void Later(){
-            if(++attempts>12 || Frozen || damaged || change!=null || ClosingRoom){
+            attempts=Math.Min(10,attempts+1);
+            if(Frozen || damaged || change!=null || ClosingRoom){
                 CancelAuto();Show("重连已停止，请核对最新安全档及房间信息");return;
             }
             retryAt=Time.realtimeSinceStartup+Math.Min(20,2*attempts);
-            Show("跨星操作暂停，"+Math.Min(20,2*attempts)+" 秒后自动重连，房间页可停止");
+            Show("跨星操作暂停，"+Math.Min(20,2*attempts)+" 秒后继续重连，离开房间可停止");
         }
         internal void ConnectLast(SteamLobby ui){
             if(enrollPath!=null || damaged || restoring || change!=null || committing!=null || Codec.FourStaged || activeSave!=null)
                 throw new IOException("请先完成交割或读入正确的存档");
             if(!File.Exists(LastPath))throw new IOException("尚无重连记录，请先建房或接受邀请");
             var v=File.ReadAllLines(LastPath);
-            if(v.Length<3 || v[0]!=LinkScope)throw new InvalidDataException("存档席位或分支已变化，请重新建房邀请");
+            if(v.Length<3 || !v[0].StartsWith(Identity+"|"+me+"|",StringComparison.Ordinal))throw new InvalidDataException("存档或席位已变化，请重新建房邀请");
+            if(PeerMode && !LeaveForInvite())throw new IOException("请等待本地保存完成再返回原房间");
             retryAt=0;
             if(v[1]=="Steam" && v.Length==4){
                 steamRetry=true;

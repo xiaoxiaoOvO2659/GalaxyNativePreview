@@ -61,8 +61,8 @@ namespace GalaxyCoop.Native
     internal static class PairProtocol
     {
         private const int Signature = 0x3150474f;
-        internal const int Version = 70;
-        internal const string Release = "0.3.29";
+        internal const int Version = 74;
+        internal const string Release = "0.3.37";
         private const int PadLimit=1024;
         internal const int FleetCount=64, GroundCrew=2048, RouteLimit=3*1024;
         internal const int TransferSlice=112*1024;

@@ -170,14 +170,16 @@ namespace GalaxyCoop.Native
         private readonly TcpListener listener;
         private readonly string secret;
         private readonly int maxRequest;
+        private readonly int socketWaitMs;
         // The worker accepts one client at a time. Expired requests are
         // removed even when the game thread is still saving.
         private Request pending;
         internal volatile int ReplyWaitMs=15000;
         private volatile bool closed;
 
-        internal RoomServer(IPAddress address, string secret, int maxRequest = 96, int port = Session.Port)
+        internal RoomServer(IPAddress address, string secret, int maxRequest = 96, int port = Session.Port, int socketWaitMs = 5000)
         {
+            this.socketWaitMs=socketWaitMs;
             this.secret = secret;
             this.maxRequest = maxRequest;
             listener = new TcpListener(address, port);
@@ -227,7 +229,7 @@ namespace GalaxyCoop.Native
                     using (var client = listener.AcceptTcpClient())
                     {
                         client.NoDelay = true;
-                        client.ReceiveTimeout = client.SendTimeout = 5000;
+                        client.ReceiveTimeout = client.SendTimeout = socketWaitMs;
                         var stream = client.GetStream();
                         byte[] nonce = Wire.Nonce();
                         stream.Write(nonce, 0, nonce.Length);

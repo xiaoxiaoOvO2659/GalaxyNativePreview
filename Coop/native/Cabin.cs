@@ -281,8 +281,47 @@ namespace GalaxyCoop.Native
                 }
                 RestoreLifeValues(row,obj);
             }
+            // ONI owns KPrefabID and its tracker. Portable identities never replace engine IDs.
+            private static Guid LocalEntity(KPrefabID obj){
+                var key=SaveLoader.Instance.GameInfo.colonyGuid.ToByteArray();
+                var id=BitConverter.GetBytes(obj.InstanceID);
+                for(int i=0;i<4;i++)key[12+i]^=id[i];
+                return new Guid(key);
+            }
+            private static Guid CrewKey(MinionIdentity m){
+                var obj=m.GetComponent<KPrefabID>();
+                var mark=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+                string key;
+                if(mark!=null && mark.CrewTransfers!=null && mark.CrewTransfers.TryGetValue(obj.InstanceID,out key))return Guid.Parse(key);
+                return LocalEntity(obj);
+            }
+            private static void BindCrewKey(MinionIdentity m,string key){
+                var mark=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+                if(mark==null || string.IsNullOrEmpty(key))return;
+                var incoming=Guid.Parse(key);
+                if(incoming==Guid.Empty)throw new InvalidDataException("乘员身份无效");
+                var obj=m.GetComponent<KPrefabID>();
+                if(m.assignableProxy.Get()==null || !object.ReferenceEquals(m.assignableProxy.Get().target,m))
+                    throw new InvalidDataException("乘员指派引用异常");
+                var used=new HashSet<Guid>(Components.LiveMinionIdentities.Items.Where(x=>x!=null && x!=m).Select(CrewKey));
+                var unique=incoming;
+                while(used.Contains(unique))unique=Guid.NewGuid();
+                if(mark.CrewTransfers==null)mark.CrewTransfers=new Dictionary<int,string>();
+                mark.CrewTransfers[obj.InstanceID]=unique.ToString("N");
+                if(unique!=incoming && four!=null){
+                    four.AskIdentity("复制人 "+m.GetProperName(),()=>{
+                        if(m==null || CrewKey(m)!=unique)return false;
+                        var old=Components.LiveMinionIdentities.Items.Where(x=>x!=null && x!=m && CrewKey(x)==incoming).ToArray();
+                        if(old.Length!=1)return false;
+                        mark.CrewTransfers[old[0].GetComponent<KPrefabID>().InstanceID]=unique.ToString("N");
+                        mark.CrewTransfers[obj.InstanceID]=incoming.ToString("N");
+                        return true;
+                    });
+                }
+            }
             private sealed class Carry
             {
+                public string Entity;
                 public StackView[] Worn;
                 public StackView[][] Bags;
                 public bool NativeBody;
@@ -303,10 +342,11 @@ namespace GalaxyCoop.Native
                     .Where(item=>item!=null && !gear.Any(eq=>eq.gameObject==item))
                     .Select(item=>CabinStack(item,false,seen)).ToArray()).ToArray();
                 foreach(var v in bags.SelectMany(x=>x))ValidateCargoStack(v,true);
-                return new Carry{Worn=worn,Bags=bags,NativeBody=native};
+                return new Carry{Entity=Guid.NewGuid().ToString("N"),Worn=worn,Bags=bags,NativeBody=native};
             }
             private static void RestoreCarry(MinionIdentity m,Carry state)
             {
+                BindCrewKey(m,state.Entity);
                 int c=Grid.PosToCell(m);
                 var stores=m.GetComponents<Storage>();
                 if(state.Worn==null || state.Worn.Length>32 || state.Bags==null || state.Bags.Length!=stores.Length)

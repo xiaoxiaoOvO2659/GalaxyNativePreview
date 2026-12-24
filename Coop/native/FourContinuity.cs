@@ -15,8 +15,14 @@ namespace GalaxyCoop.Native {
     internal static string PeerInfo {get{return four.PeerSummary();}}
     internal static bool ContinueSteam(){return four!=null && four.LosePrimary(true);}
     internal static bool AllowSteamPeer(CSteamID user){return four!=null && four.SteamSeat(user)>0;}
+    internal static void SwitchDirect(SteamLobby ui){
+        bool steam=ui.HasLobby;
+        if(four==null || !four.SafeSwitch || !four.LosePrimary(steam))throw new IOException("等待保存完成及另一位好友建立直连后再试");
+        four.manualPeers=true;
+        if(steam)ui.DetachLobby();
+    }
     internal static bool LeaveForInvite(){
-        if(!PeerMode || !four.meshSteam || !four.SafeSwitch)return false;
+        if(!PeerMode || !four.SafeSwitch)return false;
         EndFour();return true;
     }
 
@@ -37,7 +43,7 @@ namespace GalaxyCoop.Native {
         }
         private readonly RouteCard[] cards=new RouteCard[4];
         private readonly byte[,][] secrets=new byte[4,4][];
-        internal bool peersOnly,switching,meshSteam;
+        internal bool peersOnly,switching,meshSteam,manualPeers;
         private ulong steamSelf;
         internal ulong steamScope;
         private Task<byte[]> primaryProbe;
@@ -114,20 +120,20 @@ namespace GalaxyCoop.Native {
             RememberFriends(true);
             for(int i=1;i<Size;i++)if(cards[i]!=null && !cards[i].Admitted)cards[i]=null;
             if(!cards.Any(c=>c!=null))return false;
-            meshSteam=steam;switching=true;
+            retryPrimaryAt=0;priorPrimary=instance;meshSteam=steam;switching=true;
             for(int i=0;i<Size;i++)links[i].Contact=-100;
-            Show("房主离线，等待本机保存完成后与好友直连");return true;
+            Show("正在切换至好友直连，等待本机保存完成");return true;
         }
         private void BeginPeers(){
             var saved=(RouteCard[])cards.Clone();
-            bool steam=meshSteam;var prior=hub;
+            bool steam=meshSteam,manual=manualPeers;var prior=hub;
             Connect();hub=prior;CancelAuto();linkSaved=true;
-            Array.Copy(saved,cards,4);meshSteam=steam;peersOnly=true;
+            Array.Copy(saved,cards,4);meshSteam=steam;peersOnly=true;manualPeers=manual;
             if(!steam)for(int i=me+1;i<Size;i++)if(cards[i]!=null){
-                try{cards[i].Listener=new RoomServer(IPAddress.Any,cards[i].Secret,PairProtocol.MaxPacket,PeerPort(me,i)){ReplyWaitMs=45000};}
+                try{cards[i].Listener=new RoomServer(IPAddress.Any,cards[i].Secret,PairProtocol.MaxPacket,PeerPort(me,i),15000){ReplyWaitMs=45000};}
                 catch(SocketException e){cards[i]=null;fourIssue="好友直连端口不可用 "+PeerPort(me,i)+" · "+e.SocketErrorCode;Show(fourIssue);}
             }
-            Show("房主离线，好友直连中。公共资源重连后结算");
+            Show("正在连接原房间好友。公共资源重连后结算");
             Debug.Log("[Galaxy Peers] activated P"+(me+1));
         }
         private void ClosePeers(){
@@ -137,7 +143,7 @@ namespace GalaxyCoop.Native {
                 if(c.Flight!=null)ObservePeer(c.Flight);
             }
             if(primaryProbe!=null)ObservePeer(primaryProbe);
-            primaryProbe=null;primaryProbeAt=0;peersOnly=switching=meshSteam=returning=false;
+            manualPeers=false;primaryProbe=null;primaryProbeAt=0;peersOnly=switching=meshSteam=returning=false;
             Array.Clear(cards,0,4);Array.Clear(secrets,0,16);
             hub=Guid.Empty;writtenRoutes=null;saveRoutesAt=0;
         }
@@ -177,10 +183,12 @@ namespace GalaxyCoop.Native {
                 w.Write(p.Instance.ToByteArray());w.Write(serial);
                 WriteNickname(w);WritePlan(w,i);w.Write(confirmed[i]);
                 WriteMail(w,lanes[i].SendLane());
-                WriteFrame(w,p);return s.ToArray();
+                WriteFrame(w,p);PeerOut+=s.Length;return s.ToArray();
             }
         }
+        internal long PeerIn,PeerOut;
         private void ReadDirect(int i,byte[] data,bool request){
+            PeerIn+=data.Length;
             using(var r=new BinaryReader(new MemoryStream(data,false))){
                 if(r.ReadInt32()!=PeerMagic || r.ReadUInt64()!=PairProtocol.Profile || r.ReadByte()!=packs ||
                     new Guid(r.ReadBytes(16))!=room || r.ReadString()!=Branch || new Guid(r.ReadBytes(16))!=Epoch ||
@@ -224,10 +232,11 @@ namespace GalaxyCoop.Native {
         private void PeerTick(){
             float now=Time.realtimeSinceStartup;
             if(meshSteam){
-                if(!SteamLobby.Instance.PeerAvailable || SteamLobby.Instance.SelfId!=steamSelf)
+                if(!SteamLobby.Instance.PeerAvailable){Later();EndFour();return;}
+                if(SteamLobby.Instance.SelfId!=steamSelf)
                     throw new IOException("好友直连中断，请核对 Steam 登录状态");
                 SteamLobby.Instance.ReceiveDirect();
-            }else CheckReturn(now);
+            }else if(!manualPeers)CheckReturn(now);
             if(!peersOnly || returning)return;
             for(int i=1;i<Size;i++){
                 var c=cards[i];if(i==me || c==null || float.IsPositiveInfinity(c.Next))continue;
@@ -257,7 +266,7 @@ namespace GalaxyCoop.Native {
                 }
                 byte[] packet=PeerPacket(i,checked(links[i].Sequence+1));
                 if(meshSteam){
-                    c.SteamWait=new TaskCompletionSource<byte[]>();c.Flight=c.SteamWait.Task;c.Deadline=now+20;
+                    c.SteamWait=new TaskCompletionSource<byte[]>();c.Flight=c.SteamWait.Task;c.Deadline=now+45;
                     try{c.Serial=SteamLobby.Instance.PeerRequest(c.Steam,packet);}
                     catch(IOException){c.SteamWait.TrySetCanceled();}
                 }else{

@@ -12,7 +12,7 @@ namespace GalaxyCoop.Native {
             return replica.FourSeat<peerSeat?a+"/"+b:b+"/"+a;
         }
         internal string PairProof(){
-            if(durable==null || broken || fault!=null || writing!=null || waiting!=null || pendingReply!=null ||
+            if(Diverged || durable==null || broken || fault!=null || writing!=null || waiting!=null || pendingReply!=null ||
                savedOffer!=null || departures.Count!=0 || move!=null || mineInbox!=null || skyInbox!=null ||
                (publicLane && (sky==null || mining==null || mining.State==Requested || Backlog!=null && Backlog.Length>0)))return null;
             string stamp=Bilateral(durable);
@@ -52,6 +52,10 @@ namespace GalaxyCoop.Native {
         }
         internal void Remember(string file,string kind="安全",bool managed=false){
             try{
+                if(lanes.Any(l=>l!=null && l.Diverged)){
+                    if(managed)throw new IOException("交割记录不同，请使用原版保存保留本地进度");
+                    return;
+                }
                 if(file==null || committing!=null || Applying || retiring>=0 || clashes.Count!=0 || ownershipPending)return;
                 string stamp=Watermarks();
                 var dest=managed?file:NewLocalSave();
@@ -68,6 +72,7 @@ namespace GalaxyCoop.Native {
             }catch(Exception e){Debug.LogWarning("[Galaxy Four] history "+e);if(managed)throw;Show("安全档副本创建失败，原版档已保留 "+e.Message);}
         }
         internal List<string> Usable(){
+            if(lanes.Any(l=>l!=null && l.Diverged))return LocalCandidates(true);
             var folder=FourDirectory();var result=LocalCandidates(false);
             if(!Directory.Exists(folder) || result.Count>=5)return result;
             string stamp=Watermarks();
@@ -86,9 +91,10 @@ namespace GalaxyCoop.Native {
         }
     }
     internal static string FourTitle(string file){return four.Present(file);}
+    internal static string RollbackNotice {get{return four==null?null:four.CheckNote;}}
     internal static string StorageSummary(){return four.Space();}
     internal static string StoreHint {get{return four.LocalBlocked?"交割记录落后，优先读取第一份存档。无匹配时请全员共同恢复。":
-        four.AllPresent?"仅列出最近五份匹配进度。旧档在交割结清后自动清理。":"离线保护中。等全员重连且交割结清后再清理旧档。";}}
+        four.AllPresent?"可单独回档。保留已结算的交割，好友重连后更新只读副本。":"离线保护中。等全员重连且交割结清后再清理旧档。";}}
     internal static string HistoryLocation {get{return FourDirectory();}}
     internal static List<string> FourFiles(bool create){
         if(!create && four!=null && four.LocalBlocked && !FourActive)return four.LocalCandidates(true);
@@ -112,7 +118,7 @@ namespace GalaxyCoop.Native {
             if(NativeMod.FourHost){
                 if(Hit(new Rect(16,152,249,35),NativeMod.AskingGroup?"取消共同存档":"共同存档",tile,mint))NativeMod.FourGroup(true);
                 if(Hit(new Rect(274,152,252,35),"共同回档",tile,mint))NativeMod.FourGroup(false);
-            }else if(!NativeMod.FourActive && !working && !HasLobby){
+            }else if((!NativeMod.FourActive || NativeMod.PeerMode) && !working && !HasLobby){
                 if(Hit(new Rect(16,152,510,36),NativeMod.RetryCaption,mint,ink)){
                     try{fourError="";NativeMod.RetryFour(this);if(working || HasLobby){fourLink=true;fourHistoryPage=false;}}
                     catch(Exception ex){historyError=ex.GetBaseException().Message;}
@@ -138,8 +144,8 @@ namespace GalaxyCoop.Native {
                 }
             }
         }catch(Exception e){historyError=e.GetBaseException().Message;safeList=new List<string>();}
-        Text(new Rect(22,410,500,34),NativeMod.FourActive?"原版保存兼容。共同存档需全员在线并暂停，读档前请离房。":"离线可用原版保存。「备份我的进度」另存一份本地安全档。",light,14);
-        Text(new Rect(22,439,500,48),historyError??(NativeMod.GroupNotice??(storeInfo??NativeMod.StoreHint)),historyError==null?muted:amber,13);
+        Text(new Rect(22,410,500,34),NativeMod.FourActive?"离房后可单独读档。交割记录不同会提示，双方各自保留进度。":"离线可用原版保存。「备份我的进度」另存一份本地安全档。",light,14);
+        Text(new Rect(22,439,500,48),historyError??(NativeMod.GroupNotice??(NativeMod.RollbackNotice??storeInfo??NativeMod.StoreHint)),historyError==null?muted:amber,13);
     }
  }
 }
