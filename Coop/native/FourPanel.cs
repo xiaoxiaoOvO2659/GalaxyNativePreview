@@ -30,6 +30,15 @@ namespace GalaxyCoop.Native
             if(KeyButton(new Rect(201,427,325,47),c.Requested?"正在重新核对…":"重新核对",!NativeMod.ClosingRoom && !c.Requested,true))
                 NativeMod.RecheckLocal();
         }
+        private static readonly string[] saveTabs={"订阅","存档","房间与改派","更多"};
+        private static string SaveMode(){
+            if(Game.Instance==null)return "主菜单";
+            if(NativeMod.FourSave){
+                var m=NativeMod.FourMarker;
+                return m==null || m.FourHomes==null?"多人存档 · 核对中":"多人存档 · "+m.FourHomes.Length+" 人";
+            }
+            return NativeMod.IsLocalPair?"双人存档 · 兼容模式":"单人存档";
+        }
         private void FourDashboard(){
             var m=NativeMod.FourMarker;
             if(m==null){LocalCheckPanel();return;}
@@ -41,7 +50,7 @@ namespace GalaxyCoop.Native
             int online=Enumerable.Range(0,m.FourHomes.Length).Count(i=>NativeMod.FourOnline(i));
             Text(new Rect(15,4,175,34),NativeMod.Player(m.FourSeat,9)+(host?" · 房主":" · 我"),light,14);
             Text(new Rect(363,4,124,34),active?"在线 "+online+" / "+m.FourHomes.Length:"本地离线",light,14,TextAnchor.MiddleRight);
-            string[] tabs={"订阅","存档","房间与改派","更多"};
+            var tabs=saveTabs;
             for(int i=0;i<tabs.Length;i++){
                 bool on=fourHistoryPage?i==1:showFourStories?i==3:i==(fourLink?2:0);
                 if(Page(new Rect(16+128*i,52,125,39),tabs[i],on)){

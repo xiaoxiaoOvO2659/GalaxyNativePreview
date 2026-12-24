@@ -19,12 +19,15 @@ namespace GalaxyCoop.Native {
     }
     private string CopyText(string name){return copyLabel==name && Time.realtimeSinceStartup<copyUntil?"已复制":name;}
     private void WindowTitle(string title){
-        Block(new Rect(0,0,542,504),rim);
-        Block(new Rect(2,2,538,500),ink);
+        Block(new Rect(0,0,542,534),rim);
+        Block(new Rect(2,2,538,530),ink);
         Block(new Rect(2,2,538,39),plum);
         Block(new Rect(3,3,536,1),new Color32(195,116,149,255));
         Block(new Rect(2,41,538,2),well);
         Text(new Rect(85,2,372,39),title,light,20,TextAnchor.MiddleCenter,true);
+        Block(new Rect(2,503,538,29),well);
+        Text(new Rect(16,503,222,29),"Galaxy Together  v"+PairProtocol.Release,light,14);
+        Text(new Rect(230,503,294,29),SaveMode(),mint,14,TextAnchor.MiddleRight);
         if(Hit(new Rect(500,6,31,30),"×",plum,light,22)){expanded=false;LeaveField();}
     }
     private bool Page(Rect r,string name,bool active){

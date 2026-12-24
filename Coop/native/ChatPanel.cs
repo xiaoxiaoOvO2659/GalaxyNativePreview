@@ -295,11 +295,11 @@ namespace GalaxyCoop.Native
                     dockPosition=new Vector2(Mathf.InverseLerp(10,right,p.x),Mathf.InverseLerp(268,bottom,p.y));
                     customDock=true;ev.Use();
                 }else if(dragDock && ev.rawType==EventType.MouseUp){dragDock=false;}
-                pane=new Rect((w-542)*.5f,(h-504)*.5f,542,504);
+                pane=new Rect((w-542)*.5f,(h-534)*.5f,542,534);
                 if(expanded && pane.Overlaps(new Rect(x,y,width,40)))y=pane.yMax+4;
             }else{
                 dragDock=false;x=Mathf.Clamp(w*.022f,6,w-302);y=h*.73f;
-                pane=new Rect(Mathf.Clamp(x,6,w-548),Mathf.Clamp(y-512,6,h-512),542,504);
+                pane=new Rect(Mathf.Clamp(x,6,w-548),Mathf.Clamp(y-542,6,h-542),542,534);
             }
             launcher=new Rect(x,y,width,40);
         }
@@ -402,7 +402,7 @@ namespace GalaxyCoop.Native
             try{
                 bool front=Game.Instance==null && room==null && !NativeMod.FourSave && !NativeMod.FourActive &&
                     !NativeMod.HasOpeningTcp && !NativeMod.PairConfigured && !HasLobby && !working && !recover;
-                WindowTitle(front?"联机游戏":NativeMod.FourActive || NativeMod.FourSave || steamFour?"多人联机":"联机游戏");
+                WindowTitle(front?"联机游戏":NativeMod.IsLocalPair || NativeMod.FourActive || NativeMod.FourSave || steamFour?"多人联机":"联机游戏");
                 if(diagnosticOpen){DiagnosticPanel();return;}
                 if(Checking && !steamFour){
                     Text(new Rect(21,100,496,50),status,light,16);CheckPanel();ExportButton();
@@ -428,6 +428,7 @@ namespace GalaxyCoop.Native
                     Bars(383,12,room);
                     Text(new Rect(407,4,88,34),room.Ping,light,14);
                 }
+                if(NativeMod.IsLocalPair){PairDashboard(room);return;}
                 int selected=records?1:authorityTab?2:0;
                 for(int i=0;i<3;i++){
                     if(Page(new Rect(16+i*171,56,167,36),i==0?"房间与订阅":i==1?"存档与恢复":"归属管理",selected==i)){
@@ -441,6 +442,37 @@ namespace GalaxyCoop.Native
             }finally{GUI.EndGroup();}
         }
 
+        private int pairPage;
+        private void PairDashboard(RoomChat room){
+            if(records)pairPage=1;
+            if(tcpForm!=0 || showFriends)pairPage=2;
+            for(int i=0;i<saveTabs.Length;i++){
+                if(Page(new Rect(16+128*i,52,125,39),saveTabs[i],i==pairPage)){
+                    LeaveField();ClearTcp();showFriends=false;records=i==1;pairPage=i;authorityTab=false;
+                }
+            }
+            if(pairPage==1){
+                if(NativeMod.CanReconnect && Hit(new Rect(16,5,158,32),"一键重连",mint,ink))ReconnectButton();
+                NativeMod.DrawRecords(new Rect(5,-14,532,510));return;
+            }
+            if(pairPage==3){
+                var marker=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+                if(marker!=null && marker.PrintConfigured)PrintRuleRow(marker,room!=null && room.Host,103);
+                else Caption(new Rect(24,103,490,38),"当前存档沿用原有打印周期");
+                Band(154,"公共剧情","个人成就和奖励独立");
+                int h=NativeMod.StoryHeight();
+                if(h>0){
+                    storyScroll=GUI.BeginScrollView(new Rect(16,200,510,225),storyScroll,new Rect(0,0,482,h+3));
+                    NativeMod.DrawStories(new Rect(0,-184,482,h));GUI.EndScrollView();
+                }else Text(new Rect(28,210,480,50),"暂无公共剧情",muted,16,TextAnchor.MiddleCenter);
+                ExportButton();return;
+            }
+            if(pairPage==2 && authorityTab && room!=null){
+                if(!NativeMod.SaveInvitation && Hit(new Rect(16,5,150,32),"返回房间",tile,light))authorityTab=false;
+                NativeMod.DrawAuthority();return;
+            }
+            DrawRoom(room);
+        }
         private void DrawRoom(RoomChat room){
             if(NativeMod.FourActive || steamFour){FourPanel();return;}
             float now=Time.realtimeSinceStartup;
@@ -455,11 +487,24 @@ namespace GalaxyCoop.Native
                 details="暂存物资在核算前不能卸货或使用";
             Text(new Rect(28,147,486,30),details,muted,14);
             string desc=room==null?"游戏 766861  ·  原版双星  ·  "+NativeMod.ContentLabel:
-                room.Matching?"请在「存档与恢复」确认共同回档":room.Moving?"双方请保持暂停  ·  在「归属管理」查看传输进度":room.PadNotice!=null?room.PadNotice:
+                room.Matching?"请在「存档与恢复」确认共同回档":room.Moving?"双方请保持暂停  ·  在「房间与改派」查看传输进度":room.PadNotice!=null?room.PadNotice:
                 NativeMod.CheckingSafety?"正在核对双方安全档与交割记录…":
                 !room.Ready?"等待对方响应":room.Busy?"正在接收或应用星球数据":"星球同步空闲  ·  Enter 打开聊天";
             if(pickup!=null && (room==null || (!room.Matching && !room.Moving && room.PadNotice==null)))desc=pickup;
             Text(new Rect(28,178,486,28),desc,pickup!=null?amber:room==null?muted:SignalColor(room),14);
+            if(NativeMod.IsLocalPair && pairPage==0){
+                Band(226,"星球订阅",room==null?"尚未连接":"双人存档");
+                if(room!=null){
+                    Block(new Rect(16,272,510,98),tile);
+                    NativeMod.SubscriptionGui(new Rect(19,182,510,94));
+                    Caption(new Rect(24,386,492,62),"按本地时间或周期刷新好友星球，也可切换为仅手动订阅。");
+                }else{
+                    Caption(new Rect(28,281,480,57),"双方载入各自的配对档后重连。原存档可直接续玩，无需升级。");
+                    if(NativeMod.CanReconnect && Hit(new Rect(16,351,250,42),"一键重连",mint,ink))ReconnectButton();
+                    if(Hit(new Rect(276,351,250,42),"房间与改派",tile,light))pairPage=2;
+                }
+                return;
+            }
             var invitation=NativeMod.Invitation;
             if(invitation!=null){DrawInvite(invitation);return;}
             if(tcpForm!=0){DrawTcpForm();return;}
@@ -507,6 +552,11 @@ namespace GalaxyCoop.Native
             }
             if(room==null && NativeMod.HasSoloSelection){
                 NativeMod.ShowSoloSelection(this);return;
+            }
+            if(room!=null && NativeMod.IsLocalPair){
+                Band(277,"归属管理",room.Host?"房主":"好友");
+                if(Hit(new Rect(16,327,510,40),room.Host?"改派星球与太空舱":"查看星球与太空舱归属",tile,light))authorityTab=true;
+                Caption(new Rect(20,377,500,56),"改派前请双方暂停游戏，交接完成后再继续。");return;
             }
             if(room!=null){
                 Block(new Rect(16,272,510,98),tile);
