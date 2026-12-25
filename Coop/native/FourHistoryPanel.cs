@@ -124,7 +124,7 @@ namespace GalaxyCoop.Native {
     internal static void ResumeFile(string file){
         if(FourActive || !BrowseLocal(false).Contains(file) || !four.VerifyLocal(file))
             throw new IOException("存档校验失败或状态已变化，请刷新并选择其他存档");
-        LoadingOverlay.Load(()=>LoadScreen.DoLoad(file));
+        LoadingOverlay.Load(()=>{historyLoad349=true;try{LoadScreen.DoLoad(file);}finally{historyLoad349=false;}});
     }
  }
  public sealed partial class SteamLobby {

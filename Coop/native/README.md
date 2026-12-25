@@ -1,4 +1,25 @@
-# Galaxy Together · 0.3.48
+# Galaxy Together · 0.3.51
+
+## V0.3.51 氧气、食物与复制人通知 / Oxygen, food and duplicant alerts
+
+- 订阅星球的个人诊断不触发本方警报，保留陨石诊断及公共事件。电路及自动化过载按实际线缆位置过滤。
+- 氧气日报从本次加载起过滤远端生产和呼吸记录，保留历史日报。制氧设施、食品生产、卫生及医疗检查排除好友设施。观看好友星球时，冷藏检查使用本方有复制人的星球。
+- Suppress personal diagnostics on subscribed worlds and keep meteor and shared event alerts. Trace circuit overloads to the affected wire. Exclude peer oxygen sources and breathing from new report entries. Tutorial checks use local facilities and a populated local world when inspecting a teammate's planet. Existing reports are unchanged.
+
+## V0.3.50 星球通知隔离 / Local colony alerts
+
+- 通知栏按星球归属显示建筑缺料等原版对象提醒。切到好友星球时继续显示自己负责的星球通知。相同标题只统计本方来源。改派后重新核对仍有效的通知。
+- 保留建筑状态图标、公共消息和联机提醒。缺少可定位来源的全局汇总仍由原版显示。
+- Filter world-specific alerts before the game groups them by title. Viewing a teammate’s planet does not switch your alerts. Recheck active alerts after ownership changes. Status icons, shared messages, multiplayer prompts and notices without a known world source remain available.
+
+## V0.3.49 部分在线改派与交割恢复 / Transfers and recovery with absent players
+
+- 改派星球或在轨火箭时，房主、移交者和接收者需在线并暂停。其余人可以离线或继续本地游戏。接收火箭仍需空闲平台。完成后刷新订阅和重连记录。请所有玩家一起更新，尤其是改派含暂存货物的星球时。
+- 目标星球的暂存和搁置货物随改派转移。原始数据、交割编号、来源和处理状态保留。打开「更多」管理搁置货物。重试只处理这一笔，继续转入自动还原，搁置保留原状。继续和删除均需二次确认，删除仅丢弃该笔纯货物。处理后请保存。
+- 若原版交割档已写完、回执尚未发出，从原来载入的同一份存档进入时自动核对可恢复的交割档。通过模组历史页明确选择的回档优先。无完整存档时不凭临时文件生成实体或签收，重连后由双方已保存的交割记录续传。磁盘持续不可写或世界写入中断时，请先排除存储问题，保留各自存档和 GalaxyFreight 目录。
+- The host, sender and recipient pause to reassign a world or orbiting rocket. Other seats can be offline or keep playing locally. Rockets still need a spare pad. Subscriptions and reconnection records refresh after completion. Update all players together.
+- Held and unresolved cargo follows its destination world, including raw bytes, original ticket and status. Under More, Retry attempts one shipment, Continue enables automatic restoration, Hold leaves it queued and Delete discards that cargo only. Continue and Delete require confirmation. Save after making changes.
+- If a transfer save was flushed before a crash, loading the exact original file checks for a matching recovery checkpoint. Explicit history selections take precedence. A pending file alone never creates objects or confirms delivery. Reconnect to resume from durable records. Keep the saves and GalaxyFreight folder if storage or world writes fail.
 
 ## V0.3.48 订阅、扩展内容和本席回档 / Subscriptions, content and local saves
 

@@ -32,6 +32,11 @@ namespace GalaxyCoop.Native
             if(PendingGoodsCount==0)return new string[0];
             return four.Mark.DeferredGoods.Keys.Where(k=>k!=null && k.Contains("/hold/")).OrderBy(k=>k).ToArray();
         }
+        internal static bool RetryStoredOne(string key){
+            if(four==null || !four.SafeSwitch || !HeldGoods().Contains(key))return false;
+            try{four.Codec.Materialize(key);return true;}
+            catch(Exception e){PairRoom.ViewWarning("held "+key,e);Show(LocaleGT.T("暂时无法还原，货物仍在搁置列表"));return false;}
+        }
         internal static bool ReleaseGoods(string key,bool delete){
             if(four==null || !four.SafeSwitch || !HeldGoods().Contains(key))return false;
             var d=four.Mark.DeferredGoods;
@@ -266,7 +271,13 @@ namespace GalaxyCoop.Native
             }
             internal string PendingLane {get{var p=Held;return p==null?null:p.PausedReason;}}
             internal bool CanRetry {get{return SafeSwitch && Held!=null && Held.RetryAllowed;}}
-            internal void RetryPending(){if(CanRetry)Held.ResumeHeld();}
+            internal void RetryPending(){
+                var lane=Held;
+                if(lane==null || !SafeSwitch)return;
+                int i=Array.IndexOf(lanes,lane);
+                if(i>=0 && repairNotice[i]!=null && lane.decisionId==repairNotice[i])repairAfter[i]=0;
+                if(lane.RetryAllowed)lane.ResumeHeld();
+            }
         }
         private sealed partial class PairRoom {
             private string pausedError;
@@ -338,12 +349,27 @@ namespace GalaxyCoop.Native
                     (!peersOnly || (cards[i]!=null && cards[i].RemoteReady)) && !ownershipPending && change==null && !recovering && !blocked;}
             // At most one writer owns a native save. Other links retain their
             // own acknowledgements and manifests while this save completes.
+            private readonly float[] repairAfter=new float[4];
+            private readonly string[] repairNotice=new string[4];
             private bool TradeTick(){
                 if(committing!=null)return true;
                 for(int n=0;n<Size;n++){
                     int i=tradeCursor++%Size;
                     if(i==me)continue;
-                    if(lanes[i].RepairLane())return true;
+                    if(Time.realtimeSinceStartup<repairAfter[i])continue;
+                    try{
+                        if(lanes[i].RepairLane()){
+                            lanes[i].EndRepairNotice(repairNotice[i]);repairNotice[i]=null;
+                            return true;
+                        }
+                    }catch(Exception e){
+                        if(committing!=null || lanes[i].InWrite || (!(e is IOException) && !(e is UnauthorizedAccessException)))throw;
+                        repairAfter[i]=Time.realtimeSinceStartup+10;
+                        if(lanes[i].PausedReason==null){
+                            lanes[i].PauseInvalidTransfer(e);repairNotice[i]=lanes[i].decisionId;
+                        }
+                        continue;
+                    }
                     if(!lanes[i].TradeReady)continue;
                     try{lanes[i].CommitTick();}
                     catch(Exception ex){
@@ -358,6 +384,10 @@ namespace GalaxyCoop.Native
 
         private sealed partial class PairRoom
         {
+            internal void EndRepairNotice(string id){
+                if(id==null || id!=decisionId || pausedError!=fault || rejectedFrame!=null || reviewId!=Guid.Empty)return;
+                decisionId=pausedError=fault=null;
+            }
             internal void PauseInvalidTransfer(Exception error){
                 decisionId=Guid.NewGuid().ToString("N");rejectedFrame=null;
                 pausedError=fault="交割暂停 · "+error.GetBaseException().Message;
@@ -444,7 +474,7 @@ namespace GalaxyCoop.Native
                     writing=durable;
                     try{StageBook();}finally{writing=null;}
                 }
-                var ticket=Guid.NewGuid();
+                var ticket=stagedTicket==Guid.Empty?Guid.NewGuid():stagedTicket;
                 var path=SaveTransfer("Four-P"+(peerSeat+1),ticket);
                 var sha=NativeMod.Digest(path);
                 head=LaneStamp();
@@ -454,6 +484,11 @@ namespace GalaxyCoop.Native
                 }
                 else if(File.Exists(journal))File.Delete(journal);
                 needProof=false;
+                if(stagedTicket!=Guid.Empty){
+                    string intent=journal+"."+stagedTicket.ToString("N")+".pending";
+                    try{File.Delete(intent+".ready");File.Delete(intent);stagedTicket=Guid.Empty;}
+                    catch(IOException e){Debug.LogWarning("[Galaxy Persistence] retained marker "+e.Message);}
+                }
                 if(settle){
                     awaitEcho=replica.FourSeat<peerSeat;
                     if(!awaitEcho)proposal=Guid.Empty;
@@ -501,6 +536,30 @@ namespace GalaxyCoop.Native
                     return r.ReadBytes((int)(r.BaseStream.Length-r.BaseStream.Position));
                 }
             }
+            private Guid stagedTicket;
+            private bool PendingBookMatches(int other){
+                byte[] book;
+                if(!replica.FourBooks.TryGetValue(other,out book) || book==null)return false;
+                try{
+                    var dir=Path.GetDirectoryName(journal);
+                    if(!Directory.Exists(dir))return false;
+                    foreach(string file in Directory.EnumerateFiles(dir,Path.GetFileName(journal)+".*.pending")){
+                        try{
+                            if(!PlainPath(file))continue;
+                            using(var r=new BinaryReader(File.OpenRead(file))){
+                                var id=new Guid(r.ReadBytes(16));r.ReadBoolean();
+                                if(id==Guid.Empty || file!=journal+"."+id.ToString("N")+".pending" ||
+                                    r.ReadInt32()!=book.Length || !r.ReadBytes(book.Length).SequenceEqual(book))continue;
+                                stagedTicket=id;
+                                Debug.Log("[Galaxy Persistence] resume staged ledger "+id);
+                                Show(LocaleGT.T("已找到未完成交割，正在核对并续传"));
+                                return true;
+                            }
+                        }catch(Exception e){Debug.LogWarning("[Galaxy Persistence] skipped intent "+e.Message);}
+                    }
+                }catch(Exception e){Debug.LogWarning("[Galaxy Persistence] scan "+e.Message);}
+                return false;
+            }
             private void BindLane(int other,FourSession session){
                 peerSeat=other;
                 binding.Binding=Guid.Parse(replica.FourId);
@@ -512,7 +571,9 @@ namespace GalaxyCoop.Native
                 string expected;
                 try{expected=ReadHead(out previousFile);}
                 catch(InvalidDataException){expected="";needProof=true;Show("本地凭据无法读取，按所选存档重新核对");}
-                if(expected!="" && expected!=LaneStamp()){
+                // Never replace a freshly loaded, interrupted book with an older receipt.
+                bool interrupted=PendingBookMatches(other);
+                if(!interrupted && expected!="" && expected!=LaneStamp()){
                     var book=session.ConfirmedBook(other,expected);
                     byte[] old;
                     if(book!=null && (!publicLane || (replica.FourBooks.TryGetValue(other,out old) &&
@@ -543,7 +604,7 @@ namespace GalaxyCoop.Native
                     }else CheckParcel(durable.Cargo,false);
                 }
                 head=LaneStamp();
-                if(expected!=head){needProof=true;Show("交割凭据缺失或回档，按本地进度核对");}
+                if(interrupted || expected!=head){needProof=true;Show("交割凭据缺失或回档，按本地进度核对");}
                 ResumeDepartures();
             }
             private void StageBook(){

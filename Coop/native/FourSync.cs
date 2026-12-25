@@ -370,22 +370,23 @@ namespace GalaxyCoop.Native
                         if(recovering || waitingMatch || rescue){AnswerMatch(i,r,w,rescue);return s.ToArray();}
                         bool branchDiff=r.ReadString()!=Branch;
                         bool rulersMatch=true;
-                        foreach(int ruler in Mark.FourRulers){
-                            int other=r.ReadInt32();
+                        for(int home=0;home<Mark.FourRulers.Length;home++){
+                            int ruler=Mark.FourRulers[home],other=r.ReadInt32();
+                            // The coordinator can save its ownership map before either endpoint.
+                            if(change!=null && change.World>=0 && Mark.FourHomes[home]==change.World &&
+                               (ruler==change.From || ruler==change.To) && (other==change.From || other==change.To))continue;
                             if(other==ruler)continue;
                             if(other<0 || other>=Size || other==i || ruler==i)rulersMatch=false;
                             branchDiff=true;
                         }
-                        if(change!=null && change.World>=0 && (change.Members&(1<<i))==0){
-                            w.Write((byte)2);w.Write("房间已变化，请重新连接");return s.ToArray();
-                        }
-                        if(change!=null && branchDiff)throw new IOException("改派中发现存档分支不同");
+                        bool excluded=change!=null && (change.Members&(1<<i))==0;
+                        if(change!=null && !excluded && branchDiff)throw new IOException("改派中发现存档分支不同");
                         bool moving=r.ReadBoolean();
                         if(moving){
-                            if(change==null)throw new IOException("改派已结束，请核对全员存档");
+                            if(change==null)throw new IOException("改派已结束，请核对参与者存档");
                             ReadVote(r,i);
-                        }else if(new Guid(r.ReadBytes(16))!=(change==null?Epoch:change.Before)){
-                            if(change!=null)throw new IOException("改派过程中归属不一致");
+                        }else if(new Guid(r.ReadBytes(16))!=(change==null || change.Phase==5 && change.Votes[i]==5?Epoch:change.Before)){
+                            if(change!=null && !excluded)throw new IOException("改派过程中归属不一致");
                             branchDiff=true;
                         }
                         if(!moving){
@@ -398,13 +399,13 @@ namespace GalaxyCoop.Native
                                 }
                                 Block(Player(i)+" 实际星球所有者不同");AnswerMatch(i,r,w,false);return s.ToArray();
                             }
-                            if(branchDiff)NotifyAll(Player(i)+" 的存档分支不同，沿用各自本地星球，按房主统一分支编号");
+                            if(branchDiff && !excluded)NotifyAll(Player(i)+" 的归属版本或分支不同，正在同步房主记录，保留各自本地星球");
                         }
                         // The poll preceding a snapshot may already have advanced fragment offsets
                         // and used relay credit. Consume it and return normal credit before freezing.
-                        bool excluded=change!=null && change.World==-2 && (change.Members&(1<<i))==0;
+                        if(excluded && change.World>=-1)branchDiff=false;
                         bool arm=!excluded && change!=null && change.World==-2 && change.Phase==1 && !moving;
-                        if(!excluded && change!=null && !arm && !(change.World==-2 && change.Phase==5 && change.Votes[i]==5 && !moving)){
+                        if(!excluded && change!=null && !arm && !(change.Phase==5 && change.Votes[i]==5 && !moving)){
                             w.Write((byte)3);w.Write(serial);WriteOrder(w,i);
                             return s.ToArray();
                         }
@@ -471,7 +472,7 @@ namespace GalaxyCoop.Native
                         Mark.FourRulers=rulers;
                         Mark.Authority=hostEpoch==Guid.Empty?null:hostEpoch.ToString();
                         Mark.FourSeen=new string[4];linkSaved=false;Refresh();
-                        Show("已按房主统一分支编号，本地星球与库存保留");
+                        Show("已同步房主的归属与分支记录，本地星球与库存保留");
                     }
                     HostIn+=data.Length;ReadPlan(r,0);bool standardPrinting=r.ReadBoolean();
                     byte order=r.ReadByte();
@@ -512,7 +513,8 @@ namespace GalaxyCoop.Native
                 decodingSeat=-1;decodingPipe=null;
             }
             internal void Tick(){
-                SaveLink();RememberFriends(false);WarpTick();ServiceStorage();
+                if(change==null){SaveLink();RememberFriends(false);}
+                WarpTick();ServiceStorage();
                 DrawPortraits();
                 if(damaged)return;
                 if(recovering || blocked && !waitingMatch){

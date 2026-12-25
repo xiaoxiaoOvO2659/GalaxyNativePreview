@@ -110,7 +110,15 @@ namespace GalaxyCoop.Native {
                     if(direct)return false; // Old authenticated socket drained after a new primary session.
                     throw new InvalidDataException("中转消息的房间或席位不符");
                 }
-                if(new Guid(r.ReadBytes(16))!=Epoch)throw new InvalidDataException("好友归属版本不同，请等待房主核对");
+                if(new Guid(r.ReadBytes(16))!=Epoch){
+                    // During an ownership change peers see the new epoch on different polls.
+                    // Leave sequence and acknowledgements untouched until both agree.
+                    if(Time.realtimeSinceStartup>=h.WarnAfter){
+                        h.WarnAfter=Time.realtimeSinceStartup+10;
+                        Show(Player(i)+" · "+LocaleGT.T("好友归属版本不同，请等待房主核对"));
+                    }
+                    return false;
+                }
                 int serial=r.ReadInt32(),ack=r.ReadInt32();
                 if(serial<=0 || serial>h.Received+1 || ack<0 || ack>h.Sent)throw new InvalidDataException("好友传输次序异常");
                 if(ack==h.Sent && h.Pending!=null){

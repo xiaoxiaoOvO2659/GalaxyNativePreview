@@ -696,6 +696,8 @@ namespace GalaxyCoop.Native
                 stamp=FlightStamp();
                 string temp=journal+".tmp";
                 fileHash=NativeMod.Digest(path);
+                if(fourLane && (inbound || writing.Sent!=durable.Sent))
+                    FourSession.StageResume(binding.Local,peerSeat,id,head,stamp,path,fileHash);
                 if(fourLane)four.CaptureTransfer(path,fileHash,peerSeat,id,skyWrite!=null?"公共事件":mineWrite!=null?"资源结算":savingKnowledge?"知识交接":inbound?"到站":"离站");
                 File.WriteAllLines(temp,new[]{stamp,path,id.ToString(),fileHash});
                 using(var f=new FileStream(temp,FileMode.Open,FileAccess.ReadWrite,FileShare.None))f.Flush(true);
@@ -713,7 +715,10 @@ namespace GalaxyCoop.Native
                     return;
                 }
                 pendingPersist=false;persistPath=null;
-                if(fourLane)try{File.Delete(journal+"."+id.ToString("N")+".pending");}
+                if(fourLane)try{
+                    string intent=journal+"."+id.ToString("N")+".pending";
+                    File.Delete(intent+".ready");File.Delete(intent);
+                }
                 catch(Exception ex){Debug.LogWarning("[Galaxy Persistence] retained intent "+ex.Message);}
                 if(!fourLane)try{StoreHistory(binding,path,stamp,id,"交割",fileHash);}catch(Exception e){HistoryWarning(e);}
                 refreshTrial=0;

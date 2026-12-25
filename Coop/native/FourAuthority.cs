@@ -15,6 +15,7 @@ namespace GalaxyCoop.Native {
         internal int Members;
         internal readonly int[] Votes=new int[4];
         internal byte[] Data,Hash;
+        internal readonly Dictionary<string,byte[]> Stored=new Dictionary<string,byte[]>();
         internal bool Modified,Finished,Started;
         internal float Last,CloseAfter,Retired;
         internal byte[] SourceOffer,TargetOffer;
@@ -76,14 +77,60 @@ namespace GalaxyCoop.Native {
             if(captureIndex!=null){captureIndex.Dispose();captureIndex=null;}
             bases.Clear();cacheBytes=0;
         }
+        // Keep held rows outside the native scene. Route, transaction UUID and bytes
+        // travel inside the same checked assignment as the destination world.
+        private const int StoredMagic=0x39475444;
+        private void CollectStored(Assignment a){
+            if(a.World<0 || replica.DeferredGoods==null)return;
+            foreach(var e in replica.DeferredGoods){
+                if(e.Value==null || e.Value.Length<8 || BitConverter.ToInt32(e.Value,4)!=a.World)continue;
+                ValidateStored(a,e.Key,e.Value);
+                a.Stored.Add(e.Key,e.Value);
+            }
+        }
+        private static void ValidateStored(Assignment a,string key,byte[] row){
+            var f=key.Split('/');
+            Guid ticket;int peer,index;
+            if(f.Length!=5 || f[0]!=a.From.ToString() || !int.TryParse(f[1],out peer) || peer<0 || peer>=4 ||
+               !Guid.TryParseExact(f[2],"N",out ticket) || ticket==Guid.Empty ||
+               (f[3]!="hold" && (!int.TryParse(f[3],out index) || index<0)) ||
+               row==null || row.Length<12 || BitConverter.ToInt32(row,4)!=a.World || Stamp(row)!=f[4])
+                throw new InvalidDataException("Deferred assignment row mismatch");
+        }
+        private byte[] UnwrapStored(Assignment a){
+            if(a.World<0 || a.Data.Length<4 || BitConverter.ToInt32(a.Data,0)!=StoredMagic)return a.Data;
+            using(var r=new BinaryReader(new MemoryStream(a.Data,false))){
+                r.ReadInt32();int n=r.ReadInt32();
+                if(n<=0 || n>a.Data.Length/12)throw new InvalidDataException("Deferred assignment count");
+                for(int i=0;i<n;i++){
+                    string key=r.ReadString();var row=GetBytes(r,OwnerStream.PackedLimit);
+                    ValidateStored(a,key,row);
+                    string next=a.To+key.Substring(key.IndexOf('/'));
+                    if(replica.DeferredGoods!=null && replica.DeferredGoods.ContainsKey(next))
+                        throw new InvalidDataException("Deferred assignment conflict");
+                    a.Stored.Add(next,row);
+                }
+                var body=GetBytes(r,OwnerStream.PackedLimit);
+                if(body==null || r.BaseStream.Position!=a.Data.Length)throw new InvalidDataException("Deferred assignment payload");
+                return body;
+            }
+        }
         internal byte[] TakeOwner(Assignment a){
+            CollectStored(a);
             var frame=AssignmentOffer(a.Id);
             var result=ExportOwner();
             if(assignCrew)a.SourceOffer=frame;
-            return result;
+            if(a.Stored.Count==0)return result;
+            using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
+                w.Write(StoredMagic);w.Write(a.Stored.Count);
+                foreach(var e in a.Stored){w.Write(e.Key);PutBytes(w,e.Value);}
+                PutBytes(w,result);
+                if(s.Length>OwnerStream.PackedLimit)throw new IOException("Assignment with stored goods too large");
+                return s.ToArray();
+            }
         }
         internal bool RestoreOwner(Assignment a){
-            if(!move.Importing){move.Body=a.Data;move.Importing=true;ImportOwner();return false;}
+            if(!move.Importing){move.Body=UnwrapStored(a);move.Importing=true;ImportOwner();return false;}
             if(staged!=null){TickScene();return false;}
             if(!FinishOwner())return false;
             return true;
@@ -132,8 +179,8 @@ namespace GalaxyCoop.Native {
                 ui.Caption(new Rect(21,124,493,118),Player(change.From,8)+" → "+Player(change.To,8)+"    "+(change.World>=0?"W"+change.World:"在轨太空舱")+
                     "\n"+new[]{"","正在核对参与者存档","离站存档与发送","正在恢复人员和库存","确认参与者归属","完成"}[change.Phase]+"\n请保持暂停，等待参与者完成。",0,16);return;
             }
-            ui.Caption(new Rect(22,99,496,69),assignInfo??"星球改派需房主和收发双方暂停，火箭改派仍需全员暂停。先选接收人，再选星球或火箭。人员和物资一同移交。",0,14);
-            if(me!=0 || !FourActive){ui.Caption(new Rect(21,204,495,60),"由房主发起改派。完成后请读取新档并重连。",0,15);return;}
+            ui.Caption(new Rect(22,99,496,69),assignInfo??"星球和火箭改派只需房主及交接双方在线并暂停。先选接收人，再选星球或火箭。人员和物资一同移交。",0,14);
+            if(me!=0 || !FourActive){ui.Caption(new Rect(21,204,495,60),"由房主发起改派，完成后自动刷新订阅。",0,15);return;}
             ui.Caption(new Rect(22,178,95,33),"接收人",0,15);
             for(int i=0;i<Size;i++)if(ui.KeyButton(new Rect(121+i*99,178,96,33),Player(i,6),true,chosen==i)){chosen=i;confirmKey=null;}
             if(Size<4 && ui.KeyButton(new Rect(121+Size*99,178,96,33),"+ 新玩家",true,chosen==Size)){chosen=Size;confirmKey=null;assignInfo="仅可分配房主有复制人的附属星球。完成后请全员读入增员档，并将新席位文件发给好友。";}
@@ -159,16 +206,25 @@ namespace GalaxyCoop.Native {
             }
             return true;
         }
+        private bool AssignmentReady(Assignment a){
+            if(instance==Guid.Empty || Applying || ownershipPending || clashes.Count!=0 || committing!=null || damaged)return false;
+            for(int i=0;i<Size;i++)if(i!=me){
+                if((a.Members&(1<<i))!=0){
+                    if(!Online(i) || !confirmed[i] || (change==null && !lanes[i].IdleLane()))return false;
+                }else if(lanes[i].InWrite)return false;
+            }
+            return true;
+        }
         private bool ReadyForAssignment(){
             bool draining=Codec.FourStaged && !damaged && !ownershipPending && clashes.Count==0 && committing==null &&
                 Enumerable.Range(0,Size).All(i=>i==me || (Online(i) && confirmed[i]));
-            return SpeedControlScreen.Instance.IsPaused && (draining || ((SnapshotReady()) && Game.Instance.CanSave())) && activeSave==null &&
+            return SpeedControlScreen.Instance.IsPaused && (draining || (instance!=Guid.Empty && !Applying && !damaged && !ownershipPending && clashes.Count==0 && committing==null && Game.Instance.CanSave())) && activeSave==null &&
                 !Mark.ImpactPlaying && Mark.StoryPlaying==0 && Mark.PendingMine==null && Mark.FourPending.Count==0 &&
-                QuietLanes(true,false);
+                (askAt>0?QuietLanes(true,false) && SnapshotReady():!lanes.Any(l=>l!=null && l.InWrite));
         }
         private void RequestAssignment(int source,int dest,int world,Guid ship){
             if(me!=0 || change!=null || Frozen)throw new IOException("请房主先完成当前交接");
-            for(int i=1;i<Size;i++)if((world>=0?i==source || i==dest:world!=-2 || Online(i)) && (!Online(i) || !assignReady[i] || Time.realtimeSinceStartup-links[i].Contact>5))
+            for(int i=1;i<Size;i++)if((world>=-1?i==source || i==dest:world!=-2 || Online(i)) && (!Online(i) || !assignReady[i] || Time.realtimeSinceStartup-links[i].Contact>5))
                 throw new IOException("等待 "+Player(i)+" 暂停并完成订阅和交割，请稍后再试");
             var a=new Assignment{Id=Guid.NewGuid(),Before=Epoch,World=world,Ship=ship,From=source,To=dest,Phase=1};
             StartAssignment(a);
@@ -178,12 +234,12 @@ namespace GalaxyCoop.Native {
             if(a.Id==Guid.Empty || a.Before!=Epoch || a.From==a.To || a.From<0 || a.From>=Size || a.To<0 || a.To>=Size ||
                (a.World< -2?!CanEnroll(a):a.World==-2?(a.Ship!=Guid.Empty || a.From!=0 || a.To!=1):a.Ship==Guid.Empty?SeatOf(Mark,a.World)!=a.From:a.World!=-1))
                 throw new IOException("归属不符或改派目标无效");
-            a.Members=a.World==-2?ConnectedSeats():a.World>=0?1|(1<<a.From)|(1<<a.To):(1<<Size)-1;
+            a.Members=a.World==-2?ConnectedSeats():a.World>=-1?1|(1<<a.From)|(1<<a.To):(1<<Size)-1;
             if((a.Members&(1<<me))==0 || (a.Members&ConnectedSeats())!=a.Members)throw new IOException("改派参与方尚未上线");
             bool finishing=me!=0 && Codec.FourStaged && !damaged && !ownershipPending && committing==null;
-            if(!SpeedControlScreen.Instance.IsPaused || (!finishing && (!(a.World==-2 || a.World>=0?SnapshotReady():CanRotate) || !Game.Instance.CanSave())) || activeSave!=null ||
+            if(!SpeedControlScreen.Instance.IsPaused || (!finishing && (!(a.World>=-1?AssignmentReady(a):a.World==-2?SnapshotReady():CanRotate) || !Game.Instance.CanSave())) || activeSave!=null ||
                 Mark.ImpactPlaying || Mark.StoryPlaying>0 || Mark.PendingMine!=null || Mark.FourPending.Count!=0 ||
-                !QuietLanes(a.World==-2 || a.World>=0,true))throw new IOException(Player(me)+" 请先暂停，等待参与者订阅和交割完成");
+                (a.World< -1 && !QuietLanes(a.World==-2,true)))throw new IOException(Player(me)+" 请先暂停，等待参与者订阅和交割完成");
             var p=Participant(a);
             if(p!=null && me==a.To)a.TargetOffer=p.AssignmentOffer(a.Id);
             if(p!=null)p.BeginAssignment(a,me==a.From);
@@ -245,6 +301,15 @@ namespace GalaxyCoop.Native {
         }
         private void SaveAssignment(Assignment a){
             int id=a.World;
+            if(a.Stored.Count>0){
+                if(Mark.DeferredGoods==null)Mark.DeferredGoods=new Dictionary<string,byte[]>();
+                foreach(var e in a.Stored){
+                    if(me==a.From)Mark.DeferredGoods.Remove(e.Key);
+                    if(me==a.To)Mark.DeferredGoods.Add(e.Key,e.Value);
+                }
+                QueueStored();
+                Debug.Log("[Galaxy Assignment] deferred rows="+a.Stored.Count+" W"+id+" "+a.Id);
+            }
             if(id>=0){
                 int k=Array.IndexOf(Mark.FourHomes,id);
                 if(k>=0)Mark.FourRulers[k]=a.To;
@@ -273,7 +338,7 @@ namespace GalaxyCoop.Native {
             }
             var participant=Participant(a);
             if(participant!=null && a.SourceOffer!=null)participant.AssignmentCredit(a.Id,me==a.From?a.TargetOffer:a.SourceOffer);
-            foreach(var lane in lanes)if(lane!=null)lane.CloseAssignment(true);
+            if(participant!=null)participant.CloseAssignment(true);
             Mark.Authority=a.Id.ToString();
             a.File=Checkpoint("Assigned-"+a.Id.ToString("N").Substring(0,8));
             Archive(After(a.Id),a.World>=0?"星球改派后":"火箭改派后",a.File);
@@ -288,9 +353,9 @@ namespace GalaxyCoop.Native {
         private void TickChange(){
             var a=change;
             if(!SpeedControlScreen.Instance.IsPaused || Time.realtimeSinceStartup-a.Last>100)
-                throw new IOException("改派已超时或暂停解除。请全员核对同一轮改派前存档");
+                throw new IOException("改派超时或暂停解除。请参与者核对本次改派前存档");
             if(a.Local==0 && Codec.FourStaged)return;
-            if(a.Local==0 && (!(a.World==-2 || a.World>=0?SnapshotReady():CanRotate) || !CanWriteGroup() || activeSave!=null ||
+            if(a.Local==0 && (!(a.World>=-1?AssignmentReady(a):a.World==-2?SnapshotReady():CanRotate) || !CanWriteGroup() || activeSave!=null ||
                 (a.World==-2 && !QuietLanes(true,true))))throw new IOException("共同保存期间交割状态变化，请等待后重试");
             if(a.Local==0){
                 var pre=Checkpoint((a.World==-2?"Group-":"BeforeAssignment-")+a.Id.ToString("N").Substring(0,8));
@@ -346,8 +411,8 @@ namespace GalaxyCoop.Native {
             Atomic(Guard,"A",Branch,Epoch.ToString("N"));TrimGroups();
             if(a.SourceOffer!=null && Participant(a)!=null)Participant(a).ShowCredit();
             a.Finished=true;
-            string message="改派完成，各自保存后重建房间。已写入 "+Path.GetFileName(a.File);
-            SteamLobby.Instance.FourFailure(message);
+            change=null;linkSaved=false;Mark.FourSeen=new string[4];Refresh();next=0;
+            string message=LocaleGT.T("改派已保存，正在刷新订阅")+" "+Path.GetFileName(a.File);
             assignInfo=message;Show(message);Remember(a.File);
         }
     }

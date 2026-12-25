@@ -50,7 +50,7 @@ namespace GalaxyCoop.Native {
             string id=group.ToString("N"),path=Path.Combine(Groups,id+".sav");
             Directory.CreateDirectory(Groups);
             bool subset=change!=null && change.Members!=(1<<Size)-1;
-            if(subset && (kind=="共同存档" || kind=="星球改派后" || kind=="星球改派前"))kind+="@"+change.Members;
+            if(subset && (kind=="共同存档" || kind=="星球改派后" || kind=="星球改派前" || kind=="火箭改派前" || kind=="火箭改派后"))kind+="@"+change.Members;
             var receipts=lanes.Select((l,i)=>l==null?"":subset && (change.Members&(1<<i))==0?l.SnapshotStamp():l.SafeStamp()).ToArray();
             File.Copy(source,path,false);FlushSave(path);
             var info=new[]{Identity,LocalId,Token(id,kind),Digest(path),kind,Epoch.ToString("N"),Branch,
@@ -275,7 +275,7 @@ namespace GalaxyCoop.Native {
                 var after=After(Epoch).ToString("N");
                 if(!PlainPath(Path.Combine(Groups,after+".sav")) || !PlainPath(Path.Combine(Groups,after+".sav.ok")))return "";
                 var info=Inspect(after);
-                if(!Eligible(info) || (info[4].Split('@')[0]!="星球改派后" && info[4]!="火箭改派后") || info[5]!=id || info[6]!=Branch ||
+                if(!Eligible(info) || (info[4].Split('@')[0]!="星球改派后" && info[4].Split('@')[0]!="火箭改派后") || info[5]!=id || info[6]!=Branch ||
                    info[2]!=Token(after,info[4]) || !Mark.FourHistory.EndsWith(info[8],StringComparison.Ordinal) ||
                    Digest(SaveLoader.GetActiveSaveFilePath())!=info[3] ||
                    info[7]!=string.Join("|",lanes.Select((l,i)=>l==null?"":(ScopeOf(info[2])&(1<<i))==0?l.SnapshotStamp():l.SafeStamp()).ToArray()))return "";
@@ -290,7 +290,7 @@ namespace GalaxyCoop.Native {
             ClearMatch();blocked=false;reason=null;
             OpenTrade();Refresh();
             Debug.Log("[Galaxy Four] resumed assignment "+Epoch+" in place P"+(me+1));
-            Show("已补齐全员改派确认，无需回档 · "+Epoch.ToString("N").Substring(0,8));
+            Show("已补齐参与者改派确认，无需回档 · "+Epoch.ToString("N").Substring(0,8));
         }
         private bool CanFinishMove(string ticket){
             return ticket.Length==96 && !recoveryVotes.Any(x=>x) && !decision &&
@@ -324,14 +324,14 @@ namespace GalaxyCoop.Native {
             IndexIndependent();
             stagedMove[me]=LoadedMove();
             if(stagedMove[me]!="" && !catalogs[me].Contains(stagedMove[me].Substring(1)))stagedMove[me]="";
-            if(stagedMove[me]!="")reason="正在核对全员改派结果。完全一致将直接继续，无需共同回档。";
+            if(stagedMove[me]!="")reason="正在核对改派参与者的存档。一致后可直接继续。";
             Debug.Log("[Galaxy Four] matching "+catalogs[me].Count+" groups "+reason);
             Show("已暂停跨星操作，请打开安全存档核对多人回档点");
         }
         private int cachedRoster;
         private readonly Dictionary<string,int> groupMasks=new Dictionary<string,int>();
         private bool Eligible(string[] info){
-            if(!info[4].StartsWith("共同存档@",StringComparison.Ordinal) && !info[4].StartsWith("星球改派前@",StringComparison.Ordinal) && !info[4].StartsWith("星球改派后@",StringComparison.Ordinal))return true;
+            if(!info[4].StartsWith("火箭改派前@",StringComparison.Ordinal) && !info[4].StartsWith("火箭改派后@",StringComparison.Ordinal) && !info[4].StartsWith("共同存档@",StringComparison.Ordinal) && !info[4].StartsWith("星球改派前@",StringComparison.Ordinal) && !info[4].StartsWith("星球改派后@",StringComparison.Ordinal))return true;
             int mask;
             if(!int.TryParse(info[4].Substring(info[4].IndexOf('@')+1),out mask) || mask<=1 || mask>=(1<<Size) || (mask&1)==0 ||
                (mask&(1<<me))==0 || info[2]!=Token(info[2].Substring(0,32),info[4]) || info[5]!=Epoch.ToString("N") || info[6]!=Branch)return false;

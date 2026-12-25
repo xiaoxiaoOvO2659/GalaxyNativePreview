@@ -62,6 +62,7 @@ namespace GalaxyCoop.Native
         private bool queuePanel;
         private int heldIndex;
         private string deleteHeld;
+        private float confirmHeldUntil;
         private void FourDashboard(){
             var m=NativeMod.FourMarker;
             if(m==null){LocalCheckPanel();return;}
@@ -73,13 +74,23 @@ namespace GalaxyCoop.Native
                 string key=list[heldIndex];
                 Text(new Rect(24,70,460,48),LocaleGT.T("已搁置货物")+"    "+(heldIndex+1)+" / "+list.Length,light,19);
                 Text(new Rect(24,125,460,45),"ID  "+key.Split('/')[2],mint,15);
-                Text(new Rect(24,174,465,64),deleteHeld==key?"确认永久丢弃这批货物？":"恢复后尝试还原，无法解析的物品仍会保留。",muted,15);
+                if(Time.realtimeSinceStartup>confirmHeldUntil)deleteHeld=null;
+                bool dropping=deleteHeld==key,resuming=deleteHeld=="+"+key;
+                Text(new Rect(24,174,465,64),dropping?"确认永久丢弃这批货物？":resuming?"确认转入自动还原？暂时无法解析的物品将保留原始数据。":"重试只还原本笔。继续转入自动还原。搁置保留原始数据，删除仅丢弃本笔货物。",muted,15);
                 if(Hit(new Rect(20,250,112,40),"‹",tile,light,17)){heldIndex--;deleteHeld=null;}
                 if(Hit(new Rect(141,250,112,40),"›",tile,light,17)){heldIndex++;deleteHeld=null;}
                 if(Hit(new Rect(264,250,210,40),"返回",tile,light,15)){queuePanel=false;deleteHeld=null;}
-                if(Hit(new Rect(20,305,222,42),"还原暂存物品",tile,mint,15)){NativeMod.ReleaseGoods(key,false);deleteHeld=null;}
-                if(Hit(new Rect(252,305,222,42),deleteHeld==key?"确认删除":"删除",plum,light,15)){
-                    if(deleteHeld==key){NativeMod.ReleaseGoods(key,true);deleteHeld=null;}else deleteHeld=key;
+                if(dropping || resuming){
+                    if(Hit(new Rect(20,305,222,42),"取消",tile,light,15))deleteHeld=null;
+                    if(Hit(new Rect(252,305,222,42),dropping?"确认删除":"确认继续",plum,light,15)){
+                        if(!NativeMod.ReleaseGoods(key,dropping))SetStatus(LocaleGT.T("请等待交割和订阅结束"));
+                        deleteHeld=null;
+                    }
+                }else{
+                    if(Hit(new Rect(20,305,106,42),"重试",tile,mint,15))NativeMod.RetryStoredOne(key);
+                    if(Hit(new Rect(136,305,106,42),"继续",tile,light,15)){deleteHeld="+"+key;confirmHeldUntil=Time.realtimeSinceStartup+15;}
+                    if(Hit(new Rect(252,305,106,42),"搁置",tile,light,15)){heldIndex=(heldIndex+1)%list.Length;if(list.Length==1)queuePanel=false;}
+                    if(Hit(new Rect(368,305,106,42),"删除",plum,light,15)){deleteHeld=key;confirmHeldUntil=Time.realtimeSinceStartup+15;}
                 }
                 return;
             }
@@ -186,7 +197,7 @@ namespace GalaxyCoop.Native
                             Band(244,"重新建房","重建后请重新邀请好友");
                             if(Hit(new Rect(17,288,252,40),"创建 Steam 房间",tile,light)){createFour=true;Create();if(!working)createFour=false;}
                             if(Hit(new Rect(274,288,252,40),"创建 TCP 房间",tile,light)){NativeMod.BeginFour(true);fourError="";}
-                            Text(new Rect(26,346,486,62),"改派归属需要先建房或重连，等全员上线并暂停后再操作。",muted,14);
+                            Text(new Rect(26,346,486,62),"请先建房或重连，等待房主及交接双方在线并暂停。",muted,14);
                         }else{
                             NumberFields(233,true);
                             if(m.FourHomes.Length>=3 && Hit(new Rect(21,383,245,35),"房主离线时与好友直连",tile,light,14)){

@@ -8,24 +8,62 @@ using UnityEngine;
 
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
-    // Only interrupted ownership assignments may redirect a selected save.
+    // Explicit history loads always win over automatic recovery.
+    private static bool historyLoad349;
     [HarmonyPatch(typeof(LoadScreen),"DoLoad",new Type[]{typeof(string)})]
     private static class LatestLocalPoint {
         private static void Prefix(ref string __0){
-            if(string.IsNullOrEmpty(__0) || loadingFour || (FourActive && !MenuRoom))return;
+            if(historyLoad349 || string.IsNullOrEmpty(__0) || loadingFour || (FourActive && !MenuRoom))return;
             try{
                 SaveGame.Header h;
                 var id=SaveLoader.LoadHeader(__0,out h).colonyGuid;
                 if(h.buildVersion!=WorldProtocol.Build || id==Guid.Empty)return;
-                var staged=FourSession.PendingArchive(id,__0);
+                var staged=FourSession.PendingArchive(id,__0) ?? FourSession.ResumeInterrupted(id,__0);
                 if(staged!=null){
-                    Debug.Log("[Galaxy Capture] staged ownership "+Path.GetFileName(staged));
+                    Debug.Log("[Galaxy Capture] staged recovery "+Path.GetFileName(staged));
                     __0=staged;return;
                 }
             }catch(Exception e){Debug.LogWarning("[Galaxy Capture] no automatic selection "+e.Message);}
         }
     }
     private sealed partial class FourSession {
+        // A pending ledger is NOT a save. Redirect only from the exact source bytes
+        // to a flushed local save for this seat, while the old journal still matches.
+        internal static void StageResume(Guid local,int peer,Guid tx,string prior,string stamp,string path,string digest){
+            string journal=Path.Combine(FreightRoot,"Four",local.ToString("N")+"-"+peer+".head");
+            string intent=journal+"."+tx.ToString("N")+".pending";
+            if(!File.Exists(intent) || File.Exists(intent+".ready"))return;
+            var source=SaveLoader.GetActiveSaveFilePath();
+            if(string.IsNullOrEmpty(source) || !File.Exists(source))return;
+            string[] row={"GT349",local.ToString("N"),peer.ToString(),tx.ToString("N"),prior??"",stamp,
+                Path.GetFileName(path),digest,Digest(source),""};
+            row[9]=Seal(row);Atomic(intent+".ready",row);
+        }
+        internal static string ResumeInterrupted(Guid id,string input){
+            string local=id.ToString("N"),dir=Path.Combine(FreightRoot,"Four");
+            if(!Directory.Exists(dir) || !PlainPath(dir) || !File.Exists(input))return null;
+            string chosen=null,hash=null;
+            foreach(string ready in Directory.EnumerateFiles(dir,local+"-*.head.*.pending.ready")){
+                try{
+                    if(!PlainPath(ready) || new FileInfo(ready).Length>4096)continue;
+                    string[] a=File.ReadAllLines(ready);int peer;Guid tx;
+                    if(a.Length!=10 || a[0]!="GT349" || a[1]!=local || !int.TryParse(a[2],out peer) || peer<0 || peer>3 ||
+                       !Guid.TryParseExact(a[3],"N",out tx) || tx==Guid.Empty || a[9]!=Seal(a) ||
+                       !TicketName.IsMatch(a[6]) || !a[6].StartsWith("Galaxy-Four-P"+(peer+1)+"-"))continue;
+                    string head=Path.Combine(dir,local+"-"+peer+".head"),intent=head+"."+a[3]+".pending";
+                    if(ready!=intent+".ready" || !PlainPath(intent) || !File.Exists(intent))continue;
+                    string path=Path.Combine(dir,"Journal",local,a[6]);
+                    if(hash==null)hash=Digest(input);
+                    if(hash!=a[8] && hash!=a[7])continue;
+                    string[] h=File.Exists(head)?File.ReadAllLines(head):new string[0];
+                    if(h.Length==0?a[4]!="":h.Length!=4 || (h[0]!=a[4] && !(h[0]==a[5] && h[3]==a[7])))continue;
+                    if(!PlainPath(path) || Digest(path)!=a[7] || CheckFile(id,path)==null)continue;
+                    if(chosen!=null && chosen!=path){Debug.LogWarning("[Galaxy Persistence] ambiguous interrupted saves");return null;}
+                    chosen=path;
+                }catch(Exception ex){Debug.LogWarning("[Galaxy Persistence] recovery skipped "+ex.Message);}
+            }
+            return chosen;
+        }
         // An interrupted assignment may be opened from its exact pre-save.
         // The pending marker remains locked until every seat proves its own post-save.
         internal static string PendingArchive(Guid id,string input){
@@ -41,7 +79,7 @@ namespace GalaxyCoop.Native {
             if(a.Length!=10 || b.Length!=10 || a[9]!=Seal(a) || b[9]!=Seal(b) || a[0]!=b[0] || a[1]!=local || b[1]!=local ||
                !a[2].StartsWith(g[1],StringComparison.Ordinal) || !b[2].StartsWith(After(assignment).ToString("N"),StringComparison.Ordinal) ||
                a[6]!=g[2] || b[6]!=g[2] || b[5]!=g[1] || a[7]!=b[7] ||
-               !((a[4]=="星球改派前" && b[4]=="星球改派后") || (a[4]=="火箭改派前" && b[4]=="火箭改派后")) ||
+               !(a[4].Split('@')[0]=="星球改派前" || a[4].Split('@')[0]=="火箭改派前") || a[4].Replace("改派前","改派后")!=b[4] ||
                a[3]!=Digest(input) || b[3]!=Digest(next) || CheckFile(id,next)==null)return null;
             return next;
         }
@@ -86,7 +124,9 @@ namespace GalaxyCoop.Native {
             Directory.CreateDirectory(Transfers);
             if(!PlainPath(Transfers))throw new IOException("本席交割目录无效");
             string copy=Path.Combine(Transfers,Path.GetFileName(raw));
-            File.Copy(raw,copy,false);FlushSave(copy);
+            if(!File.Exists(copy))File.Copy(raw,copy,false);
+            else if(!PlainPath(copy) || Digest(copy)!=digest)throw new IOException("交割备用档写入失败");
+            FlushSave(copy);
             if(Digest(copy)!=digest)throw new IOException("交割备用档写入失败");
             Describe(copy,raw,digest,kind,peer,tx);
             pendingCleanup=true;

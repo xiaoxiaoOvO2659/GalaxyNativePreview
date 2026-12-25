@@ -1,8 +1,8 @@
 # 缺氧多人联机 | Galaxy Together
 
-各自开荒，跨星合作。 [更新说明 / Release notes](CHANGELOG-0.3.48.md)
+各自开荒，跨星合作。 [更新说明 / Release notes](CHANGELOG-0.3.51.md)
 
-[下载 V0.3.48](https://github.com/xiaoxiaoOvO2659/GalaxyNativePreview/releases/tag/v0.3.48) · [安装与联机说明](Coop/native/TRIAL.md)
+[下载 V0.3.51](https://github.com/xiaoxiaoOvO2659/GalaxyNativePreview/releases/tag/v0.3.51) · [安装与联机说明](Coop/native/TRIAL.md)
 
 Steam P2P 无法连接时会自动尝试 Lobby 备用通道。请所有玩家更新到同一版本。
 
@@ -102,9 +102,9 @@ When resuming a session, load your own local save first, then reconnect from the
 
 ## 仓库说明 | Repository notes
 
-当前版本 **V0.3.48**，联机协议 74。源码、根目录 DLL 与模组元数据版本一致。旧双人档可直接续玩。面板底部显示运行版本和存档模式。所有玩家请一起更新联机模组。本地模组列表无需完全相同。缺少可识别定义的只读物品会隐藏，可识别的交割中，选择继续可暂存缺失定义的货物，补齐模组后重试。
+当前版本 **V0.3.51**，联机协议 74。源码、根目录 DLL 与模组元数据版本一致。旧双人档可直接续玩。面板底部显示运行版本和存档模式。所有玩家请一起更新联机模组。本地模组列表无需完全相同。缺少可识别定义的只读物品会隐藏，可识别的交割中，选择继续可暂存缺失定义的货物，补齐模组后重试。
 
-**v0.3.48** uses protocol 74. Update Galaxy Together on all peers. Local mod lists may differ. Unsupported items are hidden from subscribed views and Continue can retain unresolved cargo from recognized shipments for later recovery.
+**v0.3.51** uses protocol 74. Update Galaxy Together on all peers. Local mod lists may differ. Unsupported items are hidden from subscribed views and Continue can retain unresolved cargo from recognized shipments for later recovery.
 
 ### 源码与构建 | Building from source
 
@@ -129,8 +129,8 @@ Steam 创意工坊 | Steam Workshop: https://steamcommunity.com/sharedfiles/file
 
 Copyright (C) 2026 xiaoxiaoOvO2659
 
-本次公开的 Galaxy Together V0.3.48 源码采用 [GNU 通用公共许可证第 3 版](LICENSE)（GPL-3.0-only）。此声明仅适用于本次发布的项目源码，不包含游戏、第三方依赖或其他版本的预编译文件。
+本次公开的 Galaxy Together V0.3.51 源码采用 [GNU 通用公共许可证第 3 版](LICENSE)（GPL-3.0-only）。此声明仅适用于本次发布的项目源码，不包含游戏、第三方依赖或其他版本的预编译文件。
 
-The Galaxy Together v0.3.48 source code in this snapshot is licensed under the [GNU General Public License, version 3 only](LICENSE) (SPDX: GPL-3.0-only). This notice does not cover the game, third-party dependencies or prebuilt binaries of other versions.
+The Galaxy Together v0.3.51 source code in this snapshot is licensed under the [GNU General Public License, version 3 only](LICENSE) (SPDX: GPL-3.0-only). This notice does not cover the game, third-party dependencies or prebuilt binaries of other versions.
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY, without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.

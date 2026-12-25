@@ -226,7 +226,7 @@ namespace GalaxyCoop.Native
                 RefreshSubscriptions();
                 Debug.Log("[Galaxy Four] local P"+(m.FourSeat+1)+" W"+cm.GetStartWorld().id+" crew="+Components.LiveMinionIdentities.Count);
                 Debug.Log("[Galaxy Seats] loaded P"+(m.FourSeat+1)+" W"+cm.GetStartWorld().id+" "+cm.GetStartWorld().worldName);
-                if(four.LocalBlocked)Show(four.PendingMove?"改派待核对，请原班玩家重连。全员结果一致后自动补确认。":four.CheckNote+"。请在存档页读取匹配档。");
+                if(four.LocalBlocked)Show(four.PendingMove?"改派待核对，请参与本次改派的玩家重连。一致后自动补确认。":four.CheckNote+"。请在存档页读取匹配档。");
                 else if(Published(m,m.FourSeat).Length==0)Show("暂无所属星球 · 保留席位，可查看好友星球并接收改派");
                 else Show("本地经营 · "+Player(m.FourSeat)+" · "+string.Join("、",Published(m,m.FourSeat).Select(i=>"W"+i).ToArray())+" · 好友星球只读");
             }catch(Exception e){
