@@ -267,20 +267,22 @@ namespace GalaxyCoop.Native {
             if(!fourLane || !replica.FourHomes.Contains(route.From) && !replica.FourOwners.ContainsKey(route.From) ||
                 !replica.FourHomes.Contains(route.To) && !replica.FourOwners.ContainsKey(route.To))throw new IOException("传送星球归属无效");
         }
-        private static StackView[][] UnpackPipe(byte[] data,RouteIds route){
+        private static StackView[][] UnpackPipe(byte[] data,RouteIds route,List<int> errors=null){
             using(var r=new BinaryReader(new MemoryStream(data,false))){
                 r.BaseStream.Position=12;var parts=new StackView[3][];
                 for(int i=0;i<3;i++){
                     var bytes=GetBytes(r,PairProtocol.FreightLimit);
                     if(bytes==null)continue;
-                    var items=DecodeCargo(bytes,route.From,route.To);
+                    int offset=parts.Where(p=>p!=null).Sum(p=>p.Length)+(errors==null?0:errors.Count);
+                    var items=ParseGoods(bytes,route.From,route.To,errors,offset);
+                    if(items.Length==0)continue;
                     if(items.Sum(x=>x.Mass)>new[]{1f,10f,100f}[i]+.001f || items.Any(x=>{
                         var el=ElementLoader.FindElementByHash(x.Element);
                         return i==0?!el.IsGas:i==1?!el.IsLiquid:!el.IsSolid && x.Extra==null;
                     }))throw new IOException("传送物质或容量不匹配");
                     parts[i]=items;
                 }
-                if(r.BaseStream.Position!=data.Length || parts.All(x=>x==null))throw new IOException("传送管道清单无效");
+                if(r.BaseStream.Position!=data.Length || (parts.All(x=>x==null) && (errors==null || errors.Count==0)))throw new IOException("传送管道清单无效");
                 return parts;
             }
         }
@@ -330,9 +332,16 @@ namespace GalaxyCoop.Native {
         private bool ArrivePipe(byte[] bytes){
             var route=ReadRoute(bytes,true);
             if(!OnlineWarp(1) || !Studied(four.Receiver) || route.To!=four.WarpFrom || route.From!=four.WarpTo)return false;
-            var parts=UnpackPipe(bytes,route);
+            CheckWarpRoute(route,true);
+            var errors=new RowErrors();
+            StackView[][] parts;
+            try{parts=UnpackPipe(bytes,route,errors);}
+            catch(Exception ex){return ReviewEntireShipment(ex);}
             var bins=four.Receiver.GetComponents<Storage>();
-            for(int i=0;i<3;i++)if(parts[i]!=null && bins[i].MassStored()!=0)return false;
+            if((choiceGoods!=2 && choiceGoods!=3) || errors.Count==0)
+                for(int i=0;i<3;i++)if(parts[i]!=null && bins[i].MassStored()!=0)return false;
+            if(!ApproveGoods(errors,parts.Where(p=>p!=null).Sum(p=>p.Length)))return false;
+            if(discarding || onlyDeferred){committing=this;return true;}
             committing=this;
             for(int i=0;i<3;i++)if(parts[i]!=null){
                 foreach(var stack in parts[i])PutCargo(bins[i],Grid.PosToCell(four.Receiver),stack);
@@ -381,9 +390,11 @@ namespace GalaxyCoop.Native {
                 OutgoingOffer=knowledge;BeginWrite(next);delivered=false;
                 Debug.Log("[Galaxy Warp] passenger sent "+next.Id+" "+route);
             }catch(Exception e){
-                if(committing==this)four.FailPortal();
-                else source.CancelAssignment();
-                FourError(e);
+                if(committing==this){four.FailPortal();FourError(e);}
+                else{
+                    source.CancelAssignment();
+                    if(ViewFault(e))PauseInvalidTransfer(e);else throw;
+                }
             }
         }
         private bool ArrivePortal(byte[] bytes){

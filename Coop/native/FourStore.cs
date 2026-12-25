@@ -284,16 +284,30 @@ namespace GalaxyCoop.Native {
             var recent=new List<string>();
             string vector=repair?null:Watermarks();
             foreach(string file in Points(LocalId).OrderByDescending(File.GetLastWriteTimeUtc)){
-                if(recent.Count>=5)break;
                 try{
                     var a=ReadPoint(file,LocalId);
-                    if(a[2]!=Contract || !Current(a) || (!repair && a[5]!=vector))continue;
+                    if(a[2]!=Contract || !LiveBranch(LocalId,a))continue;
+                    // Independent saves may precede a delivery. Never relax transit or recovery proofs.
+                    if((repair || a[9]!="-1") && (!Current(a) || (!repair && a[5]!=vector)))continue;
                     if(a[9]=="-1" && !PlainPath(file+".ok"))continue;
-                    if(ValidCopy(file,a))recent.Add(file);
+                    if(PlainPath(file) && (!repair || ValidCopy(file,a)))recent.Add(file);
                     else if(a[9]!="-1" && ValidCopy(RawFile(a),a))recent.Add(RawFile(a));
                 }catch(Exception){continue;}
             }
             return recent.OrderByDescending(x=>File.GetLastWriteTimeUtc(x)).ToList();
+        }
+        internal bool VerifyLocal(string path){
+            if(!PlainPath(path))return false;
+            if(TicketName.IsMatch(Path.GetFileName(path))){
+                var info=ReadPoint(Path.Combine(Transfers,Path.GetFileName(path)),LocalId);
+                return info[2]==Contract && Current(info) && ValidCopy(path,info);
+            }
+            if(!PlainPath(path+".ok"))return false;
+            var seal=File.ReadAllLines(path+".ok");
+            if(seal.Length<3 || seal.Length>5)return false;
+            if(!File.Exists(path+".point"))return Digest(path)==seal[1] && CheckFile(Guid.ParseExact(LocalId,"N"),path)!=null;
+            var a=ReadPoint(path,LocalId);
+            return a[9]=="-1" && a[2]==Contract && seal[1]==a[6] && LiveBranch(LocalId,a) && ValidCopy(path,a);
         }
         internal string Present(string file){
             string stamp=File.GetLastWriteTime(file).ToString("MM-dd HH:mm:ss");
@@ -303,9 +317,9 @@ namespace GalaxyCoop.Native {
             }
             var seal=File.ReadAllLines(file+".ok");
             string kind=File.Exists(file+".point")?ReadPoint(file,LocalId)[8]:"本机";
-            if(seal[2]==Path.GetFileName(file))return stamp+"   "+kind+" · 本席   "+seal[2].Substring(19,8);
+            if(seal[2]==Path.GetFileName(file))return stamp+"   "+LocaleGT.T(kind)+"   "+Player(me,10);
             string title=Path.GetFileNameWithoutExtension(seal[2]);
-            return stamp+"   "+kind+"   "+(title.Length>14?title.Substring(0,12)+"…":title);
+            return stamp+"   "+LocaleGT.T(kind)+"   "+(title.Length>14?title.Substring(0,12)+"…":title);
         }
         internal bool AllPresent {get{return Enumerable.Range(0,Size).All(Online);}}
         internal bool LocalBlocked {get{return blocked && !restoring && !recovering && !waitingMatch && !damaged;}}

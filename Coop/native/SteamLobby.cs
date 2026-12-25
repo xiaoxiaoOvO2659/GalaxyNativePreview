@@ -213,6 +213,7 @@ namespace GalaxyCoop.Native
         private void Create()
         {
             if (working || HasLobby) return;
+            NativeMod.safetyIssue=null;
             if(NativeMod.SetupIssue!=null){SetStatus(NativeMod.SetupIssue);return;}
             try
             {
@@ -263,6 +264,7 @@ namespace GalaxyCoop.Native
             if(NativeMod.ClosingRoom)return;
             expanded = true;
             if(requested==CSteamID.Nil || requested==lobby || working || HasLobby || NativeMod.ClosingRoom)return;
+            NativeMod.safetyIssue=null;
             if(NativeMod.FourRetrying)NativeMod.StopFourRetry();
             if(NativeMod.PeerMode && !NativeMod.LeaveForInvite()){SetStatus("请等待交割保存结束后再接受邀请");return;}
             if(NativeMod.SetupIssue!=null || NativeMod.FourActive || NativeMod.HasOpeningTcp || NativeMod.TcpPaired || NativeMod.HasRetry){
@@ -599,6 +601,7 @@ namespace GalaxyCoop.Native
         {
             if (status == message) return;
             status = message;
+            if(message!=null && (message.Contains("房间阶段或配置码不符") || message.Contains("协议或游戏版本不一致")))NativeMod.SafetyAlert(message);
             Debug.Log("[Galaxy Steam] " + message);
         }
 

@@ -22,6 +22,293 @@ namespace GalaxyCoop.Native
             if(pair!=null)return pair;
             return four==null?null:four.Lane(world);
         }
+        internal static int PendingGoodsCount {get{return four==null || four.Mark.DeferredGoods==null?0:four.Mark.DeferredGoods.Count;}}
+        internal static void RetryStored(){if(four!=null)four.QueueStored();}
+        internal static bool QueueGoods(string token){
+            if(!CanRetryLane || token==null || token!=GoodsToken)return false;
+            return four.Held.HoldShipment(token);
+        }
+        internal static string[] HeldGoods(){
+            if(PendingGoodsCount==0)return new string[0];
+            return four.Mark.DeferredGoods.Keys.Where(k=>k!=null && k.Contains("/hold/")).OrderBy(k=>k).ToArray();
+        }
+        internal static bool ReleaseGoods(string key,bool delete){
+            if(four==null || !four.SafeSwitch || !HeldGoods().Contains(key))return false;
+            var d=four.Mark.DeferredGoods;
+            var next=key.Replace("/hold/","/0/");
+            if(!delete){
+                if(d.ContainsKey(next))return false;
+                d.Add(next,d[key]);
+            }
+            d.Remove(key);four.QueueStored();return true;
+        }
+        private sealed partial class FourSession {
+            private Queue<string> storedKeys;
+            private float nextStored,nextRegistry;
+            private int registryVersion;
+            internal void QueueStored(){storedKeys=null;nextStored=0;}
+            private void RestoreStored(){
+                if(Time.realtimeSinceStartup>=nextRegistry){
+                    nextRegistry=Time.realtimeSinceStartup+2;
+                    int version=GalaxyContent.Generation;
+                    if(registryVersion!=version){registryVersion=version;QueueStored();}
+                }
+                if(Time.realtimeSinceStartup<nextStored || !SafeSwitch || ClosingRoom || Mark.FourSeat!=me)return;
+                if(Mark.DeferredGoods==null || Mark.DeferredGoods.Count==0){storedKeys=null;return;}
+                if(storedKeys==null)storedKeys=new Queue<string>(Mark.DeferredGoods==null?new string[0]:Mark.DeferredGoods.Keys.Where(k=>k!=null && !k.Contains("/hold/")).ToArray());
+                if(storedKeys.Count==0)return;
+                nextStored=Time.realtimeSinceStartup+0.25f;
+                string key=storedKeys.Dequeue();
+                try{Codec.Materialize(key);}
+                catch(Exception ex){
+                    PairRoom.ViewWarning("deferred "+key,ex);
+                    if(storedKeys.Count==0)Show("仍有物品待还原，请在更多中查看");
+                }
+            }
+        }
+        private sealed partial class PairRoom {
+            private bool onlyDeferred,queueShipment;
+            internal bool HoldShipment(string token){
+                if(!ChooseGoods(token,false,false))return false;
+                choiceGoods=3;return true;
+            }
+            private List<byte[]> deferredRows;
+            private void StageDeferred(Guid id){
+                if(replica.DeferredGoods==null)replica.DeferredGoods=new Dictionary<string,byte[]>();
+                for(int i=0;i<deferredRows.Count;i++){
+                    byte[] row=deferredRows[i];
+                    string key=replica.FourSeat+"/"+peerSeat+"/"+id.ToString("N")+"/"+(queueShipment?"hold":i.ToString())+"/"+Stamp(row);
+                    replica.DeferredGoods[key]=row;
+                }
+                Debug.Log("[Galaxy Deferred] saved with receipt "+id+" rows="+deferredRows.Count);
+            }
+            internal void Materialize(string key){
+                byte[] row;
+                if(!replica.DeferredGoods.TryGetValue(key,out row))return;
+                string[] fields=key.Split('/');
+                if(fields.Length!=5 || fields[0]!=replica.FourSeat.ToString() || row==null || row.Length<12 ||
+                    Stamp(row)!=fields[4])throw new InvalidDataException("Deferred item identity mismatch");
+                int from=BitConverter.ToInt32(row,0),to=BitConverter.ToInt32(row,4);
+                if(!LocalPlanet(to))throw new InvalidDataException("Deferred destination unavailable");
+                var route=new RouteIds(from,to);
+                var items=IsOrbital(row)?ReadOrbit(row,route).SelectMany(x=>x).ToArray():
+                    IsPipe(row)?UnpackPipe(row,route).Where(x=>x!=null).SelectMany(x=>x).ToArray():DecodeCargo(row,from,to);
+                if(items.Length==0)throw new InvalidDataException("Deferred empty shipment");
+                // Both the live pod and removal from the pending list belong to this same local save.
+                Land(items,new RouteIds(from,to),true);
+                replica.DeferredGoods.Remove(key);
+                Debug.Log("[Galaxy Deferred] restored "+key+" W"+to);
+                Show(LocaleGT.T("已还原暂存物品")+" · W"+to);
+            }
+        }
+        internal static string GoodsToken {get{return SafetyLane?four.ReviewToken:null;}}
+        internal static int GoodRows {get{return SafetyLane?four.GoodCount:0;}}
+        internal static int BadRows {get{return SafetyLane?four.BadCount:0;}}
+        internal static bool HasGoodsRules {get{return four!=null && four.HasRules;}}
+        internal static void ResetGoodsRules(){if(four!=null)four.ForgetRules();}
+        internal static bool DecideGoods(string token,bool discard,bool remember){
+            return CanRetryLane && token!=null && four.Decide(token,discard,remember);
+        }
+        private sealed partial class FourSession {
+            internal string ReviewToken {get{return Held==null?null:Held.TokenForGoods;}}
+            internal int GoodCount {get{return Held==null?0:Held.goodRows;}}
+            internal int BadCount {get{return Held==null?0:Held.badRows;}}
+            internal bool HasRules {get{return lanes.Any(p=>p!=null && p.HasRules);}}
+            internal void ForgetRules(){foreach(var p in lanes)if(p!=null)p.ForgetRules();}
+            internal bool Decide(string token,bool discard,bool remember){
+                var p=Held;
+                return p!=null && p.ChooseGoods(token,discard,remember);
+            }
+        }
+        private sealed partial class PairRoom {
+            // Per peer and per connection only. Remember only after the save and journal succeed.
+            private sealed class RowErrors:List<int>{
+                internal readonly List<byte[]> Raw=new List<byte[]>();
+                internal readonly HashSet<string> Keys=new HashSet<string>();
+                internal void Describe(StackView v,string detail,Exception ex){
+                    var extra=v.Extra;
+                    string kind=extra==null || string.IsNullOrEmpty(extra.Tag) || extra.Bins!=null || extra.Contents!=null || extra.Custom!=null
+                        ?Stamp(System.Text.Encoding.UTF8.GetBytes(detail)):extra.Tag;
+                    string sig=(int)v.Element+"|"+kind+"|"+ex.GetType().FullName+"|"+ex.Message;
+                    Keys.Add(Stamp(System.Text.Encoding.UTF8.GetBytes(sig)));
+                }
+            }
+            private readonly HashSet<string> skipRules=new HashSet<string>(),dropRules=new HashSet<string>();
+            private string[] reviewedKeys;
+            private bool rememberChoice,automaticChoice;
+            internal bool HasRules {get{return skipRules.Count!=0 || dropRules.Count!=0 || frameRules.Count!=0;}}
+            internal void ForgetRules(){skipRules.Clear();dropRules.Clear();frameRules.Clear();rememberChoice=false;}
+            private string DropRuleKey(){
+                string key=BitConverter.ToString(reviewHash)+"|"+reviewRows+"|"+string.Join(",",reviewedKeys.OrderBy(k=>k,StringComparer.Ordinal).ToArray());
+                return Stamp(System.Text.Encoding.UTF8.GetBytes(key));
+            }
+            private void SaveRule(){
+                if(!rememberChoice || reviewedKeys==null)return;
+                if(discarding){
+                    if(dropRules.Count>=64)dropRules.Clear();
+                    dropRules.Add(DropRuleKey());
+                }else{
+                    if(skipRules.Count+reviewedKeys.Length>128)skipRules.Clear();
+                    foreach(string key in reviewedKeys)skipRules.Add(key);
+                    dropRules.Remove(DropRuleKey());
+                }
+            }
+            private Guid reviewId;
+            private byte[] reviewHash;
+            private string reviewRows,reviewToken;
+            private int choiceGoods;
+            internal int goodRows,badRows;
+            private bool discarding;
+            private static bool LooseGoods(byte[] data){
+                if(data==null || data.Length<12 || IsTicket(data) || IsCabin(data) || IsDock(data))return false;
+                if(IsPipe(data) || IsOrbital(data))return true;
+                int n=BitConverter.ToInt32(data,8);
+                return n!=0 && n>=-128 && n<=128;
+            }
+            private void ClearGoodsReview(){
+                reviewedKeys=null;rememberChoice=automaticChoice=false;
+                reviewId=Guid.Empty;reviewHash=null;reviewRows=reviewToken=null;choiceGoods=goodRows=badRows=0;
+            }
+            internal string TokenForGoods {get{
+                return reviewToken!=null && waiting!=null && waiting.Id==reviewId && PausedReason!=null?reviewToken:null;
+            }}
+            internal bool ChooseGoods(string token,bool discard,bool remember){
+                if(!RetryAllowed || token==null || token!=TokenForGoods ||
+                   !HashPlanet(waiting.Cargo).SequenceEqual(reviewHash))return false;
+                ResumeHeld();rememberChoice=remember;choiceGoods=discard?2:1;
+                return true;
+            }
+            private void KeepUnresolved(RowErrors refused,int good){
+                if(discarding)return;
+                if(refused.Count==0 || refused.Raw.Count!=refused.Count)throw new InvalidDataException("Incomplete cargo rows");
+                deferredRows=refused.Raw;onlyDeferred=good==0;
+            }
+            // Only invoked after ledger, source, destination and cargo type validation, before mutation.
+            private bool ReviewEntireShipment(Exception error){
+                if(!ViewFault(error) || committing!=null)throw error;
+                var invalid=new RowErrors();
+                invalid.Add(1);invalid.Raw.Add(waiting.Cargo);
+                invalid.Keys.Add("whole:"+Stamp(waiting.Cargo));
+                Debug.LogWarning("[Galaxy Transit] whole cargo "+waiting.Id+" "+error);
+                if(!ApproveGoods(invalid,0))return false;
+                committing=this;return true;
+            }
+            private bool ApproveGoods(RowErrors refused,int good){
+                if(refused.Count==0){ClearGoodsReview();return true;}
+                string rows=string.Join(",",refused.Select(n=>n.ToString()).ToArray());
+                byte[] hash=HashPlanet(waiting.Cargo);
+                if(choiceGoods!=0 && reviewId==waiting.Id && reviewRows==rows && good==goodRows &&
+                    reviewHash!=null && hash.SequenceEqual(reviewHash) && refused.Keys.SetEquals(reviewedKeys)){
+                    queueShipment=choiceGoods==3;
+                    discarding=choiceGoods==2;choiceGoods=0;
+                    if(queueShipment){onlyDeferred=true;deferredRows=new List<byte[]>{waiting.Cargo};}
+                    else KeepUnresolved(refused,good);
+                    Debug.LogWarning("[Galaxy Transit] accepted exception "+waiting.Id+" discardAll="+discarding+" invalid="+rows);
+                    return true;
+                }
+                bool fresh=reviewId==Guid.Empty;
+                reviewId=waiting.Id;reviewHash=hash;reviewRows=rows;choiceGoods=0;
+                rememberChoice=false;reviewedKeys=refused.Keys.ToArray();
+                if(fresh && reviewedKeys.Length!=0){
+                    bool drop=dropRules.Contains(DropRuleKey());
+                    if(drop || reviewedKeys.All(k=>skipRules.Contains(k))){
+                        discarding=drop;automaticChoice=true;
+                        KeepUnresolved(refused,good);
+                        Debug.LogWarning("[Galaxy Transit] repeated cargo rule "+waiting.Id+" discardAll="+drop+" invalid="+rows);
+                        return true;
+                    }
+                }
+                reviewToken=Guid.NewGuid().ToString("N");goodRows=good;badRows=refused.Count;
+                PauseInvalidTransfer(new InvalidDataException(LocaleGT.T("无法还原的货物组序号")+" "+rows+"  ·  "+waiting.Id.ToString("N").Substring(0,8)));
+                return false;
+            }
+        }
+        internal static string safetyIssue;
+        internal static bool NeedsRecovery {get{return four!=null && four.SafetyStop!=null;}}
+        internal static void ClearNotice(string issue){
+            if(safetyIssue==issue)safetyIssue=null;
+            if(fourIssue==issue)fourIssue=null;
+        }
+        internal static void SafetyAlert(string why){
+            safetyIssue=why;Show(why);
+        }
+        internal static string SafetyReason {
+            get{
+                if(four!=null && four.SafetyStop!=null)return four.SafetyStop;
+                if(four!=null && four.PendingLane!=null)return four.PendingLane;
+                return safetyIssue;
+            }
+        }
+        internal static bool SafetyLane {get{return four!=null && four.SafetyStop==null && four.PendingLane!=null;}}
+        internal static string FrameToken {get{return SafetyLane?four.Held.decisionId:null;}}
+        internal static bool HasFrame {get{return SafetyLane && four.Held.rejectedFrame!=null;}}
+        internal static bool ResolveFrame(string token,bool drop,bool remember){
+            return CanRetryLane && four.Held.ResolveFrame(token,drop,remember);
+        }
+        internal static void DeferLane(){if(SafetyLane)four.NextHeld();}
+        internal static bool CanRetryLane {get{return SafetyLane && four.CanRetry;}}
+        internal static void RetryLane(string expected){
+            if(CanRetryLane && expected==SafetyReason)four.RetryPending();
+        }
+        private sealed partial class FourSession {
+            internal string SafetyStop {get{return damaged?"写入中断，请重新读取安全档":blocked?reason:null;}}
+            internal int reviewFrom;
+            internal PairRoom Held {get{
+                for(int n=0;n<Size;n++){
+                    int i=(reviewFrom+n)%Size;
+                    if(lanes[i]!=null && lanes[i].PausedReason!=null)return lanes[i];
+                }
+                return null;
+            }}
+            internal void NextHeld(){
+                var p=Held;
+                if(p!=null)reviewFrom=(Array.IndexOf(lanes,p)+1)%Size;
+            }
+            internal string PendingLane {get{var p=Held;return p==null?null:p.PausedReason;}}
+            internal bool CanRetry {get{return SafeSwitch && Held!=null && Held.RetryAllowed;}}
+            internal void RetryPending(){if(CanRetry)Held.ResumeHeld();}
+        }
+        private sealed partial class PairRoom {
+            private string pausedError;
+            internal string decisionId;
+            internal byte[] rejectedFrame;
+            private readonly Dictionary<string,bool> frameRules=new Dictionary<string,bool>();
+            internal bool ResolveFrame(string id,bool discard,bool remember){
+                if(id==null || id!=decisionId || PausedReason==null || TokenForGoods!=null || !RetryAllowed)return false;
+                if(rejectedFrame!=null){
+                    var hash=Stamp(rejectedFrame);
+                    if(!discard){
+                        try{
+                            var dir=Path.Combine(FreightRoot,"Four","Unparsed",Guid.Parse(replica.FourId).ToString("N"),
+                                replica.FourSeat+"-"+peerSeat);
+                            Directory.CreateDirectory(dir);
+                            string stem=Path.Combine(dir,hash.Substring(0,20));
+                            string path=stem+".bin";
+                            for(int i=1;File.Exists(path) && !File.ReadAllBytes(path).SequenceEqual(rejectedFrame);i++)
+                                path=stem+"-"+i+".bin";
+                            if(!File.Exists(path)){
+                                using(var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                                    file.Write(rejectedFrame,0,rejectedFrame.Length);file.Flush(true);
+                                }
+                            }
+                        }catch(Exception ex){
+                            if(!ViewFault(ex))throw;
+                            Show(ex.GetBaseException().Message);Debug.LogWarning("[Galaxy Transit] archive "+ex);return false;
+                        }
+                    }
+                    if(remember){if(frameRules.Count>=64)frameRules.Clear();frameRules[hash]=discard;}
+                    Debug.Log("[Galaxy Transit] P"+(peerSeat+1)+(discard?" discarded frame ":" archived frame ")+hash);
+                }
+                ResumeHeld();return true;
+            }
+            internal string PausedReason {get{return pausedError!=null && fault==pausedError?Player(peerSeat)+" · "+pausedError:null;}}
+            internal bool RetryAllowed {get{return PausedReason!=null && !broken && writing==null && !Diverged && four.Paired(peerSeat);}}
+            internal void ResumeHeld(){
+                if(!RetryAllowed)return;
+                pausedError=fault=null;choiceGoods=0;decisionId=null;rejectedFrame=null;
+                Show("已请求重试，等待原交割核对");
+            }
+        }
         private static bool FourCanSend(int world){
             var lane=four==null?null:four.Lane(world);
             return lane!=null && lane.TradeReady;
@@ -59,8 +346,8 @@ namespace GalaxyCoop.Native
                     if(lanes[i].RepairLane())return true;
                     if(!lanes[i].TradeReady)continue;
                     try{lanes[i].CommitTick();}
-                    catch(InvalidDataException ex){
-                        if(committing!=null)throw;
+                    catch(Exception ex){
+                        if(committing!=null || !PairRoom.ViewFault(ex) || lanes[i].InWrite)throw;
                         lanes[i].PauseInvalidTransfer(ex);continue;
                     }
                     if(committing!=null)return true;
@@ -72,7 +359,8 @@ namespace GalaxyCoop.Native
         private sealed partial class PairRoom
         {
             internal void PauseInvalidTransfer(Exception error){
-                fault="交割暂停 · "+error.GetBaseException().Message;
+                decisionId=Guid.NewGuid().ToString("N");rejectedFrame=null;
+                pausedError=fault="交割暂停 · "+error.GetBaseException().Message;
                 Show(fault);Debug.LogWarning("[Galaxy Transit] P"+(peerSeat+1)+" "+error);
             }
             private int peerSeat=-1;
@@ -145,6 +433,7 @@ namespace GalaxyCoop.Native
                         durable.Received=remoteSent;durable.Receipt=remoteSentId;durable.ReceiptHash=null;
                         replica.FourClosed[peerSeat]=durable.Id.ToString();
                         laneOffer=laneReply=savedOffer=savedReply=null;
+                        if(reviewId!=Guid.Empty){ClearGoodsReview();if(fault==pausedError)pausedError=fault=null;}
                         laneCabin=waitingOffer=pendingReply=null;waiting=null;laneBuffer=null;laneOffset=0;
                     }
                     if(publicLane && publicConflict){
@@ -247,7 +536,12 @@ namespace GalaxyCoop.Native
                 InitPublic();savedOffer=laneOffer;savedReply=laneReply;
                 CheckKnowledge(savedOffer,durable.Id,true);
                 CheckKnowledge(savedReply,durable.Receipt,true);
-                if(durable.Sent>0 && replica.FourClosed[other]!=durable.Id.ToString())CheckParcel(durable.Cargo,false);
+                if(durable.Sent>0 && replica.FourClosed[other]!=durable.Id.ToString()){
+                    if(LooseGoods(durable.Cargo)){
+                        var route=ReadRoute(durable.Cargo,false);
+                        if(IsPipe(durable.Cargo))CheckWarpRoute(route,false);
+                    }else CheckParcel(durable.Cargo,false);
+                }
                 head=LaneStamp();
                 if(expected!=head){needProof=true;Show("交割凭据缺失或回档，按本地进度核对");}
                 ResumeDepartures();
@@ -268,8 +562,13 @@ namespace GalaxyCoop.Native
                 CheckManifest(content,inbound);
             }
             internal void ClearLane(){
+                ForgetRules();
+                if(rejectedFrame!=null && !broken && writing==null){
+                    rejectedFrame=null;decisionId=null;if(fault==pausedError)pausedError=fault=null;
+                }
+                if(writing==null && reviewId!=Guid.Empty){ClearGoodsReview();if(fault==pausedError)pausedError=fault=null;}
                 remoteKnown=awaitEcho=false;proposal=Guid.Empty;Diverged=publicConflict=false;
-                remoteItems.Clear();peerHasCatalog=false;catalogOffset=0;catalogReceived=0;catalogReady=false;
+
                 ResetPortraits();peerPorts=0;peerWorld=-1;ClearPublic();CloseRadio();freightReady=false;lastContact=padSample=-100;remotePadStates.Clear();
                 padProbe=padEcho=receivedEcho=requestedReply=Guid.Empty;
                 laneBuffer=null;laneOffset=0;laneSending=Guid.Empty;
@@ -286,7 +585,27 @@ namespace GalaxyCoop.Native
             // Only the durable pair ledger is visible on the wire. While a
             // vehicle is being assembled, a repeated ticket is harmless.
             internal bool FreightPriority {get{return waiting!=null || writing!=null || pendingReply!=null || !delivered && durable!=null && durable.Cargo!=null;}}
+            internal bool InWrite {get{return broken || writing!=null || staged!=null;}}
+            private float warnRadioAt;
+            private bool sendHeld;
+            private void ReviewFrame(Exception ex){
+                if(!ViewFault(ex))throw ex;
+                // An outer length was already verified. Drop only this frame, never an item or receipt.
+                if(fault==null && !broken)PauseInvalidTransfer(ex);
+            }
             internal byte[] SendLane(){
+                if(sendHeld && PausedReason!=null)return new byte[]{0};
+                sendHeld=false;
+                try{
+                    var bytes=EncodeLane();
+                    if(bytes.Length>FourSession.LaneLimit)throw new InvalidDataException("交割分片超限");
+                    return bytes;
+                }catch(Exception ex){
+                    ReviewFrame(ex);sendHeld=true;laneOffset=0;
+                    return new byte[]{0};
+                }
+            }
+            private byte[] EncodeLane(){
                 var packet=new PairPacket{Freight=SendFreight()};
                 SendKnowledge(packet);SendPads(packet);
                 using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
@@ -309,11 +628,35 @@ namespace GalaxyCoop.Native
                 }
             }
             internal void ReadLane(byte[] data){
+                // A one-byte idle marker carries no ledger and cannot acknowledge anything.
+                if(data!=null && data.Length==1 && data[0]==0)return;
+                try{DecodeLane(data);}
+                catch(Exception ex){
+                    laneBuffer=null;laneIncoming=Guid.Empty;
+                    bool fresh=fault==null && !broken;
+                    ReviewFrame(ex);
+                    if(fresh && data!=null && data.Length>0 && data.Length<=FourSession.LaneLimit){
+                        rejectedFrame=(byte[])data.Clone();
+                        bool drop;
+                        if(frameRules.TryGetValue(Stamp(data),out drop) && four.SafeSwitch)ResolveFrame(decisionId,drop,false);
+                    }
+                }
+            }
+            private void DecodeLane(byte[] data){
                 using(var r=new BinaryReader(new MemoryStream(data,false))){
                     four.ReceiveChanges(peerSeat,r);ReadPortraits(r);
                     if(r.ReadInt32()!=RemoteWorld || r.ReadInt32()!=LocalWorld)throw new InvalidDataException("交割路由不匹配");
                     bool consistent=ReadWarnings(r);ReadCatalogue(r);four.ReadGroup(r,peerSeat);ReadPorts(r);
-                    ReceiveRadio(GetBytes(r,4096));
+                    var radio=GetBytes(r,4096);
+                    try{ReceiveRadio(radio);}
+                    catch(Exception ex){
+                        if(!ViewFault(ex))throw;
+                        if(Time.realtimeSinceStartup>=warnRadioAt){
+                            warnRadioAt=Time.realtimeSinceStartup+30;
+                            Debug.LogWarning("[Galaxy Radio] P"+(peerSeat+1)+" "+ex);
+                            Show(Player(peerSeat)+" · "+LocaleGT.T("自动化信号异常，等待下次更新"));
+                        }
+                    }
                     if(!consistent || Diverged){lastContact=Time.realtimeSinceStartup;return;}
                     var p=new PairPacket{Freight=GetBytes(r,PairProtocol.FreightLimit),Offer=GetBytes(r,PairProtocol.KnowledgeLimit),
                         Reply=GetBytes(r,PairProtocol.KnowledgeLimit),PadProbe=new Guid(r.ReadBytes(16)),
@@ -335,7 +678,7 @@ namespace GalaxyCoop.Native
                     if((!acknowledged && !previous) || (!same && !next)){
                         FlagDifference();return;
                     }
-                    if(other.Sent>durable.Received && other.Cargo.Length>0 && !IsTicket(other.Cargo))CheckParcel(other.Cargo,true);
+                    if(other.Sent>durable.Received && other.Cargo.Length>0 && !IsTicket(other.Cargo) && !LooseGoods(other.Cargo))CheckParcel(other.Cargo,true);
                     int size=r.ReadInt32();
                     if(IsTicket(other.Cargo)){
                         int offset=r.ReadInt32();
@@ -345,6 +688,7 @@ namespace GalaxyCoop.Native
                             {FlagDifference();return;}
                         if(other.Sent>durable.Received && laneCabin==null){
                             if(offset==0){laneBuffer=new MemoryStream(size);laneIncoming=other.Id;}
+                            else if(laneBuffer==null)return; // wait for the next full rotation
                             if(laneBuffer==null || laneBuffer.Length!=offset || laneIncoming!=other.Id || laneBuffer.Capacity!=size)
                                 throw new InvalidDataException("太空舱数据顺序错误");
                             var part=r.ReadBytes(Math.Min(PartSize,size-offset));

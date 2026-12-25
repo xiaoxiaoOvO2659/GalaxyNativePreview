@@ -27,6 +27,12 @@ namespace GalaxyCoop.Native
                         int shared=Math.Min(n,previous.Length);
                         int i=0;
                         while(i<n && stream.Length<length){
+                            // Skip unchanged runs in 32-byte groups without changing the OND1 span format.
+                            while(i<=shared-32 &&
+                                BitConverter.ToInt64(next,i)==BitConverter.ToInt64(previous,i) &&
+                                BitConverter.ToInt64(next,i+8)==BitConverter.ToInt64(previous,i+8) &&
+                                BitConverter.ToInt64(next,i+16)==BitConverter.ToInt64(previous,i+16) &&
+                                BitConverter.ToInt64(next,i+24)==BitConverter.ToInt64(previous,i+24))i+=32;
                             while(i<shared && next[i]==previous[i])i++;
                             if(i==n)break;
                             int start=i,last=i++;

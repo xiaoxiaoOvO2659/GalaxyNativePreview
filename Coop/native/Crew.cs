@@ -150,6 +150,8 @@ namespace GalaxyCoop.Native
                 using(var stream=new MemoryStream())
                 using(var w=new BinaryWriter(stream)){
                     foreach(var ship in PublishedShips()){
+                        long checkpoint=stream.Position;
+                        try{
                         var interior=ship.ModuleInterface.GetInteriorWorld();
                         if(interior==null)continue;
                         w.Write(ObservationId(ship).ToByteArray());
@@ -162,8 +164,12 @@ namespace GalaxyCoop.Native
                             w.Write(m.GetProperName());
                             w.Write(Grid.PosToCell(m));
                         }
+                        if(stream.Length>SnapshotCodec.Limit/2)throw new InvalidDataException("航行中舱内快照超过容量");
+                        }catch(Exception ex){
+                            ViewWarning("cabin preview",ex);
+                            stream.SetLength(checkpoint);stream.Position=checkpoint;
+                        }
                     }
-                    if(stream.Length>SnapshotCodec.Limit/2)throw new InvalidDataException("航行中舱内快照超过容量");
                     return stream.ToArray();
                 }
             }

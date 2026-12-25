@@ -1,4 +1,72 @@
-# Galaxy Together · 0.3.40
+# Galaxy Together · 0.3.48
+
+## V0.3.48 订阅、扩展内容和本席回档 / Subscriptions, content and local saves
+
+- 自动调节开启时，优先刷新当前观看的星球，轮流处理同一玩家的其他星球。后台策略为降频且使用默认实时周期时，离开三分钟后会进一步降频。首次同步、手动刷新、自定义间隔和按游戏周期计时保留。实时变更按 16 × 16 格和图层组合打包，最早的变更优先。
+- 同一帧的相同星球及图层请求共用一次采集。压缩与差量仍按照各连接独立计算。重连首次重新获取完整基准，避免应用错误的回档前版本。
+- 扩展模组可以显式注册旧数据读取器。注册内容或通知内容就绪时，重新检查未解析物品。玩家明确搁置的货物仍须手动恢复。没有匹配的物品、组件或格式时保留原记录。
+- 存档页按当前世界和本席列出本地备份、交割记录和共同存档。点击分类切换，用左右箭头翻页。离房后双击确认读取，最终载入前重新校验。共同档由房主在共同回档流程中核对。独立历史档允许交割记录不同，回档可能使本地实体和对方已收内容同时存在。
+- With adaptive mode enabled, the foreground world gets priority while background worlds rotate. Timed defaults slow further after three minutes away. The live event queue groups nearby changes by layer. Matching readers share capture work and retain individual baselines.
+- Local content providers can opt into reading previous revisions. Deferred items retry on registration or notification. Explicitly held shipments stay held.
+- Use the category and arrows on Saves to browse local backups, transfer points and group saves. Leave the room to load a local save. Group restore stays host-coordinated. Independent rollback can reintroduce previously transferred entities.
+
+## V0.3.47 观众与交割队列 / Spectators and held shipments
+
+- 房主读入已有多人档并开房。没有本人档的好友从主菜单进房，选「没有本人存档 · 以观众身份等待分配」。房主在「房间与改派」批准空席位。副机载入空席档后，房主用原有改派功能交给对方星球。
+- 只发放本次单人转多人时生成、尚未签发的无星球好友档。房主须保留原 Invites 目录。TCP 使用对应席位码。房间没有可用空档时只能等待或使用原有增员流程。请勿把同一份好友档另行交给其他玩家。
+- 续玩首轮席位凭证或本地模拟归属对不上时，保留本地进度，转为等待。游戏中收到空档请先保存当前游戏，再按提示载入。多人房间仍最多 4 人。0.3.46 仅支持共有的基础协议，建议所有人使用本版。
+- 可辨认的异常货物选「搁置」会把整批原文存入接收方存档，写入后才签收。在「更多」中还原或二次确认删除。删除和恢复后请保存。人员、载具和破损通信片段不能当作普通货物签收。
+- 写入失败保留当前交割，自动重试。请保持客户端运行并检查磁盘空间及目录权限。未成功保存时请勿强制退出。临时记录不能单独还原整个存档。
+- Join a running host from the menu and request spectator access. The host can issue an unused empty invitation from the original solo split and assign a planet after the guest loads. Keep the Invites folder and use the matching TCP seat code. Never distribute the same save twice. Four participants maximum.
+- An unverified initial seat or conflicting local ownership keeps the local save separate. Save your current game before switching to a downloaded seat. Update both peers for visitor support.
+- Hold saves the raw shipment before acknowledgment. Restore or confirm deletion in More and save afterward. People, vehicles and unidentified frames are excluded. Disk failures retry while running. Keep the game open and check storage permissions. A pending record is not a full save.
+
+## V0.3.46 异常处理 / Review actions
+
+联机面板显示「待处理」时，可重试、继续、搁置或删除。「继续」与「删除」需二次确认。请先看提示中写明的处理对象。
+
+- 已核对编号、路线和类型的纯货物，即使整批无法拆解，也能继续接收并暂存原始数据。确认删除会放弃整笔纯货物。保存后才签收。真正损坏的内容可能无法还原。
+- 只有通信残片时，继续将它保存在 GalaxyFreight/Four/Unparsed 内供排查。删除只放弃残片。都不产生签收，双方仍按原交割记录继续核对。勾选记住后只匹配本次连接同一玩家的完全相同残片。请勿公开原始数据。
+- 没有可接收货物的提醒，继续保留进度，删除只清理错误提示。搁置后重新打开联机面板可再次处理。待签收的原交割仍可能占用同一对玩家的线路。
+- 未通过身份、归属、版本或分支核对的操作不能执行。写入中断仍需读取安全档。重试时会重新核对或打开对应入口，不替你确认回档。
+
+Retry, Continue, Hold and Delete are available in review prompts. Continue and Delete require confirmation. Check what the prompt refers to.
+
+- Verified cargo-only transfers with unreadable contents can be saved intact or discarded as a whole. A receipt requires a successful save. Corrupt data may never decode.
+- For an incomplete message, Continue archives the fragment under GalaxyFreight/Four/Unparsed. Delete discards only that fragment. Neither acknowledges goods. Remember applies only to identical fragments from this peer for this connection. Keep raw files private.
+- For notices, Delete clears the alert only. Reopen Multiplayer after Hold. A pending delivery may still occupy its pair. Failed ownership, identity, version or branch checks and interrupted writes require resolution.
+
+## V0.3.45 单项异常处理 / Isolating individual failures
+
+多人房间中，交割数据不完整时打开联机面板查看受影响的玩家。可以先搁置，其他玩家继续收发，稍后点「重试该交割」。如果能识别出独立的异常货物组，仍可选择「继续」暂存或「删除」并二次确认。无法识别边界的数据不会被当作货物签收。
+
+已知边界的实时画面错误、只读星球分片损坏和自动化信号解析异常分别处理。星球画面会请求刷新，异常信号等待后续更新。交割过程中已改动本地世界但未成功保存，仍须按提示恢复安全档。身份、席位、分支和归属异常不能强行确认。
+
+For an incomplete transfer, open Multiplayer to review the affected player. Hold the transfer or retry it later. Other links remain available. Individually identifiable cargo can still be deferred or discarded after confirmation. Unframed data never counts as a receipt.
+
+Read-only snapshots can refresh after a damaged slice. Invalid automation signals wait for the next update. Interrupted writes after local mutation still require safe save recovery. Identity, seat, branch and ownership checks remain mandatory.
+
+## V0.3.44 异常物品暂存 / Deferred cargo
+
+多人纯货物交割不再按对方的物品目录预先拦截。遇到异常，接收方可以重试或搁置。二次确认「继续」后，正常物品照常接收，暂时无法解析的组连同嵌套库存按收到的原始数据写入接收方存档。即使整批都无法解析，也能暂存。安装相应模组并重启读档后会自动尝试还原，也可在「更多」点击「还原暂存物品」。无法还原时仍保留数据。只有确认「删除」才会丢弃整笔纯货物，无法退款。记住处理方式默认关闭。人员和载具不参与货物删除。请勿使用旧版覆盖含暂存物品的存档。
+
+Cargo transfers no longer require matching item catalogues. Retry or hold a shipment, or confirm Continue to receive valid items and store unresolved rows with their serialized contents in your save. Install the required mod and reload to retry automatically, or retry via More. Failed rows remain stored. Confirming Delete discards the entire cargo-only shipment without refund. Remembering a choice is optional. Never resave deferred cargo with an older build.
+
+检测到其他联机模组时可自行决定是否继续。好友直连核对失败后，单独等待 10 秒再尝试建立连接。交割仍须核对身份、归属和存档，保存成功后才签收。
+
+Other networking mods trigger a warning with a choice. Failed direct peer checks retry after ten seconds. Transfers require valid identities, ownership and saves. Receipt follows persistence.
+
+## V0.3.42 核对提醒 / Review options
+
+联机入口出现「待处理」时，打开面板查看原因。多人交割写入前的校验错误可以搁置，处理后再重试原交割。搁置不会签收或删除物资。版本、席位或存档核对失败时，可查看连接选项、存档与恢复或本地诊断。写入中断时请重新读取安全档。关闭提醒不会放行不兼容的数据。
+
+Open multiplayer when the launcher says Review. Hold a failed pre-commit transfer or retry the original after fixing the issue. Holding it does not acknowledge or discard cargo. Check connection settings, saves or diagnostics for seat or protocol conflicts. Reload a safe save after an interrupted write. Dismissing a notice does not accept incompatible data.
+
+## V0.3.41 只读订阅故障隔离 / Read-only subscription recovery
+
+单个建筑、物品、复制人外观或火箭预览异常时，跳过受影响的显示并限频提示。星球数据无法解码时重新请求。异常聊天和延迟样本可单独忽略。实际交割仍须完整还原，数据帧损坏和归属冲突仍受保护。
+
+A failed object or crew preview is skipped with a rate-limited warning. A damaged view triggers a fresh subscription. Invalid chat and latency samples can be ignored independently. Actual handovers still require complete data and valid ownership.
 
 ## V0.3.40 物品显示与交割
 
@@ -20,7 +88,7 @@ Items such as metal ore power banks retain the material used to make them. Inval
 
 ## 断线后继续游戏
 
-- 所有人更新到 0.3.40。各自读入同一局、原席位的存档。选「存档 → 一键重连」优先找原房间。房主重建了 Steam 房间时，使用新邀请。
+- 所有人更新到 0.3.47。各自读入同一局、原席位的存档。选「存档 → 一键重连」优先找原房间。房主重建了 Steam 房间时，使用新邀请。
 - 三、四人档中，已交换直连信息的好友可以在「房间与改派」切换到好友直连。主动切换时，请其他好友也切换。收到邀请后可直接选择「接受邀请并切换」。需要返回旧房间时点「返回原房间」。切换前等当前写档结束。
 - 等待响应时本地游戏继续。临时网络故障自动重试，原房间重试间隔从 2 秒逐步延长到 20 秒，不限制次数。进入 Steam 房间后的连接探测每 30 秒重试一轮。点击「离开房间」停止重试并独自经营。退出游戏后不在后台重连。
 - 传输中断期间，必须在线确认的交割、改派和共同存档等待相关玩家恢复。旧 Steam 房间已经关闭时，需要房主邀请加入新房间。账号、版本、存档或实际归属不符时按提示核对。

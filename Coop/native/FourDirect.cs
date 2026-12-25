@@ -15,6 +15,7 @@ namespace GalaxyCoop.Native {
         // One outstanding payload per direction, shared by both transports. The
         // transport ack frees only this buffer. Saved ledgers still settle freight.
         private sealed class HostedLink {
+            internal float WarnAfter;
             internal RouteCard Card;
             internal RoomServer Listener;
             internal Task<byte[]> Flight;
@@ -87,6 +88,20 @@ namespace GalaxyCoop.Native {
             }
         }
         private bool ReceiveEnvelope(int i,byte[] data,bool direct){
+            try{return DecodeEnvelope(i,data,direct);}
+            catch(Exception ex){
+                if(!PairRoom.ViewFault(ex))throw;
+                var route=routes[i];
+                route.LastGood=-100;
+                if(Time.realtimeSinceStartup>=route.WarnAfter){
+                    route.WarnAfter=Time.realtimeSinceStartup+10;
+                    Debug.LogWarning("[Galaxy Peers] envelope P"+(i+1)+" "+ex);
+                    Show(Player(i)+" · "+LocaleGT.T("好友消息异常，仅重试该连接"));
+                }
+                return false;
+            }
+        }
+        private bool DecodeEnvelope(int i,byte[] data,bool direct){
             var h=routes[i];var p=links[i];
             using(var r=new BinaryReader(new MemoryStream(data,false))){
                 if(r.ReadInt32()!=HostedMagic || r.ReadUInt64()!=PairProtocol.Profile || new Guid(r.ReadBytes(16))!=room ||

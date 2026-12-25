@@ -396,7 +396,8 @@ namespace GalaxyCoop.Native
             }
             packet.Message=copy.Message;
             var malformed=(byte[])bytes.Clone();malformed[malformed.Length-21]=0xff;
-            Reject(()=>PairProtocol.Read(malformed),"编码");
+            var ignored=PairProtocol.Read(malformed);
+            Require(ignored.Message==null && ignored.ChatId==7 && ignored.Freight.SequenceEqual(packet.Freight));
             packet.Authority=Guid.NewGuid();packet.OwnerReady=true;packet.Handover=new byte[192];
             packet.Handover[191]=42;
             var assigned=PairProtocol.Read(PairProtocol.Write(packet));

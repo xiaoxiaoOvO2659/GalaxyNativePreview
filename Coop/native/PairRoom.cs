@@ -285,7 +285,7 @@ namespace GalaxyCoop.Native
                 ReceiveSubscription(packet);
                 receiverBusy=packet.Applying;
                 ApplyMap(packet.FlightMap);
-                ReceiveFleet(packet.Fleet);
+                try{ReceiveFleet(packet.Fleet);}catch(Exception ex){ViewWarning("legacy flight view",ex);}
                 ReceiveDock(packet.Dock);
                 ReceiveCells(packet.Cells);
                 ReceiveMining(packet.Mining);
@@ -333,7 +333,8 @@ namespace GalaxyCoop.Native
                 SendPads(packet);
                 SendKnowledge(packet);
                 packet.FlightMap=MapUpdate();
-                packet.Fleet=SendFleet();
+                try{packet.Fleet=SendFleet();}
+                catch(Exception ex){ViewWarning("legacy flight capture",ex);packet.Fleet=new byte[]{0};}
                 packet.Dock=SendDock();
                 packet.Cells=SendCells();
                 packet.Mining=SendMining();

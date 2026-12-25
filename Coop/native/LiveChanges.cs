@@ -107,6 +107,28 @@ namespace GalaxyCoop.Native {
             internal int Watch=-1,Mask,PeerGeneration,Generation,LocalMask,LocalView=-1,Delivered;
             internal bool Resync;
             internal readonly Dictionary<int,int> DirtyCells=new Dictionary<int,int>();
+            internal readonly Queue<int> CellOrder=new Queue<int>();
+            internal void ResetCells(){DirtyCells.Clear();CellOrder.Clear();}
+            // Keep the oldest dirty cell first. Fill the batch from the same
+            // 16x16 sector and layer mask before mixing unrelated updates.
+            internal int[] RegionalBatch(int width){
+                if(CellOrder.Count<=16)return CellOrder.ToArray();
+                int anchor=CellOrder.Peek(),mask=DirtyCells[anchor];
+                int x=anchor%width/16,y=anchor/width/16;
+                var selected=new int[16];int n=0;
+                for(int pass=0;pass<3;pass++){
+                    foreach(int cell in CellOrder){
+                        int tier=DirtyCells[cell]!=mask?2:cell%width/16==x && cell/width/16==y?0:1;
+                        if(tier==pass){selected[n++]=cell;if(n==16)return selected;}
+                    }
+                }
+                Array.Resize(ref selected,n);return selected;
+            }
+            internal void SentCells(int[] cells){
+                foreach(int cell in cells)DirtyCells.Remove(cell);
+                int left=CellOrder.Count;
+                while(left-->0){int cell=CellOrder.Dequeue();if(DirtyCells.ContainsKey(cell))CellOrder.Enqueue(cell);}
+            }
             internal readonly Queue<ChangeSet> Changes=new Queue<ChangeSet>();
             internal float NextBatch;
         }
@@ -157,8 +179,11 @@ namespace GalaxyCoop.Native {
             for(int i=0;i<Size;i++){
                 var p=links[i];
                 if(i==me || p==null || p.Watch!=id || p.Resync || (p.Mask&layers)==0 || SeatOf(Mark,id)!=me)continue;
-                if(p.DirtyCells.Count>=512){p.DirtyCells.Clear();p.Resync=true;continue;}
-                int old;p.DirtyCells.TryGetValue(cell,out old);
+                int old;
+                if(!p.DirtyCells.TryGetValue(cell,out old)){
+                    if(p.DirtyCells.Count>=512){p.ResetCells();p.Resync=true;continue;}
+                    p.CellOrder.Enqueue(cell);
+                }
                 p.DirtyCells[cell]=old|(p.Mask&layers);
             }
         }
@@ -183,13 +208,17 @@ namespace GalaxyCoop.Native {
                     w.Write(p.LocalView);w.Write(p.LocalMask);w.Write(p.Generation);
                     if(p.Watch>=0 && CanPublishCrew(p.Watch) && p.Requested>0 && p.ToCapture==null &&
                         (p.Resync || p.DirtyCells.Count>0) && Time.realtimeSinceStartup>=p.NextBatch && room>=256){
-                        var cells=p.DirtyCells.Keys.Take(16).ToArray();
+                        var cells=p.RegionalBatch(Grid.WidthInCells);
                         byte[] data=null;int layers=0;
                         while(!p.Resync && cells.Length!=0){
                             layers=0;foreach(int cell in cells)layers|=p.DirtyCells[cell];
                             if((layers&3)!=0)layers|=p.Mask&(SolidLayer|Fluid|Detail);
                             if((layers&(Networks|Structures))!=0)layers|=p.Mask&Goods;
-                            data=Codec.ChangeBytes(p.Watch,layers,new HashSet<int>(cells));
+                            try{data=Codec.ChangeBytes(p.Watch,layers,new HashSet<int>(cells));}
+                            catch(Exception ex){
+                                PairRoom.ViewWarning("live capture W"+p.Watch,ex);
+                                p.Resync=true;break;
+                            }
                             if(data.Length+28<=room)break;
                             if(cells.Length==1){
                                 if(room<12288){data=null;break;}
@@ -200,8 +229,8 @@ namespace GalaxyCoop.Native {
                         if(p.Resync || data!=null){
                             w.Write(p.Watch);w.Write(p.PeerGeneration);w.Write(p.Requested);
                             w.Write(p.Resync?0:layers);
-                            if(!p.Resync){w.Write(data);foreach(int cell in cells)p.DirtyCells.Remove(cell);}
-                            else{p.Resync=false;p.DirtyCells.Clear();}
+                            if(!p.Resync){w.Write(data);p.SentCells(cells);}
+                            else{p.Resync=false;p.ResetCells();}
                             p.NextBatch=Time.realtimeSinceStartup+.075f;
                         }
                     }
@@ -215,13 +244,23 @@ namespace GalaxyCoop.Native {
         internal void ReceiveChanges(int i,BinaryReader r){
             int n=r.ReadUInt16();
             if(n==0)return;
-            if(n<12 || n>12288 || n>r.BaseStream.Length-r.BaseStream.Position)throw new IOException("实时订阅包不完整");
+            if(n>r.BaseStream.Length-r.BaseStream.Position)throw new IOException("实时订阅包不完整");
+            long end=r.BaseStream.Position+n;
+            try{
+                if(n<12 || n>12288)throw new IOException("实时订阅包不完整");
+                DecodeChanges(i,r,n);
+            }catch(Exception ex){
+                PairRoom.ViewWarning("events P"+(i+1),ex);
+                links[i].Changes.Clear();Correct(links[i].LocalView);
+            }finally{r.BaseStream.Position=end;}
+        }
+        private void DecodeChanges(int i,BinaryReader r,int n){
             var p=links[i];
             int id=r.ReadInt32(),mask=r.ReadInt32(),generation=r.ReadInt32();
             if(id< -1 || id>254 || mask<0 || mask>63 || generation<0 || (id<0)!=(mask==0))
                 throw new IOException("实时订阅范围无效");
             if(id!=p.Watch || mask!=p.Mask || generation!=p.PeerGeneration){
-                p.DirtyCells.Clear();p.Resync=false;p.Watch=id;p.Mask=mask;p.PeerGeneration=generation;
+                p.ResetCells();p.Resync=false;p.Watch=id;p.Mask=mask;p.PeerGeneration=generation;
             }
             if(n==12)return;
             if(n<28)throw new IOException("实时订阅正文截断");
@@ -239,11 +278,15 @@ namespace GalaxyCoop.Native {
                 var ev=p.Changes.Peek();
                 if(ev.Version>p.Delivered)continue;
                 p.Changes.Dequeue();
-                if(ev.Version<p.Delivered || !confirmed[i] || ev.World!=p.LocalView || ev.Generation!=p.Generation)continue;
+                if(p.MissingBaseline.Contains(ev.World) || ev.Version<p.Delivered || !confirmed[i] || ev.World!=p.LocalView || ev.Generation!=p.Generation)continue;
                 try{
                     ChangeCells+=Codec.BeginChanges(i,ev.World,ev.Layers,ev.Data);ChangeBatches++;
                     Timer(ev.World).Last=LastView=Time.realtimeSinceStartup;
-                }catch{if(Codec.FourStaged)damaged=true;throw;}
+                }catch(Exception ex){
+                    if(Codec.FourStaged){damaged=true;throw;}
+                    PairRoom.ViewWarning("events W"+ev.World,ex);
+                    p.Changes.Clear();Correct(ev.World);
+                }
                 return true;
             }
             return false;

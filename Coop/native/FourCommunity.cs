@@ -276,8 +276,9 @@ namespace GalaxyCoop.Native {
             if(me==0){
                 life[from]=r.ReadInt32();votes[from]=r.ReadInt32();
                 int latency=r.ReadInt32();
-                if(life[from]<0 || life[from]>2 || latency<0 || latency>15000)throw new InvalidDataException("席位状态异常");
-                if(latency>0){Group.Sample(latency);ObserveDelay(from,latency);}
+                if(life[from]<0 || life[from]>2)throw new InvalidDataException("席位状态异常");
+                if(latency<0 || latency>15000)RoomChat.WarnInvalid();
+                else if(latency>0){Group.Sample(latency);ObserveDelay(from,latency);}
                 int count=r.ReadInt32();if(count<0 || count>64)throw new InvalidDataException("占领记录过多");
                 var ids=new int[count];for(int i=0;i<count;i++)ids[i]=r.ReadInt32();
                 Plan(from,ids);
@@ -314,8 +315,8 @@ namespace GalaxyCoop.Native {
         internal void ReadGroup(BinaryReader r,int from){
             string text=r.ReadString();
             if(text.Length>0){
-                if(!PairProtocol.ValidMessage(text))throw new InvalidDataException("群聊格式错误");
-                var line=Group.Add(0,text,false);line.Seat=Player(from);line.PlayerIndex=from;
+                if(!PairProtocol.ValidMessage(text))RoomChat.WarnInvalid();
+                else {var line=Group.Add(0,text,false);line.Seat=Player(from);line.PlayerIndex=from;}
             }
             int films=r.ReadInt32();if((films&~3)!=0)throw new InvalidDataException("未知剧情");
             Mark.FilmReceived|=films;

@@ -32,10 +32,17 @@ namespace GalaxyCoop.Native
                     records.Write(count);
                     foreach(var e in rows){
                         if(e.Kind!="building")continue;
-                        var root=e.Local.GetComponent<SaveLoadRoot>();
-                        if(root==null)throw new InvalidDataException("建筑缺少原版保存组件 "+e.Tag);
                         scratch.SetLength(0);
-                        root.Save(body);
+                        try{
+                            var root=e.Local.GetComponent<SaveLoadRoot>();
+                            if(root==null)throw new InvalidDataException("建筑缺少原版保存组件 "+e.Tag);
+                            root.Save(body);
+                        }catch(Exception ex){
+                            if(transfer)throw;
+                            // This opaque archive is not deserialized for display.
+                            ViewWarning("legacy building "+e.Tag,ex);
+                            scratch.SetLength(0);
+                        }
                         records.Write(e.Cell);records.Write(e.Tag);
                         records.Write((int)scratch.Length);records.Write(scratch.GetBuffer(),0,(int)scratch.Length);
                         if(stream.Position-start>(transfer?OwnerStream.SceneLimit:SnapshotCodec.Limit))throw new InvalidDataException("建筑原版记录超过容量");

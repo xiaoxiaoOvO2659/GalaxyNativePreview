@@ -289,68 +289,22 @@ namespace GalaxyCoop.Native
                 if(id==null || id.PrefabTag==p.Element.tag || p.MassPerUnit<=0 || !Game.IsCorrectDlcActiveForCurrentSave(id))return false;
                 try{StateFields(obj,null,false,true);return true;}catch(InvalidDataException){return false;}
             }
-            private static bool CatalogueEntry(GameObject obj){
-                if(!KnownSpecial(obj))return ParcelDefinition(obj);
-                if(obj.GetComponent<PrimaryElement>()==null)return false;
-                try{StateFields(obj,null,false,true);return true;}catch(InvalidDataException){return false;}
+            // Keep the v74 framing, but never gate cargo on a peer inventory.
+            private static void WriteCatalogue(BinaryWriter w){
+                w.Write(true);w.Write((byte)0);
             }
-            private static ulong ItemKey(GameObject prefab){
-                var p=prefab.GetComponent<PrimaryElement>();
-                var key=prefab.GetComponent<KPrefabID>().PrefabTag.Name+"|"+(int)p.ElementID+"|"+
-                    p.MassPerUnit.ToString("R",System.Globalization.CultureInfo.InvariantCulture);
-                var ext=StateFields(prefab,null,false,true);
-                key+="|"+string.Join(",",prefab.GetComponents<Storage>().Select(pocket=>PocketKey(pocket).Length+":"+PocketKey(pocket)).ToArray())+"|"+(ext==null?"":ext.Schema);
-                using(var sha=System.Security.Cryptography.SHA256.Create())
-                    return BitConverter.ToUInt64(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(key)),0);
-            }
-            private static ulong[] catalogue;
-            private static object registeredPrefabs;
-            private static int registryCount;
-            private readonly HashSet<ulong> remoteItems=new HashSet<ulong>();
-            private int catalogOffset,catalogReceived;
-            private bool catalogReady;
-            private void WriteCatalogue(BinaryWriter w){
-                if(catalogue==null || !ReferenceEquals(registeredPrefabs,Assets.Prefabs) || registryCount!=Assets.Prefabs.Count){
-                    catalogue=Assets.Prefabs.Where(x=>x!=null && CatalogueEntry(x.gameObject)).Select(x=>ItemKey(x.gameObject)).Distinct().ToArray();
-                    registeredPrefabs=Assets.Prefabs;registryCount=Assets.Prefabs.Count;
-                }
-                if(catalogOffset>=catalogue.Length)catalogOffset=0;
-                w.Write(catalogReady);
-                if(peerHasCatalog){w.Write((byte)0);return;}
-                int n=Math.Min(32,catalogue.Length-catalogOffset);
-                w.Write((byte)(n+1));w.Write(catalogue.Length);w.Write(catalogOffset);
-                for(int i=0;i<n;i++)w.Write(catalogue[catalogOffset++]);
-            }
-            private bool peerHasCatalog;
-            private void ReadCatalogue(BinaryReader r){
-                peerHasCatalog=r.ReadBoolean();
-                int n=r.ReadByte()-1;if(n<0)return;
-                int total=r.ReadInt32(),start=r.ReadInt32();
-                if(total<0 || total>1000000 || start<0 || start>total || n>32 || n>total-start)
-                    throw new InvalidDataException("物品目录分段无效");
-                bool accept=!catalogReady && (start==0 || start==catalogReceived);
-                if(accept && start==0){remoteItems.Clear();catalogReceived=0;}
-                for(int i=0;i<n;i++){ulong key=r.ReadUInt64();if(accept)remoteItems.Add(key);}
-                if(accept){catalogReceived+=n;catalogReady=catalogReceived==total;}
-            }
-            private void CheckNestedDefinitions(Special s){
-                if(s==null)return;
-                if(!s.RegisteredParcel && (!catalogReady || !remoteItems.Contains(ItemKey(Prefab(s.Tag)))))
-                    throw new InvalidDataException("目标玩家尚未确认物品 "+s.Tag+"，已保留在发送端");
-                if(s.Bins==null)return;
-                foreach(var bin in s.Bins)foreach(var child in bin){
-                    if(child.Tag!=null && child.Tag!=ElementLoader.FindElementByHash(child.Element).tag.Name &&
-                        !KnownSpecial(Prefab(child.Tag)) && (!catalogReady || !remoteItems.Contains(ItemKey(Prefab(child.Tag)))))
-                        throw new InvalidDataException("目标玩家尚未确认内部物品 "+child.Tag);
-                    CheckNestedDefinitions(child.Extra);
-                }
+            private static void ReadCatalogue(BinaryReader r){
+                r.ReadBoolean();
+                int n=r.ReadByte()-1;
+                if(n<0)return;
+                r.ReadInt32();r.ReadInt32();
+                for(int i=0;i<n;i++)r.ReadUInt64();
             }
             private void PrepareParcel(GameObject obj,StackView item){
                 var prefab=Prefab(item.Tag);
                 if(!fourLane || !ParcelDefinition(prefab) || !ParcelDefinition(obj))
                     throw new InvalidDataException("无法无损交割该物品，请核对扩展组件 "+item.Tag);
-                if(!catalogReady || !remoteItems.Contains(ItemKey(prefab)))
-                    throw new InvalidDataException(!catalogReady?"等待目标玩家同步物品目录":"目标玩家缺少匹配的物品定义 "+item.Tag+"，货物保留在发送端，请核对模组和 DLC");
+
                 if(item.Extra==null)item.Extra=CaptureSpecial(obj,false,new HashSet<int>{obj.GetInstanceID()},0);
                 item.Extra.RegisteredParcel=true;
                 CheckSpecial(item);
@@ -372,7 +326,7 @@ namespace GalaxyCoop.Native
                                 throw new InvalidDataException("不支持此类货物，请移出发射器");
                             ValidateStack(item);
                         }
-                        if(fourLane)CheckNestedDefinitions(item.Extra);
+
                         w.Write((int)item.Element);w.Write(item.Mass);w.Write(item.Temp);w.Write(item.Disease);w.Write(item.Count);
                         w.Write(item.Extra==null?"":JsonConvert.SerializeObject(item.Extra,ItemFormat));
                     }
@@ -385,36 +339,59 @@ namespace GalaxyCoop.Native
 
             private static StackView[] DecodeCargo(byte[] bytes,int from,int to)
             {
+                return ParseGoods(bytes,from,to,null);
+            }
+            private static StackView[] ParseGoods(byte[] bytes,int from,int to,List<int> errors,int offset=0)
+            {
                 using(var r=new BinaryReader(new MemoryStream(bytes))){
                     if(r.ReadInt32()!=from || r.ReadInt32()!=to || from==to)throw new InvalidDataException("货舱星球归属错误");
                     int n=r.ReadInt32();
                     bool extended=n<0;
-                    if(extended)n=checked(-n);
+                    if(n< -128)throw new InvalidDataException("货舱长度错误");
+                    if(extended)n=-n;
                     if(n<1 || n>128 || (!extended && bytes.Length!=12+n*17))throw new InvalidDataException("货舱长度错误");
                     var result=new StackView[n];
                     // Storage.Transfer subtracts units. For an egg one unit weighs two kilograms.
                     float units=0;
                     for(int i=0;i<n;i++){
+                        int rowStart=(int)r.BaseStream.Position;
                         var v=new StackView{Element=(SimHashes)r.ReadInt32(),Mass=r.ReadSingle(),Temp=r.ReadSingle(),
                             Disease=r.ReadByte(),Count=r.ReadInt32()};
-                        var element=ElementLoader.FindElementByHash(v.Element);
-                        if(element==null || v.Element==SimHashes.Vacuum || v.Element==SimHashes.Void)
-                            throw new InvalidDataException("未知发射原料");
+                        // Read the complete framed row before attempting any optional item checks.
                         string detail=extended?r.ReadString():"";
-                        if(detail.Length!=0){
-                            v.Extra=JsonConvert.DeserializeObject<Special>(detail,ItemFormat);
-                            if(v.Extra==null)throw new InvalidDataException("物品属性为空");
-                            CheckSpecial(v);
-                            if(v.Extra.RegisteredParcel)v.Tag=v.Extra.Tag;
-                        }else{
-                            if(element.IsSolid)v.Tag=element.tag.Name;
-                            ValidateStack(v);
+                        try{
+                            var element=ElementLoader.FindElementByHash(v.Element);
+                            if(element==null || v.Element==SimHashes.Vacuum || v.Element==SimHashes.Void)
+                                throw new InvalidDataException("未知发射原料");
+                            if(detail.Length!=0){
+                                v.Extra=JsonConvert.DeserializeObject<Special>(detail,ItemFormat);
+                                if(v.Extra==null)throw new InvalidDataException("物品属性为空");
+                                CheckSpecial(v);
+                                if(v.Extra.RegisteredParcel)v.Tag=v.Extra.Tag;
+                            }else{
+                                if(element.IsSolid)v.Tag=element.tag.Name;
+                                ValidateStack(v);
+                            }
+                            result[i]=v;
+                            units+=v.Extra==null?v.Mass:v.Extra.Units;
+                        }catch(Exception ex){
+                            if(errors==null || !ViewFault(ex))throw;
+                            errors.Add(offset+i+1);
+                            var report=errors as RowErrors;
+                            if(report!=null){
+                                report.Describe(v,detail,ex);
+                                // Preserve exact bytes, including fields the local client cannot deserialize.
+                                using(var frame=new MemoryStream())using(var w=new BinaryWriter(frame)){
+                                    w.Write(from);w.Write(to);w.Write(extended?-1:1);
+                                    w.Write(bytes,rowStart,(int)r.BaseStream.Position-rowStart);
+                                    report.Raw.Add(frame.ToArray());
+                                }
+                            }
+                            Debug.LogWarning("[Galaxy Transit] cargo row "+(offset+i+1)+" "+ex.GetBaseException().Message);
                         }
-                        result[i]=v;
-                        units+=v.Extra==null?v.Mass:v.Extra.Units;
                     }
-                    if(r.BaseStream.Position!=bytes.Length || !(units>0 && units<=200.01f))throw new InvalidDataException("发射载荷超限");
-                    return result;
+                    if(r.BaseStream.Position!=bytes.Length || !(units<=200.01f && (units>0 || (errors!=null && result.All(item=>item==null)))))throw new InvalidDataException("发射载荷超限");
+                    return errors==null?result:result.Where(x=>x!=null).ToArray();
                 }
             }
 
@@ -464,7 +441,7 @@ namespace GalaxyCoop.Native
                     }
                     Util.KDestroyGameObject(pod);
                 }catch(Exception e){
-                    if(committing==this)throw;
+                    if(fourLane || committing==this)throw;
                     fault="跨星发射已停止 "+e.Message;
                     Show(fault);
                 }
@@ -503,7 +480,11 @@ namespace GalaxyCoop.Native
                     if(other.Sent!=durable.Received+1 || other.Previous!=durable.Receipt || other.Cargo.Length==0 ||
                         (waiting!=null && (waiting.Id!=other.Id || !waiting.Cargo.SequenceEqual(other.Cargo))))
                         throw new InvalidDataException("交割顺序或货物内容分叉");
-                    if(!IsTicket(other.Cargo))CheckManifest(other.Cargo,true);
+                    if(fourLane && LooseGoods(other.Cargo)){
+                        var route=ReadRoute(other.Cargo,true);
+                        if(IsPipe(other.Cargo))CheckWarpRoute(route,true);
+                    }
+                    else if(!IsTicket(other.Cargo))CheckManifest(other.Cargo,true);
                     if(IsDock(other.Cargo) && ReadShipment(other.Cargo).Goods.Id!=other.Id)
                         throw new InvalidDataException("对接事务编号不一致");
                 }
@@ -563,9 +544,20 @@ namespace GalaxyCoop.Native
                 }
             }
 
+            private bool pendingPersist;
+            private Guid persistId;
+            private float retryPersistAt;
+            private int writeFailures;
+            private string persistPath;
             private void TickFreight()
             {
                 if(durable==null)return;
+                if(pendingPersist){
+                    // SaveBarrier blocks external saves while committing. Retry only this internal commit.
+                    if(Time.realtimeSinceStartup>=retryPersistAt && activeSave==null && committing==this)
+                        PersistTransfer(persistId,writing.Received!=durable.Received);
+                    return;
+                }
                 if(writing==null && replica!=null && (replica.ImpactPlaying || replica.StoryPlaying>0))return;
                 if(writing==null && !ownershipDirty && pendingReply==null)ResolveRescue();
                 if(writing==null && pendingReply!=null){
@@ -602,7 +594,31 @@ namespace GalaxyCoop.Native
                     next.Received=waiting.Sent;
                     next.Receipt=waiting.Id;
                     next.ReceiptHash=!fourLane && (IsTicket(waiting.Cargo) || IsDock(waiting.Cargo))?null:HashPlanet(waiting.Cargo);
-                    if(IsPipe(waiting.Cargo)){
+                    if(fourLane && LooseGoods(waiting.Cargo)){
+                        var route=ReadRoute(waiting.Cargo,true);
+                        var refused=new RowErrors();
+                        if(IsPipe(waiting.Cargo)){
+                            if(!ArrivePipe(waiting.Cargo))return;
+                        }else if(IsOrbital(waiting.Cargo)){
+                            StackView[][] pods=null;
+                            try{pods=ReadOrbit(waiting.Cargo,route,refused).Where(p=>p.Length!=0).ToArray();}
+                            catch(Exception ex){if(!ReviewEntireShipment(ex))return;}
+                            if(pods!=null && !ApproveGoods(refused,pods.Sum(p=>p.Length)))return;
+                            committing=this;
+                            if(!discarding && !onlyDeferred){
+                                reviewedPods=pods;
+                                orbitArrivals=pods.Select(p=>Land(p,route,true)).ToArray();
+                                arriving=orbitArrivals[0];
+                            }
+                        }else{
+                            StackView[] goods=null;
+                            try{goods=ParseGoods(waiting.Cargo,route.From,route.To,refused);}
+                            catch(Exception ex){if(!ReviewEntireShipment(ex))return;}
+                            if(goods!=null && !ApproveGoods(refused,goods.Length))return;
+                            committing=this;
+                            if(!discarding && !onlyDeferred)arriving=Land(goods,route);
+                        }
+                    }else if(IsPipe(waiting.Cargo)){
                         if(!ArrivePipe(waiting.Cargo))return;
                     }else if(IsDock(waiting.Cargo)){
                         if(!ReceiveShipment()){
@@ -644,24 +660,61 @@ namespace GalaxyCoop.Native
                 else if(crew && arriving!=null && arriving.GetComponent<Clustercraft>()!=null){if(!FinishRocket())return;}
                 else if(crew && pendingRescue!=null)VerifyRescue();
                 else if(crew && (arriving==null || arriving.GetComponent<MinionStorage>().GetStoredMinionInfo().Count!=1))throw new InvalidDataException("载人舱未就绪，请恢复上一次交割档");
-                if(inbound && !crew && !IsPipe(waiting.Cargo) && !IsDock(waiting.Cargo) && arriving!=null && arriving.GetSMI<RailGunPayload.StatesInstance>().IsTraveling())return;
-                if(inbound && !crew && !IsPipe(waiting.Cargo) && !IsDock(waiting.Cargo) && (arriving==null || arriving.GetComponent<Storage>().MassStored()<=0))
+                if(inbound && !onlyDeferred && !discarding && !crew && !IsPipe(waiting.Cargo) && !IsDock(waiting.Cargo) && arriving!=null && arriving.GetSMI<RailGunPayload.StatesInstance>().IsTraveling())return;
+                if(inbound && !onlyDeferred && !discarding && !crew && !IsPipe(waiting.Cargo) && !IsDock(waiting.Cargo) && (arriving==null || arriving.GetComponent<Storage>().MassStored()<=0))
                     throw new InvalidDataException("到站货舱未就绪，停止确认并恢复上次交割档");
-                if(inbound && IsOrbital(waiting.Cargo))CheckOrbit();
+                if(inbound && !onlyDeferred && !discarding && IsOrbital(waiting.Cargo))CheckOrbit();
                 if(inbound)ReceivePeople(crew && (pendingRescue!=null?pendingRescue.People:arriving.GetComponent<Clustercraft>()==null || landedPeople));
                 var id=skyWrite!=null?(skyWrite.Received!=sky.Received?skyWrite.Receipt:skyWrite.Id):mineWrite!=null?mineWrite.Id:inbound?writing.Receipt:writing.Id;
-                Directory.CreateDirectory(Path.GetDirectoryName(journal));
+                if(inbound && deferredRows!=null)StageDeferred(id);
                 if(fourLane)StageBook();
-                string path=SaveTransfer(fourLane?"Four-P"+(peerSeat+1):skyWrite!=null?"Sky":mineWrite!=null?"Mining":savingKnowledge?"Knowledge":"Freight",id);
-                string stamp=FlightStamp();
-                string temp=Path.Combine(FreightRoot,"~"+Guid.NewGuid().ToString("N")+".tmp");
-                string fileHash=NativeMod.Digest(path);
+                persistId=id;pendingPersist=true;persistPath=null;writeFailures=0;
+                PersistTransfer(id,inbound);
+            }
+            // Re-enter only the persistence phase. No repeated landing, crew spawn or inventory changes.
+            private void PersistTransfer(Guid id,bool inbound){
+                string path,stamp,fileHash;
+                try{
+                Directory.CreateDirectory(Path.GetDirectoryName(journal));
+                if(fourLane && persistPath==null && (inbound || writing.Sent!=durable.Sent)){
+                    string intent=journal+"."+id.ToString("N")+".pending";
+                    if(!File.Exists(intent)){
+                        string stage=intent+".tmp";
+                        using(var stream=new FileStream(stage,FileMode.Create,FileAccess.Write,FileShare.None))
+                        using(var output=new BinaryWriter(stream)){
+                            output.Write(id.ToByteArray());output.Write(inbound);
+                            PutBytes(output,replica.FourBooks[peerSeat]);
+                            PutBytes(output,inbound?waiting.Cargo:null);
+                            PutBytes(output,inbound?laneCabin:null);
+                            output.Flush();stream.Flush(true);
+                        }
+                        File.Move(stage,intent);
+                    }
+                }
+                path=persistPath??SaveTransfer(fourLane?"Four-P"+(peerSeat+1):skyWrite!=null?"Sky":mineWrite!=null?"Mining":savingKnowledge?"Knowledge":"Freight",id);
+                persistPath=path;
+                stamp=FlightStamp();
+                string temp=journal+".tmp";
+                fileHash=NativeMod.Digest(path);
                 if(fourLane)four.CaptureTransfer(path,fileHash,peerSeat,id,skyWrite!=null?"公共事件":mineWrite!=null?"资源结算":savingKnowledge?"知识交接":inbound?"到站":"离站");
                 File.WriteAllLines(temp,new[]{stamp,path,id.ToString(),fileHash});
                 using(var f=new FileStream(temp,FileMode.Open,FileAccess.ReadWrite,FileShare.None))f.Flush(true);
                 if(File.Exists(journal))File.Replace(temp,journal,null);
                 else File.Move(temp,journal);
                 head=stamp;
+                }catch(Exception ex){
+                    if(!fourLane || (!(ex is IOException) && !(ex is UnauthorizedAccessException)) || ex is InvalidDataException)throw;
+                    writeFailures++;
+                    retryPersistAt=Time.realtimeSinceStartup+Math.Min(30,writeFailures*3);
+                    if(writeFailures==1 || writeFailures%10==0){
+                        Show(LocaleGT.T("交割写入失败，保留数据并自动重试")+" · "+ex.Message);
+                        Debug.LogWarning("[Galaxy Persistence] retry "+id+" "+ex);
+                    }
+                    return;
+                }
+                pendingPersist=false;persistPath=null;
+                if(fourLane)try{File.Delete(journal+"."+id.ToString("N")+".pending");}
+                catch(Exception ex){Debug.LogWarning("[Galaxy Persistence] retained intent "+ex.Message);}
                 if(!fourLane)try{StoreHistory(binding,path,stamp,id,"交割",fileHash);}catch(Exception e){HistoryWarning(e);}
                 refreshTrial=0;
                 bool ownershipOnly=ownershipDirty && writing.Sent==durable.Sent && !inbound;
@@ -674,7 +727,12 @@ namespace GalaxyCoop.Native
                 committing=null;
                 if(!inbound && IsCabin(durable.Cargo))forcePublication=true;
                 writing=null;
-                if(inbound){laneCabin=null;pendingRescue=null;orbitArrivals=null;waiting=null;waitingOffer=null;arriving=null;boardingLoad=null;boardingShip=null;pendingRider=null;}
+                if(inbound && reviewId==id && (reviewToken!=null || automaticChoice)){
+                    SaveRule();
+                    string note=LocaleGT.T(queueShipment?"已保存到待处理队列":discarding?"已丢弃该笔货物":"已接收，异常物品已存档")+" · "+id.ToString("N").Substring(0,8);
+                    four.NotifyAll((automaticChoice?LocaleGT.T("自动处理")+" · ":"")+note);
+                }
+                if(inbound){reviewedPods=null;discarding=onlyDeferred=queueShipment=false;deferredRows=null;ClearGoodsReview();laneCabin=null;pendingRescue=null;orbitArrivals=null;waiting=null;waitingOffer=null;arriving=null;boardingLoad=null;boardingShip=null;pendingRider=null;}
                 if(skyWrite!=null){CommitSky(path);return;}
                 if(mineWrite!=null){CommitMining(path);return;}
                 if(savingKnowledge){

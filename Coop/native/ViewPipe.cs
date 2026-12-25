@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -8,13 +9,16 @@ namespace GalaxyCoop.Native {
     private sealed partial class FourSession {
         private sealed partial class Pipe {
             internal int Ask,Requested,Known;
+            internal readonly System.Collections.Generic.HashSet<int> MissingBaseline=new System.Collections.Generic.HashSet<int>();
             internal bool Dirty=true,RetryFirstPlan,ForceFull;
             internal int RequestedBasis;
-            internal ViewRequest Awaiting,ToCapture;
-            internal byte[] Previous;
+            internal ViewRequest Awaiting,ToCapture,PackingPlan;
+            internal float PackAfter;
+            internal byte[] Previous,DecodedBasis;
+            internal int BackgroundCursor,ActiveBurst;
             internal Task<SnapshotCodec.Frame> Packing;
         }
-        internal long ViewRx,ViewTx,ViewPackets;
+        internal long ViewRx,ViewTx,ViewPackets,SharedCaptures,RawPublished,PackedPublished;
         internal float Rate,LastCost,LastView=-1;
         private long rateStart;
         private float rateAt;
@@ -36,11 +40,29 @@ namespace GalaxyCoop.Native {
             }
             if(p.Awaiting!=null || !p.Dirty){w.Write(0);return;}
             var plan=new ViewRequest();
-            foreach(int id in Published(Mark,seat)){
+            var ids=Published(Mark,seat);
+            int focus=ClusterManager.Instance.activeWorldId;
+            // Bootstrap and manual pulls retain all selected layers. Separate a busy
+            // foreground world from overdue background work without starving it.
+            bool batch=LocaleGT.Auto && ids.Length>1 && p.Ask>0 && !p.ForceFull && !ids.Any(id=>Timer(id).Manual);
+            int chosen=-1;
+            if(batch){
+                if(p.ActiveBurst<2 && ids.Contains(focus) && Due(focus,false,false)!=0)chosen=focus;
+                else for(int k=0;k<ids.Length;k++){
+                    int pos=(p.BackgroundCursor+k)%ids.Length;
+                    if(ids[pos]==focus || Due(ids[pos],false,false)==0)continue;
+                    chosen=ids[pos];p.BackgroundCursor=(pos+1)%ids.Length;break;
+                }
+                if(chosen<0 && ids.Contains(focus) && Due(focus,false,false)!=0)chosen=focus;
+                p.ActiveBurst=chosen==focus?Math.Min(2,p.ActiveBurst+1):0;
+            }
+            p.Dirty=false;
+            foreach(int id in ids){
+                if(batch && id!=chosen){if(Due(id,false,false)!=0)p.Dirty=true;continue;}
                 int mask=Due(id,p.Ask==0,true);
                 if(mask!=0)plan.Layers.Add(id,mask);
             }
-            p.Dirty=false;p.Awaiting=plan;
+            p.Awaiting=plan;
             p.Ask=checked(p.Ask+1);
             // Never invalidate a delta while an earlier response is still in flight.
             p.RequestedBasis=p.ForceFull || p.Ask==1?0:basisVersion[seat];
@@ -56,7 +78,7 @@ namespace GalaxyCoop.Native {
             var p=links[seat];
             int known=r.ReadInt32(),n=r.ReadByte();
             if(serial!=checked(p.Requested+1) || (known!=0 && known!=p.Requested) ||
-                p.Packing!=null || p.Send!=null || p.ToCapture!=null)
+                p.Packing!=null || (p.Send!=null && known!=0) || p.ToCapture!=null)
                 throw new InvalidDataException("订阅请求或基准序号异常");
             var plan=new ViewRequest();
             for(int j=0;j<n;j++){
@@ -67,23 +89,46 @@ namespace GalaxyCoop.Native {
                 // CaptureFour always intersects these ids with our current ownership.
                 plan.Layers.Add(id,mask);
             }
+            // A verified full refresh can supersede an incomplete read-only stream.
+            if(p.Send!=null){p.Send=null;p.Offset=0;}
             p.Requested=serial;p.Known=known;p.ToCapture=plan;
         }
         private void CaptureView(){
             for(int k=0;k<Size;k++){
                 int i=captureCursor++%Size;var p=links[i];
-                if(i==me || !Online(i) || p.ToCapture==null)continue;
+                if(i==me || !Online(i) || p.ToCapture==null || Time.realtimeSinceStartup<p.PackAfter)continue;
                 float start=Time.realtimeSinceStartup;
-                p.Packing=Codec.CaptureFour(p.Known==0?null:p.Previous,p.Known,p.ToCapture);
+                try{
+                    int prefix;
+                    var raw=Codec.CaptureFour(p.ToCapture,out prefix);
+                    var plan=p.ToCapture;
+                    for(int j=0;j<Size;j++){
+                        var q=links[j];
+                        if(j==me || q.ToCapture==null || !Online(j) || start<q.PackAfter ||
+                            q.ToCapture.Layers.Count!=plan.Layers.Count || plan.Layers.Any(x=>q.ToCapture.For(x.Key)!=x.Value))continue;
+                        q.Packing=PlanetDelta.Pack(raw.Array,raw.Count,prefix,q.Known==0?null:q.Previous,q.Known);
+                        q.PackingPlan=q.ToCapture;q.ToCapture=null;
+                        if(j!=i)SharedCaptures++;
+                    }
+                }
+                catch(Exception ex){PairRoom.ViewWarning("capture P"+(i+1),ex);p.PackAfter=Time.realtimeSinceStartup+5;continue;}
                 LastCost=(Time.realtimeSinceStartup-start)*1000;
-                p.ToCapture=null;return;
+                return;
             }
         }
         private void CompleteViews(){
             foreach(var p in links){
                 if(p==null || p.Packing==null || !p.Packing.IsCompleted)continue;
-                var f=p.Packing.GetAwaiter().GetResult();p.Packing=null;
+                SnapshotCodec.Frame f;
+                try{f=p.Packing.GetAwaiter().GetResult();}
+                catch(Exception ex){
+                    PairRoom.ViewWarning("packing",ex);
+                    p.Packing=null;p.ToCapture=p.PackingPlan;p.Known=0;
+                    p.PackAfter=Time.realtimeSinceStartup+5;continue;
+                }
+                p.Packing=null;p.PackingPlan=null;
                 p.Send=new Frame{Seat=me,Version=p.Requested,Body=f.Bytes,Hash=f.Hash,Base=f.Delta?p.Known:0};
+                RawPublished+=f.Original;PackedPublished+=f.Bytes.Length;
                 p.Previous=f.Next.Length<=CacheLimit?f.Next:null;
             }
         }
@@ -91,7 +136,10 @@ namespace GalaxyCoop.Native {
             int i=decodingSeat;
             if(i<0 || instance==Guid.Empty || decodingPipe!=links[i])return;
             var p=links[i];LastView=Time.realtimeSinceStartup;
-            foreach(var entry in p.Awaiting.Layers)if(!rejectedViews.Contains(entry.Key))Timer(entry.Key).Last=LastView;
+            foreach(var entry in p.Awaiting.Layers)if(!rejectedViews.Contains(entry.Key)){
+                p.MissingBaseline.Remove(entry.Key);
+                Timer(entry.Key).Last=LastView;delayedViews.Remove(entry.Key);
+            }
             p.Delivered=p.Ask;
             confirmed[i]=true;ViewPackets++;p.Awaiting=null;
             if(Codec.RefreshedHistory){

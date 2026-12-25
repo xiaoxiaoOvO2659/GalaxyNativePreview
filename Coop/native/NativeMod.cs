@@ -103,6 +103,7 @@ namespace GalaxyCoop.Native
             catch (Exception error)
             {
                 StopGuest(error.GetBaseException().Message);
+                if(error is InvalidDataException || error is EndOfStreamException || error.Message.Contains("协议"))SafetyAlert(error.Message);
             }
         }
 
@@ -225,6 +226,7 @@ namespace GalaxyCoop.Native
                     if (host != null) host.Dispose();
                     host = null;
                     StopGuest(error.GetBaseException().Message);
+                    if(error is InvalidDataException || error is EndOfStreamException || error.Message.Contains("协议"))SafetyAlert(error.Message);
                 }
             }
         }
@@ -237,7 +239,7 @@ namespace GalaxyCoop.Native
                 CleanupFour();
                 StopPair(null);
                 ClearTrial();ResetVaultScreen();ResetHistoryView();
-                ForgetSession();PairRoom.ClearDefinitions();ResetSaveQueue();committing=null;finishingScene=null;CancelRetry();pairedSteamLobby=0;
+                safetyIssue=null;ForgetSession();PairRoom.ClearDefinitions();ResetSaveQueue();committing=null;finishingScene=null;CancelRetry();pairedSteamLobby=0;
                 if (localStart != null && (localStart.Loaded || localStart.Failure != null))
                 {
                     if (localStart.Server != null) localStart.Server.Dispose();

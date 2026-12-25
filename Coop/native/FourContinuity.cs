@@ -218,15 +218,20 @@ namespace GalaxyCoop.Native {
                 lanes[i].ReadLane(msg);ReadFrame(r,p,i);cards[i].RemoteReady=readyOnPeer;
             }
         }
+        private void RetryPeerLater(int i,string reason){
+            links[i].Contact=-100;confirmed[i]=false;
+            var card=cards[i];card.RemoteReady=false;card.Call=Guid.Empty;
+            card.Next=Time.realtimeSinceStartup+10;
+            Show(Player(i)+" · "+LocaleGT.T("直连核对失败，10 秒后自动重试")+" · "+reason);
+        }
         private byte[] PeerAnswer(int i,byte[] data){
-            if(!peersOnly || i<=me || cards[i]==null || returning || float.IsPositiveInfinity(cards[i].Next))return new byte[]{0};
+            if(!peersOnly || i<=me || cards[i]==null || returning || Time.realtimeSinceStartup<cards[i].Next)return new byte[]{0};
             if(data.Length>=4 && BitConverter.ToInt32(data,0)==HostedMagic)return new byte[]{0};
             try{ReadDirect(i,data,true);return PeerPacket(i,links[i].Sequence);}
             catch(TimeoutException){return new byte[]{0};}
             catch(Exception e){
-                links[i].Contact=-100;confirmed[i]=false;
-                fourIssue=Player(i)+" 直连停止 · "+e.GetBaseException().Message;
-                cards[i].Next=float.PositiveInfinity;Show(fourIssue);Debug.LogWarning("[Galaxy Peers] "+e);
+                RetryPeerLater(i,e.GetBaseException().Message);
+                Debug.LogWarning("[Galaxy Peers] "+e);
                 return new byte[]{2};
             }
         }
@@ -255,14 +260,13 @@ namespace GalaxyCoop.Native {
                         if(meshSteam && t.Status!=TaskStatus.RanToCompletion)SteamLobby.Instance.RotatePeer(c.Steam);
                         var error=t.Exception;
                         if((error!=null && error.GetBaseException() is InvalidDataException) || (t.Status==TaskStatus.RanToCompletion && t.Result[0]!=0))
-                            {links[i].Contact=-100;confirmed[i]=false;c.Next=float.PositiveInfinity;Show(Player(i)+" 拒绝直连，停止交割并核对版本和存档");continue;}
+                            {RetryPeerLater(i,LocaleGT.T("拒绝直连，停止交割并核对版本和存档"));continue;}
                         links[i].Contact=-100;confirmed[i]=false;c.Call=Guid.Empty;c.Next=now+2;continue;
                     }
                     if(links[i].Sequence>0 && !Online(i)){c.Call=Guid.Empty;confirmed[i]=false;continue;}
-                    try{ReadDirect(i,t.Result,false);}catch(InvalidDataException bad){
-                        if(committing!=null)throw;
-                        links[i].Contact=-100;confirmed[i]=false;c.Next=float.PositiveInfinity;
-                        Show(Player(i)+" 直连停止 · "+bad.Message);continue;
+                    try{ReadDirect(i,t.Result,false);}catch(Exception bad){
+                        if(!PairRoom.ViewFault(bad) || committing==lanes[i] && committing!=null)throw;
+                        RetryPeerLater(i,bad.Message);continue;
                     }
                     ObserveDelay(i,(int)((now-c.Started)*1000));
                     c.Next=now+(links[i].Send==null && links[i].Receive==null?PortraitDelay(i,.32f):0);

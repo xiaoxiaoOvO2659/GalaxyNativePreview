@@ -18,6 +18,11 @@ namespace GalaxyCoop.Native
             string detail=NativeMod.ClosingRoom?"上次房间仍在关闭，请返回主菜单重新读档":c.Error??c.Reason;
             Band(56,"本地存档",seat+"   ·   席位 "+(c.Source.FourSeat+1));
             Text(new Rect(20,107,502,42),label,failed||slow?amber:light,20,TextAnchor.MiddleCenter,true);
+            if((failed || slow) && !NativeMod.ClosingRoom && hiddenReview!="init:"+detail){
+                Block(new Rect(16,158,510,80),well);
+                Text(new Rect(27,161,484,74),detail,amber,15);
+                ReviewActions(detail,false,true);ExportButton();return;
+            }
             Block(new Rect(16,163,510,106),well);
             Text(new Rect(32,171,478,23),failed?"未通过的检查":"当前步骤",muted,14);
             Text(new Rect(32,196,478,64),detail,light,16,TextAnchor.MiddleLeft,true);
@@ -54,10 +59,30 @@ namespace GalaxyCoop.Native
                 "收 "+SpeedText(rx-lastIn,now-rateAt)+"     发 "+SpeedText(tx-lastOut,now-rateAt):"收 —    发 —";
             rateAt=now;lastIn=rx;lastOut=tx;
         }
+        private bool queuePanel;
+        private int heldIndex;
+        private string deleteHeld;
         private void FourDashboard(){
             var m=NativeMod.FourMarker;
             if(m==null){LocalCheckPanel();return;}
             if(NativeMod.EnrollDone(this))return;
+            if(queuePanel){
+                var list=NativeMod.HeldGoods();
+                if(list.Length==0){queuePanel=false;deleteHeld=null;return;}
+                heldIndex=Mathf.Clamp(heldIndex,0,list.Length-1);
+                string key=list[heldIndex];
+                Text(new Rect(24,70,460,48),LocaleGT.T("已搁置货物")+"    "+(heldIndex+1)+" / "+list.Length,light,19);
+                Text(new Rect(24,125,460,45),"ID  "+key.Split('/')[2],mint,15);
+                Text(new Rect(24,174,465,64),deleteHeld==key?"确认永久丢弃这批货物？":"恢复后尝试还原，无法解析的物品仍会保留。",muted,15);
+                if(Hit(new Rect(20,250,112,40),"‹",tile,light,17)){heldIndex--;deleteHeld=null;}
+                if(Hit(new Rect(141,250,112,40),"›",tile,light,17)){heldIndex++;deleteHeld=null;}
+                if(Hit(new Rect(264,250,210,40),"返回",tile,light,15)){queuePanel=false;deleteHeld=null;}
+                if(Hit(new Rect(20,305,222,42),"还原暂存物品",tile,mint,15)){NativeMod.ReleaseGoods(key,false);deleteHeld=null;}
+                if(Hit(new Rect(252,305,222,42),deleteHeld==key?"确认删除":"删除",plum,light,15)){
+                    if(deleteHeld==key){NativeMod.ReleaseGoods(key,true);deleteHeld=null;}else deleteHeld=key;
+                }
+                return;
+            }
             bool active=NativeMod.FourActive;
             bool host=m.FourSeat==0;
             var chat=NativeMod.Chat;
@@ -91,7 +116,11 @@ namespace GalaxyCoop.Native
                     if(Hit(new Rect(16,449,190,36),LocaleGT.Auto?"自适应同步 · 开":"自适应同步 · 关",tile,light,14))LocaleGT.Toggle();
                     if(Hit(new Rect(211,449,161,36),LocaleGT.Language,tile,light,14))LocaleGT.Cycle();
                 }
-                Band(154,"公共剧情","个人成就和奖励独立");
+                bool rules=NativeMod.HasGoodsRules;
+                int stored=NativeMod.PendingGoodsCount;
+                if(rules && Hit(new Rect(16,154,stored>0?316:510,37),"清除本次连接的货物自动处理规则",tile,light,14))NativeMod.ResetGoodsRules();
+                if(stored>0 && Hit(new Rect(rules?338:16,154,rules?188:510,37),LocaleGT.T(NativeMod.HeldGoods().Length>0?"已搁置货物":"还原暂存物品")+" · "+stored,tile,light,14)){if(NativeMod.HeldGoods().Length>0)queuePanel=true;else NativeMod.RetryStored();}
+                if(!rules && stored==0)Band(154,"公共剧情","个人成就和奖励独立");
                 if(rows==0){
                     Text(new Rect(30,204,482,46),"暂无公共剧情",light,20,TextAnchor.MiddleCenter,true);
                     Text(new Rect(35,251,472,56),"好友触发的公共剧情会出现在这里。\n你可以自行选择是否观看。",muted,15,TextAnchor.MiddleCenter);
@@ -168,7 +197,19 @@ namespace GalaxyCoop.Native
                     }else if(active){
                         string way=NativeMod.PeerMode?"好友直连":steamFour?"Steam":"TCP";
                         Band(100,way+" 联机","Galaxy4-"+m.FourId.Substring(0,12)+"-P"+(m.FourSeat+1));
-                        if(NativeMod.IdentityNotice!=null && offered==CSteamID.Nil){
+                        int visitor=NativeMod.VisitorIndex;
+                        if(!host && NativeMod.Observing){
+                            Text(new Rect(24,146,490,80),NativeMod.VisitStatus,mint,16);
+                            if(NativeMod.VisitFile!=null){
+                                Text(new Rect(24,225,490,70),System.IO.Path.GetFileName(NativeMod.VisitFile),light,14);
+                            }
+                        }else if(host && visitor>=0 && offered==CSteamID.Nil){
+                            int vacancy=NativeMod.VacantFor(visitor);
+                            Text(new Rect(24,145,490,40),LocaleGT.T("观众")+" · "+NativeMod.VisitorName(visitor),mint,17);
+                            Text(new Rect(24,183,490,64),vacancy==0?"没有可用的空席位，观众可留在房间。":"批准后发送空席位档。对方载入后，可在改派中分配星球。",light,15);
+                            if(vacancy>0 && Hit(new Rect(16,251,250,42),LocaleGT.T("批准空席位")+" P"+(vacancy+1),plum,light,15))NativeMod.AllowVisitor(visitor,true);
+                            if(Hit(new Rect(276,251,250,42),"稍后处理",tile,light))NativeMod.AllowVisitor(visitor,false);
+                        }else if(NativeMod.IdentityNotice!=null && offered==CSteamID.Nil){
                             Text(new Rect(24,146,489,92),NativeMod.IdentityNotice+" 编号冲突。覆盖只交换本地与来访实体的编号，不删除人员或舱内物资。",amber,15);
                             if(Hit(new Rect(16,251,250,42),"确认覆盖编号",plum,light))NativeMod.DecideIdentity(true);
                             if(Hit(new Rect(276,251,250,42),"保留本地编号",tile,light))NativeMod.DecideIdentity(false);
@@ -209,7 +250,7 @@ namespace GalaxyCoop.Native
                             NativeMod.StopFourRetry();CloseFour();
                         }
                     }else Text(new Rect(24,165,494,62),status,light,16,TextAnchor.MiddleCenter);
-                }catch(Exception e){fourError=e.GetBaseException().Message;}
+                }catch(Exception e){fourError=e.GetBaseException().Message;NativeMod.SafetyAlert(fourError);}
             }
             string error=!string.IsNullOrEmpty(fourError)?fourError:NativeMod.FourIssue;
 

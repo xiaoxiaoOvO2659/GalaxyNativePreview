@@ -70,12 +70,24 @@ namespace GalaxyCoop.Native
             var line=outgoing.Peek();
             packet.ChatId=line.Id;packet.Message=line.Text;
         }
+        private static float nextWarn;
+        internal static void WarnInvalid(){
+            float now=Time.realtimeSinceStartup;
+            if(now<nextWarn)return;
+            nextWarn=now+30;
+            Debug.LogWarning("[Galaxy Chat] Invalid chat or latency sample skipped");
+        }
         internal void Accept(PairPacket packet){
-            if(packet.ChatAck<Ack || packet.ChatAck>sent || (packet.ChatId!=0 && packet.ChatId!=received+1) ||
-                (!Host && packet.Latency!=0))throw new InvalidDataException("聊天序号或延迟来源异常");
-            if(Host)Sample(packet.Latency);
-            Ack=packet.ChatAck;
-            if(packet.Message!=null)Add(++received,packet.Message,false);
+            if(packet.Latency<0 || packet.Latency>15000 || (!Host && packet.Latency!=0))WarnInvalid();
+            else if(Host)Sample(packet.Latency);
+            if(packet.ChatAck<Ack || packet.ChatAck>sent)WarnInvalid();
+            else Ack=packet.ChatAck;
+            if(packet.ChatId==0)return;
+            if(packet.ChatId<=received || (long)packet.ChatId>received+8L){WarnInvalid();return;}
+            if(packet.ChatId!=received+1)WarnInvalid();
+            received=packet.ChatId;
+            if(PairProtocol.ValidMessage(packet.Message))Add(received,packet.Message,false);
+            else WarnInvalid();
         }
         internal void Written(PairPacket packet){
             if(packet.ChatId==0)return;
@@ -374,6 +386,7 @@ namespace GalaxyCoop.Native
             if(Hit(launch,"",tile,light)){
                 quickChat=false;expanded=!expanded;LeaveField();
             }
+            if(NativeMod.SafetyReason!=null)state="待处理";
             Bars(launch.x+11,launch.y+11,room);
             Text(new Rect(launch.x+35,launch.y,51,40),readOnly?"只读":"联机",readOnly?amber:light,15,TextAnchor.MiddleLeft,true);
             Text(new Rect(launch.x+70,launch.y,launch.width-76,40),state,SignalColor(room),14,TextAnchor.MiddleCenter);
@@ -397,7 +410,7 @@ namespace GalaxyCoop.Native
                 toast=new Rect(launcher.x,launcher.y-40,259,36);
                 if(Hit(toast,NativeMod.UpgradeInvitation?"保留双人档   ·   同意升级多人":"房主请求共同保存   ·   同意并保存",mint,ink,14))NativeMod.QueuePoint();
             }
-            if(!expanded){diagnosticOpen=false;LeaveField();ClearTcp();return;}
+            if(!expanded){hiddenSafety=confirmGoods=hiddenReview=confirmReview=null;safetyScroll=Vector2.zero;diagnosticOpen=false;LeaveField();ClearTcp();return;}
             if(room==null)quickChat=authorityTab=false;
             GUI.BeginGroup(pane);
             try{
@@ -405,6 +418,7 @@ namespace GalaxyCoop.Native
                     !NativeMod.HasOpeningTcp && !NativeMod.PairConfigured && !HasLobby && !working && !recover;
                 WindowTitle(front?"联机游戏":NativeMod.IsLocalPair || NativeMod.FourActive || NativeMod.FourSave || steamFour?"多人联机":"联机游戏");
                 if(diagnosticOpen){DiagnosticPanel();return;}
+                if(SafetyPanel())return;
                 if(Checking && !steamFour){
                     Text(new Rect(21,100,496,50),status,light,16);CheckPanel();ExportButton();
                     if(Hit(new Rect(18,393,506,41),"离开房间",tile,light))ResetRoom("已离开 Steam 房间",SteamReady());
@@ -655,6 +669,127 @@ namespace GalaxyCoop.Native
             }
             Text(new Rect(18,452,418,36),room.Moving?"交接完成后自动发送队列中的消息":room.Error??"Enter 发送     Esc 退出输入     仅保留最近 60 条",room.Error==null?muted:amber,13);
             Text(new Rect(436,452,89,36),room.Draft.Length+" / "+PairProtocol.ChatLimit,muted,13,TextAnchor.MiddleRight);
+        }
+        private string confirmGoods;
+        private bool dropGoods,rememberGoods;
+        private void GoodsReview(string issue,string token){
+            bool ready=NativeMod.CanRetryLane;
+            int good=NativeMod.GoodRows,bad=NativeMod.BadRows;
+            bool confirm=confirmGoods!=null && confirmGoods==token;
+            Band(63,confirm?(dropGoods?"确认删除货物":"确认接收并暂存"):"交割需要处理","其他连接继续");
+            Block(new Rect(16,114,510,122),well);
+            string title=LocaleGT.T("正常")+" "+good+"   ·   "+LocaleGT.T("异常")+" "+bad+"   ·   "+LocaleGT.T("合计")+" "+(good+bad);
+            Text(new Rect(29,120,480,30),title,light,16);
+            string detail=LocaleGT.T(issue);
+            float height=Mathf.Max(70,Mathf.Ceil(detail.Length/26f)*22+22);
+            safetyScroll=GUI.BeginScrollView(new Rect(24,155,490,75),safetyScroll,new Rect(0,0,462,height));
+            Text(new Rect(4,0,455,height),detail,amber,15,TextAnchor.UpperLeft);
+            GUI.EndScrollView();
+            if(confirm){
+                Text(new Rect(25,237,490,55),dropGoods?"将丢弃整笔货物，包括可接收的物品。双方均不保留这笔货物，无法撤销。":"正常物品立即接收，异常组连同内部物品原样暂存。补齐模组后读档自动还原。",amber,14);
+                if(Hit(new Rect(16,295,510,34),(rememberGoods?"[√] ":"[  ] ")+LocaleGT.T(dropGoods?"本次连接，同一玩家整批货物相同时自动删除":"本次连接，同一玩家同类异常自动暂存"),rememberGoods?plum:tile,light,14))rememberGoods=!rememberGoods;
+                if(KeyButton(new Rect(16,337,248,45),"返回",true))confirmGoods=null;
+                if(KeyButton(new Rect(273,337,253,45),dropGoods?"确认删除整笔货物":"确认接收并保留",ready,true)){
+                    if(NativeMod.DecideGoods(token,dropGoods,rememberGoods))confirmGoods=null;
+                }
+            }else{
+                Text(new Rect(25,241,490,89),good>0?"继续将接收全部货物，无法还原的物品暂存到本地存档。删除会丢弃整笔货物。两项都需确认。":"所有物品暂时无法还原。继续可将整笔货物原样存入本地存档。删除会丢弃整笔货物。",light,15);
+                if(KeyButton(new Rect(16,337,122,45),"重试",ready,true))NativeMod.RetryLane(issue);
+                if(KeyButton(new Rect(145,337,122,45),"继续",ready)){confirmGoods=token;rememberGoods=false;dropGoods=false;}
+                if(KeyButton(new Rect(274,337,122,45),"搁置",ready)){if(NativeMod.QueueGoods(token))confirmGoods=null;}
+                if(KeyButton(new Rect(403,337,123,45),"删除",ready)){confirmGoods=token;rememberGoods=false;dropGoods=true;}
+            }
+            Text(new Rect(20,395,505,45),confirm && rememberGoods?"可在「更多」中清除自动处理规则。断开后自动清除。":ready?"搁置将整批保存到「更多」，签收后可继续下一笔。":"请等待连接和存档核对完成",muted,14);
+            ExportButton();
+        }
+        private string hiddenSafety;
+        private Vector2 safetyScroll;
+        private string confirmReview,hiddenReview;
+        private bool removeReview,rememberReview;
+        private void ReviewActions(string issue,bool lane,bool local=false){
+            bool frame=lane && NativeMod.HasFrame;
+            string key=lane?NativeMod.FrameToken:(local?"init:":"notice:")+issue;
+            if(confirmReview!=key)confirmReview=null;
+            bool confirm=key!=null && confirmReview==key;
+            bool ready=!lane || NativeMod.CanRetryLane;
+            string info=frame?"数据不完整。继续将保存本地残片，删除只丢弃残片。双方仍按原编号核对，不会直接签收。":
+                lane?"当前没有可签收的完整货物。继续将恢复核对，删除只清除本次错误记录。人员、载具和原交割均保留。":
+                "重试将重新核对或返回连接选项。继续保留本地进度，删除只清除这条提醒。不会改写存档或确认未知归属。";
+            if(confirm){
+                info=frame?(removeReview?"确认删除这份残片？原交割仍待核对，不会删除发送方的物资。":"确认保存收到的原始残片并恢复通信？残片仅供排查，无法代替完整货物。"):
+                     lane?(removeReview?"确认删除错误记录？原交割仍保留，下一次核对失败时会再次提醒。":"确认继续核对原交割？未保存的内容不会签收，异常仍存在时将再次提醒。"):
+                     (removeReview?"确认删除这条提醒？不会删除存档或跳过身份与归属核对。":"确认继续本地游戏？已连接的玩家不受影响，未通过核对的操作仍待处理。");
+            }
+            Text(new Rect(22,242,500,confirm && frame?52:85),info,confirm?amber:light,14);
+            if(confirm){
+                if(frame && Hit(new Rect(16,297,510,34),(rememberReview?"[√] ":"[  ] ")+LocaleGT.T("本次连接对该玩家完全相同的残片沿用此选择"),rememberReview?plum:tile,light,14))rememberReview=!rememberReview;
+                if(KeyButton(new Rect(16,337,248,45),"返回",true))confirmReview=null;
+                if(KeyButton(new Rect(273,337,253,45),removeReview?"确认删除":"确认继续",ready,true)){
+                    if(lane && !NativeMod.ResolveFrame(key,removeReview,rememberReview))return;
+                    if(!lane){
+                        if(removeReview){
+                            NativeMod.ClearNotice(issue);
+                            if(fourError==issue)fourError="";
+                            if(historyError==issue)historyError=null;
+                        }
+                        hiddenReview=key;
+                        if(!removeReview)expanded=false;
+                    }
+                    confirmReview=null;rememberReview=false;
+                }
+            }else{
+                if(KeyButton(new Rect(16,337,122,45),"重试",ready,true)){
+                    if(lane)NativeMod.RetryLane(issue);
+                    else if(local)NativeMod.RecheckLocal();
+                    else{
+                        hiddenReview=key;pairPage=2;fourLink=true;fourHistoryPage=showFourStories=showAssignment=records=false;
+                        try{
+                            if(NativeMod.NeedsRecovery && NativeMod.FourActive){
+                                fourLink=false;fourHistoryPage=true;safeList=null;
+                                if(NativeMod.FourHost && !NativeMod.FourRescuing)NativeMod.FourGroup(false);
+                            }else if(NativeMod.FourSave && !NativeMod.FourActive && !NativeMod.FourRetrying)NativeMod.RetryFour(this);
+                            else if(NativeMod.CanReconnect)NativeMod.QuickReconnect(this);
+                            else if(NativeMod.FourActive)NativeMod.RefreshFour();
+                        }catch(Exception ex){hiddenReview=null;NativeMod.SafetyAlert(ex.GetBaseException().Message);}
+                    }
+                    safetyScroll=Vector2.zero;
+                }
+                if(KeyButton(new Rect(145,337,122,45),"继续",ready)){confirmReview=key;rememberReview=false;removeReview=false;}
+                if(KeyButton(new Rect(274,337,122,45),"搁置")){
+                    hiddenReview=key;
+                    if(lane)NativeMod.DeferLane();
+                    if(local)expanded=false;
+                }
+                if(KeyButton(new Rect(403,337,123,45),"删除",ready)){confirmReview=key;rememberReview=false;removeReview=true;}
+            }
+            if(!ready)Text(new Rect(18,439,345,48),"请等待连接和存档核对完成",amber,14);
+        }
+        private bool SafetyPanel(){
+            var issue=NativeMod.SafetyReason;
+            string token=NativeMod.GoodsToken;
+            if(token!=confirmGoods)confirmGoods=null;
+            if(string.IsNullOrEmpty(issue)){hiddenSafety=null;confirmReview=null;hiddenReview=null;return false;}
+            if(token!=null){
+                confirmReview=null;
+                if(hiddenSafety==token)return false;
+                GoodsReview(issue,token);return true;
+            }
+            bool lane=NativeMod.SafetyLane;
+            if(hiddenReview==(lane?NativeMod.FrameToken:"notice:"+issue))return false;
+            Band(63,lane?"交割需要处理":"联机核对提醒",lane?"其他连接继续":"请核对后再继续");
+            Block(new Rect(16,114,510,124),well);
+            string detail=LocaleGT.T(issue);
+            float height=Mathf.Max(110,Mathf.Ceil(detail.Length/26f)*23+40);
+            safetyScroll=GUI.BeginScrollView(new Rect(22,119,498,114),safetyScroll,new Rect(0,0,470,height));
+            Text(new Rect(6,0,459,height),detail,amber,16,TextAnchor.UpperLeft);
+            GUI.EndScrollView();
+            ReviewActions(issue,lane);
+            if(KeyButton(new Rect(16,395,510,42),"查看存档与恢复",NativeMod.FourSave || (!NativeMod.FourActive && !HasLobby && !working))){
+                hiddenReview=lane?NativeMod.FrameToken:"notice:"+issue;ClearTcp();showFriends=false;fourHistoryPage=records=true;fourLink=showFourStories=showAssignment=false;
+                choice=historyError=null;safeList=null;
+            }
+            if(!lane || NativeMod.CanRetryLane)Text(new Rect(20,445,350,47),"重新打开联机面板可再次处理",muted,14);
+            ExportButton();return true;
         }
         private void OnGUI(){
             if(NativeMod.ClosingRoom)return;

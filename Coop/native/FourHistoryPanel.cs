@@ -80,7 +80,7 @@ namespace GalaxyCoop.Native {
         internal List<string> Usable(){
             if(lanes.Any(l=>l!=null && l.Diverged))return LocalCandidates(true);
             var folder=FourDirectory();var result=LocalCandidates(false);
-            if(!Directory.Exists(folder) || result.Count>=5)return result;
+            if(!Directory.Exists(folder))return result;
             string stamp;
             try{stamp=Watermarks();}catch(IOException){return result;}
             foreach(string seal in Directory.GetFiles(folder,"*.sav.ok").OrderByDescending(x=>x)){
@@ -91,10 +91,16 @@ namespace GalaxyCoop.Native {
                     if(record.Length<3 || record.Length>5 || (record.Length<5?Guid.Empty.ToString("N"):record[4])!=Branch ||
                        (record.Length==3?Epoch!=Guid.Empty:record[3]!=Epoch.ToString("N")) || record[0]!=stamp || !File.Exists(path) || Digest(path)!=record[1])continue;
                     if(!result.Contains(path))result.Add(path);
-                    if(result.Count>=5)break;
                 }catch(IOException){continue;}
             }
-            return result.OrderByDescending(x=>File.GetLastWriteTimeUtc(x)).Take(5).ToList();
+            return result.OrderByDescending(x=>File.GetLastWriteTimeUtc(x)).ToList();
+        }
+    }
+    internal static List<string> GroupTimeline(){return four.GroupRows();}
+    private sealed partial class FourSession {
+        internal List<string> GroupRows(){
+            return Seals().Where(f=>PlainPath(f) && PlainPath(f.Substring(0,f.Length-3)))
+                .Select(f=>f.Substring(0,f.Length-3)).ToList();
         }
     }
     internal static string FourTitle(string file){return four.Present(file);}
@@ -104,6 +110,11 @@ namespace GalaxyCoop.Native {
         four.AllPresent?"可单独回档。保留已结算的交割，好友重连后更新只读副本。":"离线保护中。等全员重连且交割结清后再清理旧档。";}}
     internal static string HistoryLocation {get{return FourDirectory();}}
     internal static List<string> FourFiles(bool create){
+        return BrowseLocal(create).Where(path=>{
+            try{return four.VerifyLocal(path);}catch(Exception ex){PairRoom.ViewWarning("history",ex);return false;}
+        }).ToList();
+    }
+    internal static List<string> BrowseLocal(bool create){
         if(!create && four!=null && four.LocalBlocked && !FourActive)return four.LocalCandidates(true);
         if(four==null || Assigning || FourWriting || committing!=null || !Game.Instance.CanSave() || four.ownershipPending)
             throw new IOException("请等待交割和订阅结束");
@@ -111,7 +122,8 @@ namespace GalaxyCoop.Native {
         return four.Usable();
     }
     internal static void ResumeFile(string file){
-        if(FourActive || !FourFiles(false).Contains(file))throw new IOException("请离房并核对全部交割记录");
+        if(FourActive || !BrowseLocal(false).Contains(file) || !four.VerifyLocal(file))
+            throw new IOException("存档校验失败或状态已变化，请刷新并选择其他存档");
         LoadingOverlay.Load(()=>LoadScreen.DoLoad(file));
     }
  }
@@ -120,6 +132,28 @@ namespace GalaxyCoop.Native {
     private List<string> safeList;
     private string historyError,choice,storeInfo;
     private CSteamID lastFourLobby;
+    private int historyIndex,historyFilter;
+    private List<string> shownFiles;
+    private string[] titles,details;
+    private static readonly string[] filters={"可单独读取","本地备份","交割记录","共同存档"};
+    private void PageHistory(){
+        choice=null;
+        shownFiles=historyFilter==3?NativeMod.GroupTimeline():safeList.Where(f=>historyFilter==0 || Path.GetFileName(f).StartsWith("Galaxy-Four-P",StringComparison.Ordinal)==(historyFilter==2)).ToList();
+        historyIndex=Mathf.Clamp(historyIndex,0,Math.Max(0,(shownFiles.Count-1)/4));
+        titles=new string[4];details=new string[4];
+        for(int j=0;j<4 && historyIndex*4+j<shownFiles.Count;j++){
+            string file=shownFiles[historyIndex*4+j];
+            try{
+                SaveGame.Header header;
+                var info=SaveLoader.LoadHeader(file,out header);
+                titles[j]=historyFilter==3?File.GetLastWriteTime(file).ToString("MM-dd HH:mm:ss")+"   "+
+                    LocaleGT.T("共同存档")+" · "+Path.GetFileName(file).Substring(0,8):NativeMod.FourTitle(file);
+                details[j]=(historyIndex==0 && j==0?LocaleGT.T("最新")+"  ·  ":"")+
+                    LocaleGT.T("周期")+" "+info.numberOfCycles+"  ·  "+info.numberOfDuplicants+" "+LocaleGT.T("复制人")+"  ·  "+
+                    (new FileInfo(file).Length/1048576d).ToString("0.0")+" MB";
+            }catch(Exception ex){Debug.LogWarning("[Galaxy History] "+ex.Message);details[j]=Path.GetFileName(file);}
+        }
+    }
     private void HistoryFour(){
         try{
             if(NativeMod.FourHost){
@@ -128,30 +162,39 @@ namespace GalaxyCoop.Native {
             }else if((!NativeMod.FourActive || NativeMod.PeerMode) && !working && !HasLobby){
                 if(Hit(new Rect(16,152,510,36),NativeMod.RetryCaption,mint,ink)){
                     try{fourError="";NativeMod.RetryFour(this);if(working || HasLobby){fourLink=true;fourHistoryPage=false;}}
-                    catch(Exception ex){historyError=ex.GetBaseException().Message;}
+                    catch(Exception ex){historyError=ex.GetBaseException().Message;NativeMod.SafetyAlert(historyError);}
                     return;
                 }
             }else Caption(new Rect(21,152,500,36),"在线玩家暂停后，由房主发起共同保存或恢复。");
-            if(safeList==null){safeList=NativeMod.FourFiles(false);storeInfo=NativeMod.StorageSummary();}
+            if(safeList==null){safeList=NativeMod.BrowseLocal(false);storeInfo=NativeMod.StorageSummary();historyIndex=historyFilter=0;PageHistory();}
             if(Hit(new Rect(16,106,202,35),"备份我的进度",mint,tile)){
-                safeList=NativeMod.FourFiles(true);storeInfo=NativeMod.StorageSummary();historyError=null;
+                safeList=NativeMod.BrowseLocal(true);storeInfo=NativeMod.StorageSummary();historyError=null;historyIndex=0;PageHistory();
             }
             if(Hit(new Rect(227,106,150,35),CopyText("复制路径"),tile,light))CopyValue(NativeMod.HistoryLocation,"复制路径");
-            if(Hit(new Rect(386,106,140,35),"刷新",tile,light)){safeList=NativeMod.FourFiles(false);storeInfo=NativeMod.StorageSummary();historyError=null;}
-            if(safeList.Count==0)Caption(new Rect(23,202,496,60),"没有通过文件校验并且全部交割记录均匹配的安全档。");
-            int i=0;
-            foreach(var file in safeList){
-                int y=192+i++*42;
-                Block(new Rect(16,y+2,510,39),choice==file?plum:well);
-                Text(new Rect(25,y,364,42),NativeMod.FourTitle(file),light,14);
-                if(Hit(new Rect(395,y+3,129,36),choice==file?"确认读档":"读取",choice==file?mint:tile,light)){
+            if(Hit(new Rect(386,106,140,35),"刷新",tile,light)){safeList=NativeMod.BrowseLocal(false);storeInfo=NativeMod.StorageSummary();historyError=null;historyIndex=0;PageHistory();}
+            if(shownFiles==null)PageHistory();
+            if(Hit(new Rect(16,193,142,30),filters[historyFilter],tile,mint,14)){
+                historyIndex=0;historyFilter=(historyFilter+1)%filters.Length;historyError=null;PageHistory();
+            }
+            Text(new Rect(166,193,202,30),NativeMod.Player(NativeMod.FourMarker.FourSeat,10)+"   "+(historyIndex+1)+" / "+Math.Max(1,(shownFiles.Count+3)/4),light,14);
+            if(Hit(new Rect(376,193,70,30),"‹",tile,light,18)){historyIndex--;historyError=null;PageHistory();}
+            if(Hit(new Rect(456,193,70,30),"›",tile,light,18)){historyIndex++;historyError=null;PageHistory();}
+            if(shownFiles.Count==0)Caption(new Rect(23,242,496,60),"当前分类没有可用存档");
+            for(int j=0;j<4 && historyIndex*4+j<shownFiles.Count;j++){
+                string file=shownFiles[historyIndex*4+j];
+                int y=226+j*45;
+                Block(new Rect(16,y,510,43),choice==file?plum:well);
+                Text(new Rect(25,y,364,22),titles[j]??"无法读取存档头",light,14);
+                Text(new Rect(25,y+21,364,20),details[j],muted,13);
+                if(historyFilter==3)Text(new Rect(395,y+3,129,36),"共同回档",mint,14,TextAnchor.MiddleCenter);
+                else if(titles[j]!=null && Hit(new Rect(395,y+3,129,36),choice==file?"确认读档":"读取",choice==file?mint:tile,light)){
                     if(NativeMod.FourActive)historyError="请先保存并离开房间，再读取本席档案。";
                     else if(choice!=file){choice=file;historyError="未保存的进度将丢失。再次点击确认读档。";}
                     else NativeMod.ResumeFile(file);
                 }
             }
-        }catch(Exception e){historyError=e.GetBaseException().Message;safeList=new List<string>();}
-        Text(new Rect(22,410,500,34),NativeMod.FourActive?"离房后可单独读档。交割记录不同会提示，双方各自保留进度。":"离线可用原版保存。「备份我的进度」另存一份本地安全档。",light,14);
+        }catch(Exception e){historyError=e.GetBaseException().Message;choice=null;if(safeList==null)safeList=new List<string>();}
+        Text(new Rect(22,410,500,34),historyFilter==3?"共同档由房主发起共同回档，核对后读取。":NativeMod.FourActive?"离房后可单独读档。交割记录不同会提示，双方各自保留进度。":"离线可用原版保存。「备份我的进度」另存一份本地安全档。",light,14);
         Text(new Rect(22,439,500,48),historyError??(NativeMod.GroupNotice??(NativeMod.RollbackNotice??storeInfo??NativeMod.StoreHint)),historyError==null?muted:amber,13);
     }
  }

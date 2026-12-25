@@ -12,6 +12,7 @@ namespace GalaxyCoop.Native {
     internal static bool AskingGroup {get{return four!=null && four.askAt>0;}}
     internal static void FourGroup(bool save){
         if(four==null || !FourActive || !FourHost)throw new IOException("请房主先建立多人房间");
+        if(four.WriteInterrupted)throw new IOException("写入中断，请重新读取安全档");
         if(save)four.RequestGroupSave();else four.Match();
     }
     private sealed partial class FourSession {
@@ -82,6 +83,7 @@ namespace GalaxyCoop.Native {
         private static Guid After(Guid before){
             var bytes=before.ToByteArray();bytes[0]^=128;return new Guid(bytes);
         }
+        internal bool WriteInterrupted {get{return damaged;}}
         private bool blocked,restoring,waitingMatch;
         internal bool recovering;
         private string reason;

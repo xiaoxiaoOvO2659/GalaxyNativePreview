@@ -58,17 +58,19 @@ namespace GalaxyCoop.Native
         {
             private const int OrbitalCode=-23201;
             private static bool IsOrbital(byte[] frame){return frame!=null && frame.Length>=16 && BitConverter.ToInt32(frame,8)==OrbitalCode;}
-            private static StackView[][] ReadOrbit(byte[] frame,RouteIds route)
+            private StackView[][] reviewedPods;
+            private static StackView[][] ReadOrbit(byte[] frame,RouteIds route,List<int> errors=null)
             {
                 using(var r=new BinaryReader(new MemoryStream(frame))){
                     r.BaseStream.Position=12;
                     int count=r.ReadInt32();
                     if(count<=0 || count>OrbitalCargoModuleConfig.NUM_CAPSULES)throw new InvalidDataException("轨道货舱数量异常");
-                    var pods=new StackView[count][];
+                    var pods=new StackView[count][];int offset=0;
                     for(int i=0;i<count;i++){
                         int n=r.ReadInt32();
                         if(n<12 || n>frame.Length-r.BaseStream.Position)throw new InvalidDataException("轨道货舱清单损坏");
-                        pods[i]=DecodeCargo(r.ReadBytes(n),route.From,route.To);
+                        pods[i]=ParseGoods(r.ReadBytes(n),route.From,route.To,errors,offset);
+                        offset=pods.Take(i+1).Sum(p=>p.Length)+(errors==null?0:errors.Count);
                     }
                     if(r.BaseStream.Position!=frame.Length)throw new InvalidDataException("未知轨道货舱数据");
                     return pods;
@@ -94,7 +96,7 @@ namespace GalaxyCoop.Native
                 if(!DockReady() || staged!=null || !Game.Instance.CanSave()){Show("交割忙，请稍后重新投放");return false;}
                 bool started=false;
                 try{
-                    if(CurrentHead()!=head){fault="交割存档分叉";Show(fault);return false;}
+                    if(CurrentHead()!=head)throw new InvalidDataException("交割存档分叉");
                     var route=CheckedRoute(ship.GetComponent<FlightIdentity>().Source,target,false);
                     var mass=store.MassStored();
                     var preview=EncodeCargo(store,false,route);
@@ -132,8 +134,8 @@ namespace GalaxyCoop.Native
                     string reason=e.GetBaseException().Message;
                     if(started){
                         broken=true;fault="轨道投放中断，已锁定保存，请读回安全档。"+reason;
-                        Debug.LogWarning("[Galaxy Orbital] "+e);
-                    }
+                        SafetyAlert(fault);Debug.LogWarning("[Galaxy Orbital] "+e);
+                    }else if(fourLane && ViewFault(e)){PauseInvalidTransfer(e);return false;}
                     Show(fault??("无法投放，货物保留在火箭上。"+reason));
                 }
                 return false;
@@ -149,7 +151,7 @@ namespace GalaxyCoop.Native
             private void CheckOrbit()
             {
                 var route=ReadRoute(waiting.Cargo,true);
-                var pods=ReadOrbit(waiting.Cargo,route);
+                var pods=reviewedPods??ReadOrbit(waiting.Cargo,route);
                 if(orbitArrivals==null || orbitArrivals.Length!=pods.Length)throw new InvalidDataException("缺少到站货舱");
                 for(int i=0;i<pods.Length;i++){
                     var pod=orbitArrivals[i];

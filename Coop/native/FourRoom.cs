@@ -27,9 +27,156 @@ namespace GalaxyCoop.Native
         private static Guid expectedRoom;
         private static int expectedSize;
         internal static string ResumeHint {get;private set;}
-        private static void ClearRoomHint(){ResumeHint=null;expectedRoom=Guid.Empty;expectedSize=0;}
+        // A visitor has no simulation seat. Only the host can release a never-used
+        // empty invitation originally created by the single-save splitter.
+        private const int ObserverMagic=0x314F5447;
+        internal static bool CanObserve,Observing;
+        private sealed class Visitor {
+            internal Guid Token;
+            internal string Name;
+            internal float Last,Snooze;
+            internal int Seat;
+            internal byte[] Save,Info;
+        }
+        private static readonly Visitor[] visitors=new Visitor[3];
+        private static Guid visitId;
+        private static Task<byte[]> visitTask;
+        private static int visitIndex,visitSeat;
+        private static byte[] visitHash,visitSave;
+        private static float visitNext;
+        internal static string VisitStatus,VisitFile;
+        private static void StartVisit(Guid room,int size,bool ownership=false){
+            ResetVisit();expectedRoom=room;expectedSize=size;CanObserve=true;
+            Observing=true;visitId=Guid.NewGuid();visitIndex=-1;
+            VisitStatus=ownership?"星球归属不一致，已转为观众，本地进度保留":"席位未确认，已作为观众等待房主分配";
+            Show(VisitStatus);
+        }
+        private static void ResetVisit(){
+            CanObserve=Observing=false;visitTask=null;visitId=Guid.Empty;visitIndex=-1;
+            visitSeat=0;visitSave=visitHash=null;visitNext=0;VisitStatus=VisitFile=null;
+        }
+        internal static void Observe(){
+            if(!CanObserve || Observing || expectedRoom==Guid.Empty || !MenuRoom)return;
+            Observing=true;visitId=Guid.NewGuid();visitIndex=-1;
+            VisitStatus="观众 · 等待房主分配空席位";
+        }
+        internal static int VisitorIndex {
+            get{return Array.FindIndex(visitors,v=>v!=null && v.Save==null &&
+                Time.realtimeSinceStartup-v.Last<15 && Time.realtimeSinceStartup>=v.Snooze);}
+        }
+        internal static string VisitorName(int i){return visitors[i].Name;}
+        private static bool VacantSeat(int seat){
+            if(four==null || !FourHost || seat<=0 || seat>=Seats || FourOnline(seat))return false;
+            var m=four.Mark;
+            return m.FourHomes[seat]<0 && Published(m,seat).Length==0 &&
+                string.IsNullOrEmpty(m.FourSeen[seat]) && string.IsNullOrEmpty(m.FourClosed[seat]);
+        }
+        private static string EmptyInvite(int seat){
+            var id=Guid.Parse(four.Mark.FourId);
+            return InviteFile(id,seat,id);
+        }
+        internal static int VacantFor(int i){
+            for(int seat=1;seat<Seats;seat++)
+                if((fourServers==null || seat==i+1) && VacantSeat(seat) &&
+                    File.Exists(EmptyInvite(seat)) && !File.Exists(EmptyInvite(seat)+".issued"))return seat;
+            return 0;
+        }
+        internal static void AllowVisitor(int i,bool accept){
+            if(i<0 || i!=VisitorIndex)return;
+            var v=visitors[i];
+            if(!accept){v.Snooze=Time.realtimeSinceStartup+45;return;}
+            int seat=VacantFor(i);
+            if(seat==0 || !four.SafeSwitch){Show("请等待当前存档或交割完成后再批准");return;}
+            try{
+                string path=EmptyInvite(seat);
+                if(new FileInfo(path).Length>WorldProtocol.MaxSave)throw new IOException("Invitation exceeds save limit");
+                var data=File.ReadAllBytes(path);
+                MapContent.CheckHeader(path,MapContent.SaveMask());
+                using(var sha=System.Security.Cryptography.SHA256.Create())
+                    v.Info=WorldProtocol.Info(Guid.Parse(four.Mark.FourId),data.Length,sha.ComputeHash(data));
+                using(var f=new FileStream(path+".issued",FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    var bytes=v.Token.ToByteArray();f.Write(bytes,0,bytes.Length);f.Flush(true);
+                }
+                v.Seat=seat;v.Save=data;
+            }catch(Exception ex){Show(ex.Message);}
+        }
+        private static byte[] AnswerVisitor(int channel,byte[] request){
+            using(var r=new BinaryReader(new MemoryStream(request))){
+                r.ReadInt32();
+                if(request.Length>512 || r.ReadUInt64()!=PairProtocol.Profile ||
+                    new Guid(r.ReadBytes(16))!=Guid.Parse(four.Mark.FourId))return new byte[]{255};
+                Guid id=new Guid(r.ReadBytes(16));int index=r.ReadInt32();
+                string name=CleanNickname(r.ReadString());
+                if(id==Guid.Empty || r.BaseStream.Position!=request.Length)return new byte[]{255};
+                var v=visitors[channel];
+                if(v==null || v.Token!=id){
+                    if(index!=-1)return new byte[]{255};
+                    visitors[channel]=v=new Visitor{Token=id,Name=name};
+                }
+                v.Last=Time.realtimeSinceStartup;
+                if(v.Save==null)return new byte[]{0};
+                if(!VacantSeat(v.Seat) || index< -1 || index>(v.Save.Length-1)/WorldProtocol.ChunkSize)return new byte[]{255};
+                var payload=index==-1?v.Info:WorldProtocol.Chunk(index,v.Save);
+                var result=new byte[1+payload.Length];result[0]=(byte)v.Seat;
+                Buffer.BlockCopy(payload,0,result,1,payload.Length);return result;
+            }
+        }
+        private static void VisitTick(){
+            if(!Observing || VisitFile!=null || Time.realtimeSinceStartup<visitNext || !FourGuest)return;
+            bool running=four!=null;
+            if(!running && (!MenuRoom || Game.Instance!=null))return;
+            try{
+                if(visitTask!=null){
+                    if(!visitTask.IsCompleted)return;
+                    var task=visitTask;visitTask=null;
+                    var bytes=task.GetAwaiter().GetResult();
+                    if(bytes.Length==1 && bytes[0]==0){visitNext=Time.realtimeSinceStartup+2;return;}
+                    if(bytes.Length<2 || bytes[0]==0 || bytes[0]>=expectedSize)throw new InvalidDataException("Observer invitation unavailable");
+                    var body=bytes.Skip(1).ToArray();
+                    if(visitIndex<0){
+                        Guid room;int size;
+                        WorldProtocol.ReadInfo(body,out room,out size,out visitHash);
+                        if(room!=expectedRoom || size<=0 || size>WorldProtocol.MaxSave)throw new InvalidDataException("Wrong invitation");
+                        visitSave=new byte[size];visitSeat=bytes[0];visitIndex=0;
+                    }else{
+                        if(bytes[0]!=visitSeat)throw new InvalidDataException("Invitation changed");
+                        WorldProtocol.ReadChunk(body,visitIndex,visitSave);visitIndex++;
+                        VisitStatus=LocaleGT.T("正在接收观众档")+" "+Math.Min(100,100L*visitIndex*WorldProtocol.ChunkSize/visitSave.Length)+"%";
+                        if(visitIndex*WorldProtocol.ChunkSize>=visitSave.Length){
+                            using(var sha=System.Security.Cryptography.SHA256.Create())
+                                if(!sha.ComputeHash(visitSave).SequenceEqual(visitHash))throw new InvalidDataException("Invitation checksum failed");
+                            string path=Path.Combine(Path.GetDirectoryName(FourPath(expectedRoom,visitSeat)),FourName(expectedRoom,visitSeat)+"-observer-"+visitId.ToString("N").Substring(0,8)+".sav");
+                            Directory.CreateDirectory(Path.GetDirectoryName(path));
+                            using(var f=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                                f.Write(visitSave,0,visitSave.Length);f.Flush(true);
+                            }
+                            MapContent.CheckHeader(path,MapContent.Available());
+                            if(running){
+                                VisitFile=path;visitSave=null;
+                                VisitStatus="已收到观众档，请保存本地进度后载入";
+                                Show(VisitStatus);return;
+                            }
+                            ResetVisit();ResumeHint=Path.GetFileName(path);
+                            LoadingOverlay.Load(()=>LoadScreen.DoLoad(path));return;
+                        }
+                    }
+                }
+                using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
+                    w.Write(ObserverMagic);w.Write(PairProtocol.Profile);w.Write(expectedRoom.ToByteArray());
+                    w.Write(visitId.ToByteArray());w.Write(visitIndex);w.Write(LocalNickname);
+                    visitTask=fourExchange(s.ToArray());
+                }
+            }catch(Exception ex){
+                visitNext=Time.realtimeSinceStartup+4;
+                if(ex is InvalidDataException || visitSave!=null && visitIndex*WorldProtocol.ChunkSize>=visitSave.Length){
+                    visitIndex=-1;visitSave=null;
+                }
+                VisitStatus=LocaleGT.T("观众连接重试中")+" · "+ex.GetBaseException().Message;
+            }
+        }
+        private static void ClearRoomHint(){ResetVisit();ResumeHint=null;expectedRoom=Guid.Empty;expectedSize=0;}
         private static void WaitForSave(SteamLobby ui,OpeningSnapshot notice){
-            expectedRoom=notice.Draft;expectedSize=notice.Revision;
+            ResetVisit();CanObserve=notice.Seed=="observer1";expectedRoom=notice.Draft;expectedSize=notice.Revision;
             openingGuest.Release(false);openingGuest=null;
             var known=Enumerable.Range(1,expectedSize-1).Where(i=>File.Exists(Path.Combine(FreightRoot,"Reconnect",
                 "four-"+FourColony(expectedRoom,i).ToString("N")+".txt"))).ToArray();
@@ -75,7 +222,7 @@ namespace GalaxyCoop.Native
                         fourServers[i]=new RoomServer(IPAddress.Any,key,PairProtocol.MaxPacket,CodePort(FourCodes[i]),15000){ReplyWaitMs=85000};
                     }
                 }
-                FourHost=true;fourIssue=null;
+                FourHost=true;fourIssue=safetyIssue=null;
                 if(resume){fourPlaying=true;four.Connect();return;}
                 BeginNames();Opening=new OpeningHost();Opening.Four();openingStatusAt=0;
                 Show("房间已建立，等待好友加入");
@@ -119,13 +266,14 @@ namespace GalaxyCoop.Native
             bool resume=FourSave && four!=null && four.Mark.FourSeat>0;
             if(FourActive || (Game.Instance!=null && !resume) || PairConfigured || Opening!=null || openingGuest!=null || guest!=null || host!=null)
                 throw new InvalidOperationException("请先关闭原房间，在主菜单加入多人开局");
+            safetyIssue=null;
             if(steam!=null)fourExchange=steam.Request;
             else{
                 var ip=Wire.Address(address.Trim());
                 var code=invitation.Trim();
                 int port=CodePort(code);string key=code.Substring(code.IndexOf('-')+1).Replace('-','+').Replace('_','/')+"=";
                 if(Convert.FromBase64String(key).Length!=32)throw new InvalidDataException("席位码不完整");
-                if(resume && code[0]-'1'!=four.Mark.FourSeat)throw new InvalidDataException("席位码与本机存档不匹配");
+                // A mismatched TCP seat can only use the visitor channel.
                 joiningAddress=address.Trim();joiningCode=code;
                 fourExchange=bytes=>Task.Run(()=>{
                     try{return Wire.Exchange(ip,port,key,bytes,90000);}
@@ -136,10 +284,13 @@ namespace GalaxyCoop.Native
             }
             fourIssue=null;
             if(!resume)openingGuest=new OpeningGuest(fourExchange,steam);
-            else{fourPlaying=true;four.Connect();}
+            else if(joiningCode!=null && joiningCode[0]-'1'!=four.Mark.FourSeat){
+                fourPlaying=true;StartVisit(Guid.Parse(four.Mark.FourId),Seats);
+            }else{fourPlaying=true;four.Connect();}
             FourGuest=true;
         }
         internal static void EndFour(){
+            Array.Clear(visitors,0,visitors.Length);
             ClearRoomHint();
             if(fourServers!=null)foreach(var listener in fourServers)if(listener!=null)listener.Dispose();
             fourServers=null;FourCodes=null;joiningCode=joiningAddress=null;
@@ -160,6 +311,7 @@ namespace GalaxyCoop.Native
         internal static byte[] FourRequest(int i,byte[] request){
             try{
                 if(!FourHost || i<0 || i>=3)throw new InvalidDataException("无效多人席位");
+                if(four!=null && request.Length>=4 && BitConverter.ToInt32(request,0)==ObserverMagic)return AnswerVisitor(i,request);
                 if(four!=null && OpeningProtocol.Matches(request)){
                     OpeningProtocol.ReadRequest(request);
                     return OpeningProtocol.ContinueRoom(Guid.Parse(four.Mark.FourId),Seats);
@@ -191,6 +343,7 @@ namespace GalaxyCoop.Native
                 return;
             }
             if(FourHost){
+                for(int j=0;j<visitors.Length;j++)if(visitors[j]!=null && Time.realtimeSinceStartup-visitors[j].Last>120)visitors[j]=null;
                 if(!fourPlaying && !FourSave)StartMap.RefreshRoom();
                 if(!fourPlaying && !FourSave && Opening!=null && Opening.Common!=0 && GameReady(Game.Instance) &&
                     !SaveLoader.Instance.loadedFromSave && Game.Instance.GameStarted() && Game.Instance.baseAlreadyCreated &&
@@ -218,6 +371,7 @@ namespace GalaxyCoop.Native
                 guest=new GuestWorld(openingGuest.Exchange,openingGuest.Steam,false,openingGuest.Common);
                 openingGuest=null;
             }
+            if(Observing)VisitTick();
             if(guest!=null && !loadingFour)guest.TickTransport();
         }
     }
@@ -284,6 +438,7 @@ namespace GalaxyCoop.Native
             else NativeMod.EndFour();
             lockedPeers=null;startPending=false;if(!NativeMod.FourSave)fourCode="";fourError="";fourAddresses=null;fourAddress=0;LeaveField();
         }
+        private bool acceptedNetworkWarning;
         private int[] pendingPlayers;
         private void RequestLobbyStart(){
             if(!NativeMod.FourHost || NativeMod.Opening==null || NativeMod.Opening.Common!=0)return;
@@ -311,7 +466,7 @@ namespace GalaxyCoop.Native
                 }
                 fourError="";showFriends=false;LeaveField();expanded=false;
                 start.Invoke(menu,null);
-            }catch(Exception e){expanded=true;fourError=e.GetBaseException().Message;}
+            }catch(Exception e){expanded=true;fourError=e.GetBaseException().Message;NativeMod.SafetyAlert(fourError);}
         }
         private void FourPanel(){
             bool active=NativeMod.FourActive || HasLobby || working;
@@ -321,16 +476,19 @@ namespace GalaxyCoop.Native
                 Text(new Rect(25,116,495,46),"房主已读档，请载入自己的最新进度",light,20,TextAnchor.MiddleCenter,true);
                 Block(new Rect(20,179,500,76),tile);
                 Text(new Rect(25,179,490,76),NativeMod.ResumeHint,mint,20,TextAnchor.MiddleCenter,true);
-                Text(new Rect(30,270,481,95),"回到主菜单，点击「载入游戏」，选择上方编号中属于你的存档。核对通过后会自动连接。\n请勿读取房主的 P1 档。",light,16);
+                if(NativeMod.CanObserve && Hit(new Rect(20,329,500,43),NativeMod.Observing?NativeMod.VisitStatus:"没有本人存档 · 以观众身份等待分配",tile,mint,15))NativeMod.Observe();
+                Text(new Rect(30,258,481,68),"回到主菜单，点击「载入游戏」，选择上方编号中属于你的存档。核对通过后会自动连接。\n请勿读取房主的 P1 档。",light,16);
                 if(Hit(new Rect(19,387,315,45),"收起面板，去读档",mint,ink))expanded=false;
                 if(Hit(new Rect(342,387,180,45),"离开房间",tile,light))CloseFour();
                 Text(new Rect(24,443,498,40),"找不到对应存档时，请先与房主确认原来的席位。",muted,14);
                 return;
             }
-            if(!active && NativeMod.NetworkMod!=null){
-                Band(106,"联机 Mod 冲突","暂时无法建房或加入");
+            if(!active && NativeMod.NetworkMod!=null && !acceptedNetworkWarning){
+                Band(106,"联机 Mod 冲突","请核对后再继续");
                 Text(new Rect(26,170,488,64),NativeMod.NetworkMod,amber,22,TextAnchor.MiddleCenter,true);
-                Text(new Rect(35,250,470,125),"检测到另一个联机 Mod 已加载，可能同时处理 Steam 邀请，导致连接中断。\n请在模组列表中停用上方项目，保留 Galaxy Together，然后重启游戏。",light,16);
+                Text(new Rect(35,250,470,125),"其他联机模组可能同时处理邀请或修改游戏状态。可以继续，也可先停用冲突模组后重启。",light,16);
+                if(Hit(new Rect(24,386,242,44),"稍后处理",tile,light))expanded=false;
+                if(Hit(new Rect(276,386,242,44),"继续",plum,light))acceptedNetworkWarning=true;
                 return;
             }
             try{
@@ -370,7 +528,7 @@ namespace GalaxyCoop.Native
                     if(waiting && KeyButton(new Rect(208,394,316,43),joined>1?"开始游戏   ·   "+joined+" 人":"开始游戏",joined>1 && !startPending,true))RequestLobbyStart();
                     if(!working && Hit(new Rect(18,394,waiting?181:506,43),host?"关闭房间":"离开房间",tile,light))CloseFour();
                 }
-            }catch(Exception ex){fourError=ex.GetBaseException().Message;}
+            }catch(Exception ex){fourError=ex.GetBaseException().Message;NativeMod.SafetyAlert(fourError);}
             string issue=string.IsNullOrEmpty(fourError)?NativeMod.SetupIssue:fourError;
             ExportButton();
             Text(new Rect(22,440,350,55),issue??(NativeMod.FourHost && NativeMod.Opening!=null && NativeMod.Opening.Common==0?

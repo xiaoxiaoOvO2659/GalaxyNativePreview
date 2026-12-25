@@ -82,7 +82,10 @@ namespace GalaxyCoop.Native {
                 throw new IOException("禁止覆盖本地模拟星球");
             using(var r=new BinaryReader(new MemoryStream(data,false))){
                 var cells=new HashSet<int>();var raw=new List<UpdateCell>();var reveal=new List<byte>();
-                int count=r.ReadByte();
+                int count;
+                List<SceneEntry> rows;
+                try{
+                count=r.ReadByte();
                 if(count<1 || count>16)throw new IOException("实时格子数量异常");
                 for(int j=0;j<count;j++){
                     int c=r.ReadInt32();
@@ -103,13 +106,12 @@ namespace GalaxyCoop.Native {
                     }else if(Grid.Element[c].id==u.Element && Grid.Temperature[c]>0){
                         u.Temperature=Grid.Temperature[c];u.Disease=Grid.DiseaseIdx[c];u.DiseaseCount=Grid.DiseaseCount[c];
                     }else{u.Temperature=element.defaultValues.temperature;u.Disease=255;}
-                    if(!(u.Temperature>=0 && u.Temperature<=10000) || u.DiseaseCount<0)throw new IOException("实时物质数值异常");
+                    if(!(u.Temperature>=0 && u.Temperature<=10000) || u.DiseaseCount<0 ||
+                        (u.Disease!=255 && u.Disease>=Db.Get().Diseases.resources.Count))throw new IOException("实时物质数值异常");
                     raw.Add(u);
                 }
                 // Only the display payload may be discarded. Ownership checks above and
                 // all changes to the running world below stay outside this boundary.
-                List<SceneEntry> rows;
-                try{
                     rows=DecodeScene(world,r);
                     if(r.BaseStream.Position!=r.BaseStream.Length || rows.Any(e=>!cells.Contains(e.Cell) || (LayerOf(e)&layers)==0))
                         throw new IOException("实时变更对象与请求不符");

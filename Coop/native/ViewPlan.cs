@@ -83,7 +83,7 @@ namespace GalaxyCoop.Native {
         private sealed class TimerSet {
             internal double[] Due=new double[7];
             internal bool Manual;
-            internal float Last=-1;
+            internal float Last=-1,AwaySince=-1;
         }
         private readonly Dictionary<int,TimerSet> schedules=new Dictionary<int,TimerSet>();
         private TimerSet Timer(int id){
@@ -106,6 +106,8 @@ namespace GalaxyCoop.Native {
             var t=Timer(id);var rule=Views.Rule(id);
             bool away=id!=ClusterManager.Instance.activeWorldId;
             bool manual=t.Manual;
+            if(!away)t.AwaySince=-1;
+            else if(t.AwaySince<0)t.AwaySince=Time.realtimeSinceStartup;
             if(take)t.Manual=false;
             if(away && rule.Away==2 && !manual && !first)return 0;
             int pressure=Pressure(SeatOf(Mark,id));
@@ -118,6 +120,8 @@ namespace GalaxyCoop.Native {
                 double now=clock?GameClock.Instance.GetTimeAsDouble():Time.realtimeSinceStartup;
                 if(!manual && !first && (onDemand || now<t.Due[k]))continue;
                 int factor=pressure==0?1:(pressure+1)*(away?2:1)*((bit&(Detail|Life|Goods|Networks))!=0?2:1);
+                if(away && rule.Away==1 && LocaleGT.Auto && rule.Mode==0 && gap==0 && !manual &&
+                    Time.realtimeSinceStartup-t.AwaySince>=180)factor=Math.Max(3,factor);
                 mask|=bit;
                 if(take)t.Due[k]=now+factor*(gap>0?gap:rule.Every)*(clock?600d:1d)*(away && rule.Away==1?4:1);
             }
@@ -135,6 +139,13 @@ namespace GalaxyCoop.Native {
                 lastWorld=active;
                 if(SeatOf(Mark,active)>=0 && SeatOf(Mark,active)!=me && Views.Rule(active).Mode!=2)
                     Timer(active).Due=new double[7];
+            }
+            if(delayedViews.Count!=0)foreach(var missed in delayedViews.ToArray()){
+                if(now<retryWorldAt[missed.Key])continue;
+                delayedViews.Remove(missed.Key);
+                if(SeatOf(Mark,missed.Key)!=missed.Value || missed.Value==me)continue;
+                retryWorldAt[missed.Key]=now+30;
+                QueueViews(missed.Key,true);
             }
             UpdateRate(now);
             for(int i=0;i<Size;i++)if(i!=me && Online(i) && !links[i].Dirty)

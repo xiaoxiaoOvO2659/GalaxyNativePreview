@@ -62,7 +62,7 @@ namespace GalaxyCoop.Native
     {
         private const int Signature = 0x3150474f;
         internal const int Version = 74;
-        internal const string Release = "0.3.40";
+        internal const string Release = "0.3.48";
         private const int PadLimit=1024;
         internal const int FleetCount=64, GroundCrew=2048, RouteLimit=3*1024;
         internal const int TransferSlice=112*1024;
@@ -265,9 +265,9 @@ namespace GalaxyCoop.Native
                     int length=reader.ReadUInt16();
                     if(length<1 || length>ChatLimit*3)throw new InvalidDataException("聊天长度无效");
                     try{packet.Message=Utf8.GetString(Wire.Read(reader.BaseStream,length));}
-                    catch(DecoderFallbackException){throw new InvalidDataException("聊天编码无效");}
+                    catch(DecoderFallbackException){packet.Message=null;}
                 }
-                CheckChat(packet);
+                // Bounded optional chat is validated on the game thread by RoomChat.Accept.
                 packet.Authority=ReadGuid(reader);packet.OwnerReady=reader.ReadBoolean();
                 int header=reader.ReadByte();
                 if(header>192)throw new InvalidDataException("交接头过长");

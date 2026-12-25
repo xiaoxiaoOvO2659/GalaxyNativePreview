@@ -100,7 +100,10 @@ namespace GalaxyCoop.Native
                         }
                         if(!lookup && s.Hot!=null){
                             if((layers&s.Hot.Layer)==0)continue;
-                            if(s.Hot.TryAppend(world,output)){
+                            bool appended=false;
+                            try{appended=s.Hot.TryAppend(world,output);}
+                            catch(Exception ex){ViewWarning("cache W"+world.id,ex);}
+                            if(appended){
                                 // An item that moved onto a rail is later folded into its
                                 // conveyor row. Keep it eligible for the opaque archive.
                                 if(s.Hot.IsLoose)Archive.Add(s);

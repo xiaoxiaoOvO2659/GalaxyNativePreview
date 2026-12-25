@@ -73,16 +73,22 @@ namespace GalaxyCoop.Native
                 Guid id;
                 return tag!=null && Guid.TryParseExact(tag.Station,"N",out id) && id==route.Station;
             }
+            private void RadioWarning(string why){
+                if(Time.realtimeSinceStartup<warnRadioAt)return;
+                warnRadioAt=Time.realtimeSinceStartup+30;
+                Debug.LogWarning("[Galaxy Radio] "+why);
+                Show(LocaleGT.T("自动化信号异常，等待下次更新"));
+            }
             private void Sample(RadioStream route)
             {
                 var sender=route.Source;
                 int value=Offline;
                 if(sender!=null && sender.GetComponent<Operational>().IsOperational && sender.IsSpaceVisible()){
                     value=sender.GetCurrentValue();
-                    if(value<0 || value>15){fault="未知自动化信号值 "+value;return;}
+                    if(value<0 || value>15){RadioWarning("Unknown signal "+value);return;}
                 }
                 if(route.Level==value)return;
-                if(route.Changes.Count>=RadioBacklog){fault="发射器信号队列已满，请重新配对";return;}
+                if(route.Changes.Count>=RadioBacklog){RadioWarning("Sender backlog full, resampling after drain");return;}
                 route.Changes.Enqueue((byte)value);
                 route.Level=value;
             }
@@ -147,7 +153,7 @@ namespace GalaxyCoop.Native
                         if(!SourceMatches(route,route.Source))
                             route.Source=Components.LogicBroadcasters.FirstOrDefault(b=>SourceMatches(route,b));
                         Sample(route);
-                        if(fault!=null)throw new InvalidDataException(fault);
+                        if(!fourLane && fault!=null)throw new InvalidDataException(fault);
                         int count=Math.Min(RadioBatch,route.Changes.Count);
                         w.Write(route.Id);w.Write(route.Sequence);w.Write((byte)count);
                         for(int i=0;i<count;i++)w.Write(route.Changes.Dequeue());

@@ -22,7 +22,7 @@ namespace GalaxyCoop.Native {
     internal static void CheckFourRetry(SteamLobby ui){
         if(four==null || FourActive || !FourRetrying || Time.realtimeSinceStartup<four.retryAt || !ui.FreeToReconnect)return;
         try{four.ConnectLast(ui);}
-        catch(InvalidDataException e){fourIssue=e.Message;four.CancelAuto();Show(fourIssue);}
+        catch(InvalidDataException e){fourIssue=e.Message;four.CancelAuto();SafetyAlert(fourIssue);}
         catch(Exception e){fourIssue=e.Message;four.Later();}
     }
     internal static void RetrySteamFailure(){

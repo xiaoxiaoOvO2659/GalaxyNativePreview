@@ -251,8 +251,10 @@ namespace GalaxyCoop.Native
                 if(ships.Length>PairProtocol.FleetCount)throw new InvalidDataException("可见火箭超过 64 艘");
                 using(var stream=new MemoryStream())
                 using(var w=new BinaryWriter(stream)){
-                    w.Write((byte)ships.Length);
+                    byte sent=0;w.Write(sent);
                     foreach(var ship in ships){
+                        long checkpoint=stream.Position;
+                        try{
                         var craft=ship.ModuleInterface;
                         var traveler=ship.GetComponent<ClusterTraveler>();
                         var cabin=craft.GetInteriorWorld();
@@ -290,7 +292,13 @@ namespace GalaxyCoop.Native
                             if(dir<0)throw new InvalidDataException("火箭航线不连续");
                             w.Write((byte)dir);from=path[j];
                         }
+                        sent++;
+                        }catch(Exception ex){
+                            ViewWarning("flight preview",ex);
+                            stream.SetLength(checkpoint);stream.Position=checkpoint;
+                        }
                     }
+                    stream.Position=0;w.Write(sent);
                     return stream.ToArray();
                 }
             }

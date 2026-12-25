@@ -166,9 +166,24 @@ namespace GalaxyCoop.Native
         WarnItem(v==null?"?":v.Tag??v.Element.ToString(),ex);return false;
     }
    }
-   private static bool ViewFault(Exception ex){
+   internal static bool ViewFault(Exception ex){
+       if(ex is OperationCanceledException || ex is System.Threading.ThreadInterruptedException)return false;
        return !(ex is OutOfMemoryException || ex is StackOverflowException || ex is System.Threading.ThreadAbortException ||
            ex is AccessViolationException);
+   }
+   private static readonly Dictionary<string,float> viewWarnings=new Dictionary<string,float>();
+   internal static void ViewWarning(string part,Exception error){
+       if(!ViewFault(error))throw error;
+       float now=Time.realtimeSinceStartup,last;
+       string key=part+" "+error.GetType().Name;
+       if(viewWarnings.TryGetValue(key,out last) && now-last<30)return;
+       if(viewWarnings.Count>=128)viewWarnings.Clear();
+       viewWarnings[key]=now;
+       Debug.LogWarning("[Galaxy View] isolated "+key+" "+error.Message);
+       if(now>=nextItemWarning){
+           nextItemWarning=now+30;
+           Show("部分只读画面暂时无法更新，联机继续。");
+       }
    }
    private static float nextItemWarning;
    private static void WarnItem(string tag,Exception ex){
@@ -266,6 +281,7 @@ namespace GalaxyCoop.Native
                 var candidates=cells!=null?CellRoots(cells,layers):index==null?SaveLoader.Instance.saveManager.GetLists().Values.SelectMany(list=>list):index.Collect(world,result,indexOnly,layers);
                 foreach(var root in candidates)
                 {
+                    try{
                     if(index==null && (root==null || !root.gameObject.activeInHierarchy || !BelongsTo(root,world)))continue;
                     var obj = root.gameObject;
                     var pos = obj.transform.position;
@@ -405,6 +421,10 @@ namespace GalaxyCoop.Native
                         catch(Exception ex){if(entry.Kind!="item" || !ViewFault(ex))throw;WarnItem(entry.Tag,ex);}
                     if(index!=null)index.Remember(root,entry,building,indexOnly);
                     result.Add(entry);
+                    }catch(Exception fault){
+                        if(transferring || (world.IsModuleInterior && !preview))throw;
+                        ViewWarning("capture W"+world.id,fault);
+                    }
                 }
                 result.RemoveAll(e=>e.Kind=="item" && riding.Contains(e.Local));
                 if(!world.IsModuleInterior && (layers&Structures)!=0)CaptureDigs(world,result,cells);
@@ -493,6 +513,10 @@ namespace GalaxyCoop.Native
                         if(omitted==null)omitted=new HashSet<SceneEntry>();
                         omitted.Add(e);continue;
                     }
+                    if(e.Vine!=null && (e.Vine.Depth<1 || e.Vine.Depth>VineMotherConfig.MAX_BRANCH_NETWORK_COUNT ||
+                        e.Vine.Shape<0 || e.Vine.Shape>(int)VineBranch.Shape.RightEnd ||
+                        Math.Abs((long)e.Vine.X)+Math.Abs((long)e.Vine.Y)!=1) && e.Tag==VineBranchConfig.ID)
+                        throw new InvalidDataException("藤蔓连接无效");
                     ValidatePending(e);
                     ValidatePose(e.Pose);
                     if(e.Kind=="dig"){
@@ -547,11 +571,11 @@ namespace GalaxyCoop.Native
                     if(e.Mutations!=null && (e.Mutations.Length>16 || e.Mutations.Any(id=>!Db.Get().PlantMutations.resources.Any(m=>m.Id==id))))
                         throw new InvalidDataException("植物突变错误");
                     }catch(Exception bad){
-                        if(transferring || world.IsModuleInterior || e==null || !ViewFault(bad) ||
-                            (e.Kind!="item" && (e.Kind!="building" || !(bad is InvalidDataException || bad is JsonException || bad is ArgumentException || bad is FormatException))))throw;
-                        if(e.Kind=="item")WarnItem(e.Tag+" W"+world.id,bad);
+                        if(transferring || world.IsModuleInterior || !ViewFault(bad))throw;
+                        if(e!=null && e.Kind=="item")WarnItem(e.Tag+" W"+world.id,bad);
+                        else ViewWarning("decode W"+world.id+" "+(e==null?"null":e.Tag),bad);
                         if(omitted==null)omitted=new HashSet<SceneEntry>();
-                        omitted.Add(e);SkipView((e.Tag??"?")+" W"+world.id+" "+bad.GetType().Name);
+                        omitted.Add(e);
                     }
                 }
                 if(omitted!=null)result.RemoveAll(omitted.Contains);
@@ -1091,8 +1115,9 @@ namespace GalaxyCoop.Native
                     else if(move!=null && move.Importing && (e.Kind=="building" || e.Kind=="dig"))
                         throw new InvalidDataException("交接工单或建筑已失效 "+e.Tag+" @"+e.Cell);
                     }catch(Exception bad){
-                        if((e.Kind!="item" && !(stage==2 && e.Kind=="building")) || (move!=null && move.Importing) || destination.IsModuleInterior || !ViewFault(bad))throw;
-                        WarnItem(e.Tag+" W"+destination.id,bad);
+                        if((move!=null && move.Importing) || destination.IsModuleInterior || !ViewFault(bad))throw;
+                        if(e.Kind=="item")WarnItem(e.Tag+" W"+destination.id,bad);
+                        else ViewWarning("apply W"+destination.id+" "+e.Tag,bad);
                     }
                 }
                 stageCursor=0;

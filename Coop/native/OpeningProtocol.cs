@@ -110,7 +110,7 @@ namespace GalaxyCoop.Native
         internal static byte[] ContinueRoom(Guid room,int size){
             if(room==Guid.Empty || size<2 || size>4)throw new InvalidDataException("多人档标记无效");
             return Reply(new OpeningSnapshot{Draft=room,Continuing=true,Revision=size,
-                Receipt="resume",Error="房主正在续玩，请读取自己的多人档"});
+                Receipt="resume",Seed="observer1",Error="房主正在续玩，请读取自己的多人档"});
         }
         internal static byte[] Reply(OpeningSnapshot snapshot)
         {

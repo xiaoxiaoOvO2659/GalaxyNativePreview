@@ -16,6 +16,7 @@ namespace GalaxyCoop.Native
             var why=e is IOException?e.Message:e.GetBaseException().Message;
             if(fourIssue!=why)Debug.LogWarning("[Galaxy Four] "+e);
             fourIssue=why;Show(why);
+            if(e is InvalidDataException || e is IOException || e is FormatException || (four!=null && four.SafetyStop!=null))SafetyAlert(why);
             if(FourActive){
                 var s=SteamLobby.Instance;
                 if(s!=null && s.HasLobby)s.FourFailure(why);
@@ -36,23 +37,39 @@ namespace GalaxyCoop.Native
             }
             internal int OldMode {get{return mode;}}
             internal int OldInterval {get{return interval;}}
-            internal Task<SnapshotCodec.Frame> CaptureFour(byte[] prior,int priorVersion,ViewRequest plan){
+            internal ArraySegment<byte> CaptureFour(ViewRequest plan,out int prefix){
                 if(!ValidFour(replica) || StartAnchor(replica.FourHomes,replica.FourSeat)!=owned.id)
                     throw new InvalidDataException("本地星球发布权不符");
                 using(var s=new MemoryStream())
                 using(var w=new BinaryWriter(s)){
                     w.Write(replica.FourHistory);
-                    int prefix=(int)s.Length;
+                    prefix=(int)s.Length;
                     w.Write(0x36574556);
                     var worlds=Published(replica,replica.FourSeat).Where(id=>plan.For(id)!=0).ToArray();
-                    w.Write(worlds.Length);
+                    long countAt=s.Position;
+                    int captured=0;w.Write(captured);
                     foreach(int id in worlds){
                         if(!LocalPlanet(id))throw new InvalidDataException("本地发布归属异常");
-                        CapturePlanet(ClusterManager.Instance.GetWorld(id),false,plan.For(id));
-                        w.Write(id);PutBytes(w,capture.ToArray());
+                        try{CapturePlanet(ClusterManager.Instance.GetWorld(id),false,plan.For(id));}
+                        catch(Exception ex){ViewWarning("publish W"+id,ex);continue;}
+                        if(s.Length+capture.Length+16>SnapshotCodec.Limit){
+                            ViewWarning("budget W"+id,new InvalidDataException("星球快照大小异常"));continue;
+                        }
+                        w.Write(id);w.Write(checked((int)capture.Length));w.Write(capture.GetBuffer(),0,(int)capture.Length);captured++;
                     }
-                    PutBytes(w,CaptureFlights());PutBytes(w,four.Positions());
-                    var raw=s.ToArray();return PlanetDelta.Pack(raw,raw.Length,prefix,prior,priorVersion);
+                    // Missing worlds are retried, never interpreted as an empty colony.
+                    s.Position=countAt;w.Write(captured);s.Position=s.Length;
+                    byte[] cabins=null,positions=null;
+                    try{cabins=CaptureFlights();}catch(Exception ex){ViewWarning("cabins",ex);}
+                    try{positions=four.Positions();}catch(Exception ex){ViewWarning("fleet",ex);}
+                    if(positions!=null && (positions.Length>SnapshotCodec.Limit/2 || s.Length+8+positions.Length>SnapshotCodec.Limit)){
+                        ViewWarning("fleet budget",new InvalidDataException("星球快照大小异常"));positions=null;
+                    }
+                    if(cabins!=null && s.Length+8+cabins.Length+(positions==null?0:positions.Length)>SnapshotCodec.Limit){
+                        ViewWarning("cabin budget",new InvalidDataException("星球快照大小异常"));cabins=null;
+                    }
+                    PutBytes(w,cabins);PutBytes(w,positions);
+                    return new ArraySegment<byte>(s.GetBuffer(),0,(int)s.Length);
                 }
             }
             private readonly System.Collections.Generic.Queue<byte[]> fourQueue=new System.Collections.Generic.Queue<byte[]>();
@@ -75,25 +92,34 @@ namespace GalaxyCoop.Native
                     fourHead=history.Substring(history.Length-32);fourSource=seat;
                     if(r.ReadInt32()!=0x36574556)throw new InvalidDataException("订阅格式错误");
                     int n=r.ReadInt32();
-                    if(n<0 || n>255 || n!=plan.Layers.Count)throw new InvalidDataException("发布星球数量异常");
+                    if(n<0 || n>255 || n>plan.Layers.Count)throw new InvalidDataException("发布星球数量异常");
                     var ids=new System.Collections.Generic.HashSet<int>();
                     var incoming=new System.Collections.Generic.List<byte[]>();
                     for(int i=0;i<n;i++){
                         int id=r.ReadInt32();
                         var bytes=GetBytes(r,SnapshotCodec.Limit);
                         if(!ids.Add(id) || !binding.IsCrewless(id) ||
-                           SeatOf(replica,id)!=seat || bytes==null || bytes.Length<17 || BitConverter.ToInt32(bytes,4)!=id || plan.For(id)==0 || bytes[16]!=plan.For(id))
+                           SeatOf(replica,id)!=seat || plan.For(id)==0)
+                            throw new InvalidDataException(Player(seat)+" 无权覆盖 W"+id);
+                        if(bytes==null || bytes.Length<17){
+                            four.RetryWorld(id,seat,new EndOfStreamException("Short world preview"));continue;
+                        }
+                        if(BitConverter.ToInt32(bytes,4)!=id || bytes[16]!=plan.For(id))
                             throw new InvalidDataException(Player(seat)+" 无权覆盖 W"+id);
                         incoming.Add(bytes);
                     }
                     var cabins=GetBytes(r,SnapshotCodec.Limit/2);
-                    four.Positions(seat,GetBytes(r,SnapshotCodec.Limit/2));
+                    var positions=GetBytes(r,SnapshotCodec.Limit/2);
                     if(s.Position!=s.Length)throw new InvalidDataException("订阅数据未完整解析");
+                    foreach(int id in plan.Layers.Keys)if(!ids.Contains(id))
+                        four.RetryWorld(id,seat,new InvalidDataException("W"+id+" preview unavailable"));
+                    if(positions!=null)try{four.Positions(seat,positions);}
+                    catch(Exception ex){ViewWarning("fleet P"+(seat+1),ex);}
                     four.Decks(seat,cabins);
                     foreach(var bytes in incoming)fourQueue.Enqueue(bytes);
                 }
                 if(fourQueue.Count>0)NextWorld();
-                else replica.FourSeen[seat]=fourHead;
+                else if(four.rejectedViews.Count==0)replica.FourSeen[seat]=fourHead;
             }
             private void NextWorld(){
                 var data=fourQueue.Dequeue();int id=BitConverter.ToInt32(data,4);
@@ -102,8 +128,9 @@ namespace GalaxyCoop.Native
                 if(!destination.IsDiscovered && ChartVisible(destination))destination.SetDiscovered(true);
                 stagedVersion=checked(VersionFor(replica.ReceivedByWorld,id)+1);
                 try{stagedRoots=ApplyPlanet(destination,data,false,data[16]);}
-                catch(InvalidDataException invalid){
-                    if(staged!=null || four==null || !binding.IsCrewless(id) || !PeerPlanet(replica,id) ||
+                catch(Exception invalid){
+                    if(!(invalid is InvalidDataException || invalid is EndOfStreamException || invalid is FormatException ||
+                        invalid is Newtonsoft.Json.JsonException) || staged!=null || four==null || !binding.IsCrewless(id) || !PeerPlanet(replica,id) ||
                         Components.LiveMinionIdentities.GetWorldItems(id).Count!=0 || BitConverter.ToInt32(data,8)!=destination.WorldSize.x ||
                         BitConverter.ToInt32(data,12)!=destination.WorldSize.y)throw;
                     four.RetryWorld(id,fourSource,invalid);
@@ -124,13 +151,18 @@ namespace GalaxyCoop.Native
         {
             internal readonly HashSet<int> rejectedViews=new HashSet<int>();
             private readonly Dictionary<int,float> retryWorldAt=new Dictionary<int,float>();
+            private readonly Dictionary<int,int> delayedViews=new Dictionary<int,int>();
             internal void RetryWorld(int world,int owner,Exception failure){
                 if(SeatOf(Mark,world)!=owner || owner==me)throw new IOException("Ownership changed during view retry",failure);
                 rejectedViews.Add(world);
+                links[owner].MissingBaseline.Add(world);
                 float when;
-                if(retryWorldAt.TryGetValue(world,out when) && Time.realtimeSinceStartup<when)return;
+                if(retryWorldAt.TryGetValue(world,out when) && Time.realtimeSinceStartup<when){
+                    delayedViews[world]=owner;return;
+                }
+                delayedViews.Remove(world);
                 retryWorldAt[world]=Time.realtimeSinceStartup+30;
-                Debug.LogWarning("[Galaxy View] retry W"+world+" "+failure);
+                PairRoom.ViewWarning("retry W"+world,failure);
                 QueueViews(world,true);
             }
             private int Size {get{return Mark.FourHomes.Length;}}
@@ -157,7 +189,7 @@ namespace GalaxyCoop.Native
             private Pipe decodingPipe;
             private const int CacheLimit=16*1024*1024;
             private void Cache(int i,int version,byte[] body){
-                baseline[i]=body.Length<=CacheLimit?body:null;
+                baseline[i]=body!=null && body.Length<=CacheLimit?body:null;
                 basisVersion[i]=baseline[i]==null?0:version;
             }
             private static byte[] Payload(byte[] bytes){
@@ -207,7 +239,7 @@ namespace GalaxyCoop.Native
             internal void Connect(){
                 if(restoring)throw new IOException("恢复分支保存失败，请重新读取共同档");
                 if(damaged)throw new IOException("订阅更新被中断，请重新读档");
-                Disconnect();pendingCleanup=true;linkSaved=false;retryAt=0;instance=Guid.NewGuid();if(blocked){Match();return;}
+                safetyIssue=null;Disconnect();pendingCleanup=true;linkSaved=false;retryAt=0;instance=Guid.NewGuid();if(blocked){Match();return;}
                 checkNote="正在核对席位、星球归属、交割及公共结算。好友离线不影响本地经营。";
                 Show(checkNote);ResetWarnings();OpenTrade();
             }
@@ -253,7 +285,18 @@ namespace GalaxyCoop.Native
             private static bool ValidChunk(long length,int remaining){
                 return length==Math.Min(Slice,remaining) || length==Math.Min(6144,remaining) || length==Math.Min(2048,remaining);
             }
+            // The view is always last in a verified outer message. Its failure cannot invalidate a receipt.
             private void ReadFrame(BinaryReader r,Pipe p,int from){
+                try{ReadViewTail(r,p,from);}
+                catch(Exception ex){
+                    PairRoom.ViewWarning("slice P"+(from+1),ex);
+                    r.BaseStream.Position=r.BaseStream.Length;
+                    if(p.Awaiting==null || ready[from]!=null || decodingPipe==p && (decode!=null || Codec.FourStaged))return;
+                    p.Read=0;p.Receive=null;
+                    ResetViewRequest(p,from,ex);
+                }
+            }
+            private void ReadViewTail(BinaryReader r,Pipe p,int from){
                 int seat=r.ReadByte()-1;
                 var stream=r.BaseStream;
                 if(seat==-1 && stream.Position==stream.Length)return;
@@ -261,6 +304,7 @@ namespace GalaxyCoop.Native
                     throw new InvalidDataException("无权发布该星球");
                 int version=r.ReadInt32(),prior=r.ReadInt32(),size=r.ReadInt32(),offset=r.ReadInt32();
                 var hash=r.ReadBytes(32);
+                if(version>0 && version<p.Ask){stream.Position=stream.Length;return;}
                 if(version<=0 || p.Awaiting==null || version!=p.Ask || prior<0 || prior>=version || size<5 || size>SnapshotCodec.Limit+4 || offset!=p.Read || offset>=size ||
                     hash.Length!=32 || !ValidChunk(stream.Length-stream.Position,size-offset))
                     throw new InvalidDataException("星球分片异常");
@@ -303,8 +347,8 @@ namespace GalaxyCoop.Native
                         int i=r.ReadByte();
                         if(i<1 || i>=Size || (!steam && channel+1!=i) ||
                            new Guid(r.ReadBytes(16))!=Guid.Parse(Mark.FourKeys.Substring(32*i,32)))
-                            throw new IOException("席位凭证不匹配");
-                        foreach(int id in Mark.FourHomes)if(r.ReadInt32()!=id)throw new IOException("星球归属不一致");
+                            return new byte[]{7}; // visitor only, never parse a plan from an unauthenticated seat
+                        foreach(int id in Mark.FourHomes)if(r.ReadInt32()!=id)return new byte[]{8};
                         var nonce=new Guid(r.ReadBytes(16));int serial=r.ReadInt32();
                         var replacing=serial==1?new Guid(r.ReadBytes(16)):Guid.Empty;
                         var p=links[i];
@@ -347,6 +391,11 @@ namespace GalaxyCoop.Native
                         if(!moving){
                             assignReady[i]=r.ReadBoolean();
                             if(!rulersMatch && change==null){
+                                if(serial==1 && committing==null){
+                                    p.Contact=-100;confirmed[i]=false;
+                                    Show(Player(i)+" 实际星球所有者不同");
+                                    return new byte[]{8};
+                                }
                                 Block(Player(i)+" 实际星球所有者不同");AnswerMatch(i,r,w,false);return s.ToArray();
                             }
                             if(branchDiff)NotifyAll(Player(i)+" 的存档分支不同，沿用各自本地星球，按房主统一分支编号");
@@ -368,6 +417,9 @@ namespace GalaxyCoop.Native
                     }
                 }catch(Exception e){
                     Debug.LogWarning("[Galaxy Four] host request "+e);
+                    if((e is IOException || e is InvalidDataException || e is FormatException) &&
+                        e.Message!="房间已变化，请重新连接" && e.Message!="席位连接已过期，请重新连接" && safetyIssue==null)
+                        SafetyAlert(e.Message);
                     using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
                         w.Write((byte)2);w.Write(e.GetBaseException().Message);return s.ToArray();
                     }
@@ -386,6 +438,9 @@ namespace GalaxyCoop.Native
                             Debug.Log("[Galaxy Four] lease pending, retaining initial subscription");
                         }
                         sequence=0;next=Time.realtimeSinceStartup+1;return;
+                    }
+                    if((status==7 || status==8) && data.Length==1 && sequence==1 && committing==null && change==null){
+                        Disconnect();StartVisit(room,Size,status==8);return;
                     }
                     if(status==2){
                         string error=r.ReadString();
@@ -440,6 +495,22 @@ namespace GalaxyCoop.Native
                     next=Time.realtimeSinceStartup+(!idle || urgent?0:LobbyRoute(0) && links[0].Watch<0 && StreamWorld(0)<0?.75f:PortraitDelay(0,.32f));
                 }
             }
+            private void ResetViewRequest(Pipe pipe,int source,Exception error){
+                pipe.Changes.Clear();
+                foreach(int id in pipe.Awaiting.Layers.Keys)
+                    if(SeatOf(Mark,id)==source && source!=me)RetryWorld(id,source,error);
+                pipe.Delivered=pipe.Ask;pipe.Awaiting=null;pipe.ForceFull=true;
+                if(!confirmed[source])pipe.Dirty=true;
+            }
+            private void RejectView(Exception error){
+                if(!PairRoom.ViewFault(error))throw error;
+                var failed=decodingPipe;
+                if(failed!=null)failed.DecodedBasis=null;
+                if(failed==links[decodingSeat] && failed.Awaiting!=null){
+                    ResetViewRequest(failed,decodingSeat,error);
+                }
+                decodingSeat=-1;decodingPipe=null;
+            }
             internal void Tick(){
                 SaveLink();RememberFriends(false);WarpTick();ServiceStorage();
                 DrawPortraits();
@@ -447,7 +518,7 @@ namespace GalaxyCoop.Native
                 if(recovering || blocked && !waitingMatch){
                     if(instance!=Guid.Empty && me!=0){
                         if(pending!=null && pending.IsCompleted){var response=pending;pending=null;Accept(Response(response));}
-                        if(pending==null && Time.realtimeSinceStartup>=next)pending=fourExchange(Poll());
+                        if(instance!=Guid.Empty && pending==null && Time.realtimeSinceStartup>=next)pending=fourExchange(Poll());
                     }
                     return;
                 }
@@ -463,6 +534,7 @@ namespace GalaxyCoop.Native
                 }
                 if(waitingMatch){Match();return;}
                 if(change==null && committing==null && !Applying && activeSave==null && Game.Instance.CanSave())CommunityTick();
+                RestoreStored();
                 if(instance==Guid.Empty)return;
                 CheckGroupSave();
                 if(change==null)ViewTick();
@@ -477,7 +549,7 @@ namespace GalaxyCoop.Native
                             var why=done.Exception==null?(Exception)new OperationCanceledException():done.Exception.GetBaseException();
                             if(SoftLoss(why))return;
                         }
-                        Accept(Response(done));primaryFailures=0;
+                        Accept(Response(done));if(instance==Guid.Empty)return;primaryFailures=0;
                     }
                     if(change!=null){TickChange();if(instance==Guid.Empty)return;}
                     if(pending==null && Time.realtimeSinceStartup>=next){pollTime=Time.realtimeSinceStartup;var request=Poll();
@@ -496,28 +568,21 @@ namespace GalaxyCoop.Native
                     rejectedViews.Clear();
                     byte[] bytes;
                     try{bytes=completed.GetAwaiter().GetResult();}
-                    catch(InvalidDataException error){
-                        var failed=decodingPipe;
-                        if(failed==links[decodingSeat] && failed.Awaiting!=null){
-                            foreach(int id in failed.Awaiting.Layers.Keys)RetryWorld(id,decodingSeat,error);
-                            failed.Delivered=failed.Ask;failed.Awaiting=null;failed.ForceFull=true;
-                        }
-                        decodingSeat=-1;decodingPipe=null;return;
-                    }
+                    catch(Exception error){RejectView(error);return;}
                     try{
                         if(decodingPipe!=links[decodingSeat])return;
                         bool fresh=decodingVersion==1 && decodingPipe.Delivered==0 && basisVersion[decodingSeat]==0 &&
                             !blocked && !damaged && !restoring && !recovering && !waitingMatch;
                         Codec.BeginFourScene(decodingSeat,bytes,decodingPipe.Awaiting,fresh);
-                        Cache(decodingSeat,decodingVersion,Payload(bytes));
+                        Cache(decodingSeat,decodingVersion,decodingPipe.DecodedBasis);decodingPipe.DecodedBasis=null;
                         if(!Codec.FourStaged)FinishView();
                     }
                     catch(InvalidDataException e){
                         if(Codec.FourStaged){damaged=true;throw;}
-                        if(!e.Message.Contains("存档已回退或分叉"))throw;
+                        if(!e.Message.Contains("存档已回退或分叉")){RejectView(e);return;}
                         Block(e.Message);Match();
                     }
-                    catch{if(Codec.FourStaged)damaged=true;throw;}
+                    catch(Exception ex){if(Codec.FourStaged){damaged=true;throw;}RejectView(ex);return;}
                     return;
                 }
                 if(ApplyChanges())return;
@@ -526,9 +591,14 @@ namespace GalaxyCoop.Native
                     if(ready[i]==null)continue;
                     var f=ready[i];ready[i]=null;decodingSeat=i;
                     decodingVersion=f.Version;decodingPipe=links[i];
-                    if(f.Base!=0 && (f.Base!=decodingPipe.RequestedBasis || f.Base!=basisVersion[i]))throw new IOException("订阅差量缺少基准，请重新连接");
+                    if(f.Base!=0 && (f.Base!=decodingPipe.RequestedBasis || f.Base!=basisVersion[i])){RejectView(new IOException("Missing view baseline"));return;}
                     var prior=baseline[i];
-                    decode=Task.Run(()=>SnapshotCodec.Decode(f.Body,f.Hash,prior,f.Base));break;
+                    var pipe=decodingPipe;
+                    decode=Task.Run(()=>{
+                        var bytes=SnapshotCodec.Decode(f.Body,f.Hash,prior,f.Base);
+                        pipe.DecodedBasis=bytes.Length>CacheLimit+4096?null:Payload(bytes);
+                        return bytes;
+                    });break;
                 }
             }
         }

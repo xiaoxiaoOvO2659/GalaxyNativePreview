@@ -15,6 +15,32 @@ namespace GalaxyCoop.Native {
         internal Func<string,bool> Validate;
         internal Action<MonoBehaviour,string> Restore;
     }
+    private static int generation;
+    internal static int Generation {get{lock(registry)return generation;}}
+    private static readonly Dictionary<Type,Dictionary<string,Handler>> readers=new Dictionary<Type,Dictionary<string,Handler>>();
+    // Only trusted local code chooses which older payload revisions it can read.
+    public static void RegisterReader<T>(int revision,Func<string,bool> validate,Action<T,string> restore) where T:MonoBehaviour {
+        lock(registry){
+            Handler current;
+            if(!registry.TryGetValue(typeof(T),out current) || revision<1 || validate==null || restore==null)
+                throw new ArgumentException("Register a current adapter before a legacy reader");
+            int colon=current.Contract.LastIndexOf(':');
+            if(revision>=int.Parse(current.Contract.Substring(colon+1)))throw new ArgumentException("Expected older content revision");
+            string key=current.Contract.Substring(0,colon+1)+revision;
+            Dictionary<string,Handler> map;
+            if(!readers.TryGetValue(typeof(T),out map))readers[typeof(T)]=map=new Dictionary<string,Handler>();
+            map.Add(key,new Handler{Contract=key,Validate=validate,Restore=(m,s)=>restore((T)m,s)});
+            generation++;
+        }
+    }
+    public static void NotifyContentReady(){lock(registry)generation++;}
+    internal static Handler Reader(Type type,string key){
+        lock(registry){
+            Dictionary<string,Handler> map;Handler handler;
+            if(readers.TryGetValue(type,out map) && map.TryGetValue(key,out handler))return handler;
+            throw new InvalidDataException("No reader for "+type.Name);
+        }
+    }
     private static readonly Dictionary<Type,Handler> registry=new Dictionary<Type,Handler>();
     public static void Register<T>(string id,int revision,Func<T,string> capture,Func<string,bool> validate,Action<T,string> restore) where T:MonoBehaviour {
         if(string.IsNullOrEmpty(id) || id.Length>96 || id.Any(c=>!char.IsLetterOrDigit(c) && "._-".IndexOf(c)<0) ||
@@ -23,7 +49,7 @@ namespace GalaxyCoop.Native {
         string key="adapter:"+id+":"+revision;
         lock(registry){
             if(registry.ContainsKey(typeof(T)) || registry.Values.Any(v=>v.Contract==key))throw new ArgumentException("Duplicate Galaxy content adapter");
-            registry.Add(typeof(T),new Handler{Contract=key,Capture=m=>capture((T)m),Validate=validate,Restore=(m,s)=>restore((T)m,s)});
+            registry.Add(typeof(T),new Handler{Contract=key,Capture=m=>capture((T)m),Validate=validate,Restore=(m,s)=>restore((T)m,s)});generation++;
         }
     }
     internal static Handler Find(Type type){Handler adapter;lock(registry)return registry.TryGetValue(type,out adapter)?adapter:null;}
@@ -56,6 +82,8 @@ namespace GalaxyCoop.Native {
     return fieldsByType[t]=list.OrderBy(f=>f.DeclaringType.FullName+"."+f.Name,StringComparer.Ordinal).ToArray();
    }
    private static Extension StateFields(GameObject o,Extension incoming=null,bool apply=false,bool schemaOnly=false){
+    if(incoming!=null && (incoming.Schema==null || incoming.Schema.Length>131072))throw new InvalidDataException("Invalid extension schema");
+    string[] contracts=incoming==null?null:incoming.Schema.Split('|');
     var names=new List<string>();
     var values=new List<string>();
     var checks=new List<System.Action>();
@@ -64,6 +92,8 @@ namespace GalaxyCoop.Native {
      if(mb==null)continue;
      var adapter=GalaxyContent.Find(mb.GetType());
      if(adapter!=null){
+      if(contracts!=null && names.Count<contracts.Length && contracts[names.Count]!=adapter.Contract)
+       adapter=GalaxyContent.Reader(mb.GetType(),contracts[names.Count]);
       names.Add(adapter.Contract);
       if(schemaOnly)continue;
       try{
@@ -73,7 +103,10 @@ namespace GalaxyCoop.Native {
        checks.Add(()=>{try{if(!adapter.Validate(payload))throw new InvalidDataException();}
         catch(Exception error){throw new InvalidDataException("Unsupported content: "+adapter.Contract,error);}});
        values.Add(payload);
-       if(incoming!=null && apply){var obj=mb;writes.Add(()=>adapter.Restore(obj,payload));}
+       if(incoming!=null && apply){var obj=mb;writes.Add(()=>{try{adapter.Restore(obj,payload);}catch(Exception ex){
+           if(!ViewFault(ex))throw;
+           throw new InvalidDataException("Adapter restore failed: "+adapter.Contract,ex);
+       }});}
       }catch(Exception ex){throw new InvalidDataException("Unsupported content: "+adapter.Contract,ex);}
       continue;
      }
@@ -106,7 +139,7 @@ namespace GalaxyCoop.Native {
     return names.Count==0?null:new Extension{Schema=schema,Values=values.ToArray()};
    }
    private static Extension PreviewFields(GameObject obj){
-    try{return StateFields(obj);}catch(InvalidDataException){return null;}
+    try{return StateFields(obj);}catch(Exception ex){ViewWarning("preview extension",ex);return null;}
    }
   }
  }

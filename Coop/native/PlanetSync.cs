@@ -22,6 +22,7 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public string[] FourSeen;
         [KSerialization.Serialize] public Dictionary<int,string> CrewTransfers=new Dictionary<int,string>();
         [KSerialization.Serialize] public string[] FourNames;
+        [KSerialization.Serialize] public Dictionary<string,byte[]> DeferredGoods=new Dictionary<string,byte[]>();
         [KSerialization.Serialize] public Dictionary<int,byte[]> FourBooks=new Dictionary<int,byte[]>();
         internal int ExcludedFrames;
         internal bool ImpactPlaying;
@@ -459,7 +460,8 @@ namespace GalaxyCoop.Native
                         if(root==null || live.Contains(source.Object))continue;
                         var building=source.Object.GetComponent<BuildingComplete>();
                         if(building!=null && ShadowDoor(source.Object,building,Grid.PosToCell(source.Object)))continue;
-                        archived++;
+                        long checkpoint=stream.Position;
+                        try{
                         writer.Write(source.Tag.Name);
                         var pos = stream.Position;
                         writer.Write(0);
@@ -468,7 +470,13 @@ namespace GalaxyCoop.Native
                         stream.Position = pos;
                         writer.Write(checked((int)(end - pos - 4)));
                         stream.Position = end;
-                        if (end > SnapshotCodec.Limit) throw new InvalidDataException("星球对象超过本版容量");
+                        }catch(Exception failure){
+                            if(transferring)throw;
+                            ViewWarning("legacy archive W"+world.id,failure);
+                            stream.SetLength(checkpoint);stream.Position=checkpoint;continue;
+                        }
+                        archived++;
+                        if (stream.Position > SnapshotCodec.Limit) throw new InvalidDataException("星球对象超过本版容量");
                     }
                     long tail=stream.Position;
                     stream.Position=rootStart;writer.Write(archived);stream.Position=tail;
@@ -545,8 +553,12 @@ namespace GalaxyCoop.Native
                         if(!transferring && ElementLoader.FindElementByHash(change.Element)==null){SkipView(change.Element.ToString());continue;}
                         if (!(change.Mass >= 0 && change.Mass <= float.MaxValue && change.Temperature >= 0 &&
                             change.Temperature <= float.MaxValue) || change.DiseaseCount < 0 ||
-                            ElementLoader.FindElementByHash(change.Element) == null)
-                            throw new InvalidDataException("星球格子数据无效");
+                            ElementLoader.FindElementByHash(change.Element) == null ||
+                            (change.Disease!=255 && change.Disease>=Db.Get().Diseases.resources.Count)){
+                            var invalid=new InvalidDataException("星球格子数据无效");
+                            if(transferring)throw invalid;
+                            ViewWarning("cell W"+world.id,invalid);continue;
+                        }
                         // Vacuum has no usable temperature. For a coarse view use the
                         // vanilla default for new material and never inherit old germs.
                         if(!fine && (Grid.Element[cell].id!=change.Element || (change.Mass>0 && change.Temperature<=0))){

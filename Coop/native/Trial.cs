@@ -31,12 +31,15 @@ namespace GalaxyCoop.Native
             OpeningProtocol.Local=MapContent.Available();
             if(game.ToString()!="41e84cff-1b2c-485b-a1a3-f7235d6240d6")SetupIssue="游戏版本不符，需要 766861。请核对双方游戏构建。";
             else if(!DlcManager.IsExpansion1Active())SetupIssue="请启用眼冒金星，重启游戏。";
-            else if(NetworkMod!=null)SetupIssue="联机冲突，请停用 "+NetworkMod+" 后重启游戏。";
+
             else SetupIssue=null;
+            if(NetworkMod!=null)Debug.LogWarning("[Galaxy] Additional multiplayer mod detected: "+NetworkMod);
             PairProtocol.Profile=TrialProfile(PairProtocol.Release);
         }
         private static ulong TrialProfile(string release)
         {
+            // Identical baseline frames. Optional observer support is advertised in resume replies only.
+            if(release=="0.3.47" || release=="0.3.48")release="0.3.46";
             string identity=release+"|"+typeof(Game).Assembly.ManifestModule.ModuleVersionId+"|NativeStarts-1|EXPANSION1";
             using(var sha=SHA256.Create())return BitConverter.ToUInt64(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(identity)),0);
         }

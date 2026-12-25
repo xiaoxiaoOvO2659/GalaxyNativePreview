@@ -10,7 +10,7 @@ namespace GalaxyCoop.Native
             // A single slot per ordered pair. The producer gets credit only when
             // the previous message has been picked up. This is not a delivery
             // receipt: only the destination's saved ledger can acknowledge cargo.
-            private const int LaneLimit=28*1024;
+            internal const int LaneLimit=28*1024;
             private readonly Guid[] epochs=new Guid[4];
             private readonly bool[] writable=new bool[4];
             private readonly byte[,][] mail=new byte[4,4][];
@@ -51,7 +51,8 @@ namespace GalaxyCoop.Native
                     if(data==null || epochs[to]!=epoch || !Online(to))continue;
                     if(to==0)lanes[from].ReadLane(data);
                     else{
-                        if(mail[from,to]!=null)throw new InvalidDataException("上次转发尚未完成");
+                        // The sender retains its envelope until the destination returns its serial.
+                        if(mail[from,to]!=null)continue;
                         mail[from,to]=data;
                     }
                 }
@@ -74,7 +75,10 @@ namespace GalaxyCoop.Native
                     writable[from]=r.ReadBoolean();
                     var data=ReadMail(r);
                     if(data==null)continue;
-                    if(epoch==Guid.Empty || !Online(from))throw new InvalidDataException("交割来源已离线");
+                    if(epoch==Guid.Empty || !Online(from)){
+                        UnityEngine.Debug.LogWarning("[Galaxy Relay] stale frame ignored P"+(from+1));
+                        continue;
+                    }
                     if(from==0)lanes[from].ReadLane(data);else ReceiveEnvelope(from,data,false);
                 }
             }

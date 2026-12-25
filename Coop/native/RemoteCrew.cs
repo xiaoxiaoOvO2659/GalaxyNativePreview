@@ -188,7 +188,7 @@ namespace GalaxyCoop.Native {
             warnedPortrait=true;
         }
         private void ClearViews(){
-            foreach(var p in actors.Values)p.Remove();
+            foreach(var p in actors.Values)try{p.Remove();}catch(Exception ex){ViewWarning("portrait cleanup",ex);}
             actors.Clear();shown=-1;viewToken++;
         }
         internal void ResetPortraits(){
@@ -201,7 +201,10 @@ namespace GalaxyCoop.Native {
                 float now=Time.realtimeSinceStartup;
                 retired.Clear();
                 foreach(var kv in actors){
-                    if(now-kv.Value.Seen>2.5f){kv.Value.Remove();retired.Add(kv.Key);}
+                    if(now-kv.Value.Seen>2.5f){
+                        retired.Add(kv.Key);
+                        try{kv.Value.Remove();}catch(Exception ex){ViewWarning("portrait expiry",ex);}
+                    }
                     else try{kv.Value.Draw(now);}catch(Exception failure){
                         PortraitError(failure);retired.Add(kv.Key);
                         try{kv.Value.Remove();}catch(Exception cleanup){PortraitError(cleanup);}
@@ -253,11 +256,15 @@ namespace GalaxyCoop.Native {
             bool paused=SpeedControlScreen.Instance.IsPaused;
             int batch=Math.Min(total,Math.Max(1,(room-25)/56));
             for(;i<batch && w.BaseStream.Position+39<=room;i++){
+                long start=w.BaseStream.Position;
+                int identity=0;
+                try{
                 var person=people[(cursor+i)%total];
                 if(person==null || person.GetMyWorldId()!=want)continue;
                 var a=person.GetComponent<KBatchedAnimController>();
                 if(a==null || !a.enabled || !a.gameObject.activeInHierarchy || a.CurrentAnim==null || a.CurrentAnim.numFrames<=0)continue;
                 int id=person.GetComponent<KPrefabID>().InstanceID;
+                identity=id;
                 Look look;
                 if(!looks.TryGetValue(id,out look))looks[id]=look=new Look();
                 if(now-look.Sampled>2f)look.Sent=-100;
@@ -283,6 +290,11 @@ namespace GalaxyCoop.Native {
                 w.Write((ushort)n);
                 if(n>0){w.Write(look.Bytes);look.Sent=now;}
                 else if(due && deferred<0 && i>0)deferred=i;
+                }catch(Exception ex){
+                    ViewWarning("portrait sample "+identity,ex);
+                    looks.Remove(identity);
+                    w.BaseStream.SetLength(start);w.BaseStream.Position=start;
+                }
             }
             cursor=total==0?0:(cursor+(deferred>=0?deferred:i))%total;
             if(looks.Count>total+32)looks.Clear();
