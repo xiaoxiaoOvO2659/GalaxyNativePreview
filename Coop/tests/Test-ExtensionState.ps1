@@ -49,6 +49,17 @@ namespace GalaxyCoop.Native {
     Reject(()=>StateFields(obj,state,true));
     if(b.Level!=17)throw new Exception("Partial write");
     Reject(()=>StateFields(new GameObject{Components=new MonoBehaviour[]{new Ref()}}));
+    GalaxyContent.Register<Ref>("test.inventory",1,x=>x.Node.name,s=>s=="ore",(x,s)=>x.Node.name=s);
+    var custom=new Ref();custom.Node.name="ore";obj.Components[0]=custom;
+    var packet=StateFields(obj);custom.Node.name="empty";
+    StateFields(obj,packet);
+    if(custom.Node.name!="empty")throw new Exception("Preflight mutation");
+    packet.Schema+="X";Reject(()=>StateFields(obj,packet,true));
+    if(custom.Node.name!="empty")throw new Exception("Mismatched adapter applied");
+    packet.Schema="adapter:test.inventory:1";StateFields(obj,packet,true);
+    if(custom.Node.name!="ore")throw new Exception("Adapter restore");
+    packet.Values[0]="invalid";Reject(()=>StateFields(obj,packet,true));
+    obj.Components[0]=b;
     b.Names=new[]{new string('a',65537)};
     Reject(()=>StateFields(obj));
    }

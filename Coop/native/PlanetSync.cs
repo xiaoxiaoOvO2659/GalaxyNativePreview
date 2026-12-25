@@ -353,7 +353,7 @@ namespace GalaxyCoop.Native
                 if(fourCodec){
                     replica.RootsByWorld[destination.id]=stagedRoots;
                     replica.ReceivedByWorld[destination.id]=stagedVersion;
-                    if(fourQueue.Count==0)replica.FourSeen[fourSource]=fourHead;
+                    if(fourQueue.Count==0 && four.rejectedViews.Count==0)replica.FourSeen[fourSource]=fourHead;
                     stagedBytes=null;
                     return;
                 }

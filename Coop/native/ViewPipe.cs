@@ -91,7 +91,7 @@ namespace GalaxyCoop.Native {
             int i=decodingSeat;
             if(i<0 || instance==Guid.Empty || decodingPipe!=links[i])return;
             var p=links[i];LastView=Time.realtimeSinceStartup;
-            foreach(var entry in p.Awaiting.Layers)Timer(entry.Key).Last=LastView;
+            foreach(var entry in p.Awaiting.Layers)if(!rejectedViews.Contains(entry.Key))Timer(entry.Key).Last=LastView;
             p.Delivered=p.Ask;
             confirmed[i]=true;ViewPackets++;p.Awaiting=null;
             if(Codec.RefreshedHistory){

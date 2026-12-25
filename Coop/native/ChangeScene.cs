@@ -106,9 +106,18 @@ namespace GalaxyCoop.Native {
                     if(!(u.Temperature>=0 && u.Temperature<=10000) || u.DiseaseCount<0)throw new IOException("实时物质数值异常");
                     raw.Add(u);
                 }
-                var rows=DecodeScene(world,r);
-                if(r.BaseStream.Position!=r.BaseStream.Length || rows.Any(e=>!cells.Contains(e.Cell) || (LayerOf(e)&layers)==0))
-                    throw new IOException("实时变更对象与请求不符");
+                // Only the display payload may be discarded. Ownership checks above and
+                // all changes to the running world below stay outside this boundary.
+                List<SceneEntry> rows;
+                try{
+                    rows=DecodeScene(world,r);
+                    if(r.BaseStream.Position!=r.BaseStream.Length || rows.Any(e=>!cells.Contains(e.Cell) || (LayerOf(e)&layers)==0))
+                        throw new IOException("实时变更对象与请求不符");
+                }catch(Exception ex){
+                    if(four==null || !ViewFault(ex))throw;
+                    four.RetryWorld(id,seat,ex);
+                    return 0;
+                }
                 destination=world;
                 if((layers&SceneBits)!=0){
                     StageLayers(rows,layers,cells);

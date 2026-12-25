@@ -101,7 +101,8 @@ namespace GalaxyCoop.Native
                 if(prefab==null)throw new InvalidDataException("本机未注册物品 "+s.Tag+"，请核对内容模组和 DLC");
                 if(s.Custom!=null)StateFields(prefab,s.Custom);
                 else if(StateFields(prefab,null,false,true)!=null)throw new InvalidDataException("缺少扩展组件状态 "+s.Tag);
-                if(s.RegisteredParcel && (!ParcelDefinition(prefab) || prefab.GetComponent<PrimaryElement>().ElementID!=v.Element))
+                CheckMaterial(prefab,v);
+                if(s.RegisteredParcel && !ParcelDefinition(prefab))
                     throw new InvalidDataException("物品定义不匹配 "+s.Tag);
                 if((!s.RegisteredParcel && !KnownSpecial(prefab)) || !(s.Units>0 && s.Units<=10000 && s.Rot>=-1 && s.Rot<1e10f &&
                     s.Durability>=-1 && s.Durability<=1 && s.Fuel>=0 && s.Fuel<=100 &&

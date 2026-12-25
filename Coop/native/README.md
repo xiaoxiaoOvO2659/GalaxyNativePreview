@@ -1,6 +1,12 @@
-# Galaxy Together · 0.3.38
+# Galaxy Together · 0.3.40
 
-## V0.3.38 连接状态
+## V0.3.40 物品显示与交割
+
+金属矿电池等物品按实际制作材质同步。只读星球出现异常物品时，跳过该物品并限频提示。若实时场景包无法解码，重新请求对应星球。实际交割仍需接收方能还原货物，避免错误签收。
+
+Items such as metal ore power banks retain the material used to make them. Invalid display items are skipped with a rate-limited warning. A failed live scene decode requests a refresh for the affected world. Deliveries still require a valid payload before acceptance.
+
+## 连接状态
 
 多人存档进入游戏后，联机面板顶部显示通道和往返延迟。收、发为最近约 2 秒的房主通道业务速率。房主看合计，副机看与房主之间的流量。大订阅分批传输，聊天和交割优先。等待期间请保留房间，避免反复重新测试。
 
@@ -14,7 +20,7 @@
 
 ## 断线后继续游戏
 
-- 所有人更新到 0.3.38。各自读入同一局、原席位的存档。选「存档 → 一键重连」优先找原房间。房主重建了 Steam 房间时，使用新邀请。
+- 所有人更新到 0.3.40。各自读入同一局、原席位的存档。选「存档 → 一键重连」优先找原房间。房主重建了 Steam 房间时，使用新邀请。
 - 三、四人档中，已交换直连信息的好友可以在「房间与改派」切换到好友直连。主动切换时，请其他好友也切换。收到邀请后可直接选择「接受邀请并切换」。需要返回旧房间时点「返回原房间」。切换前等当前写档结束。
 - 等待响应时本地游戏继续。临时网络故障自动重试，原房间重试间隔从 2 秒逐步延长到 20 秒，不限制次数。进入 Steam 房间后的连接探测每 30 秒重试一轮。点击「离开房间」停止重试并独自经营。退出游戏后不在后台重连。
 - 传输中断期间，必须在线确认的交割、改派和共同存档等待相关玩家恢复。旧 Steam 房间已经关闭时，需要房主邀请加入新房间。账号、版本、存档或实际归属不符时按提示核对。
@@ -732,6 +738,15 @@ V0.2.78 支持普通火箭离线航行和离线拾取公共漂浮物、文物。
 `Run-Steam-Lab.ps1` 使用独立配置启动一个客户端，验证实际 Steam 开房和邀请入口。`Run-Lab.ps1` 只给房主放置第一阶段 `Shack` 双星测试档，好友的存档目录为空。传入 `-VerifyWork -GuestWithoutMapMod` 可启用仅限实验用的原版工单和视图采样工具。
 
 `SessionTest.cs` 在独立进程中使用真实回环 TCP 验证加入、两端指令顺序和分页、非法指令、错误存档、房间变化和无效游标，同时验证 Steam 消息封装、游戏握手以及启动参数解析。Steam 跨账号连接要在两个账号的真实客户端验收。使用 `Run-OpeningLab.ps1 -Lab ...` 可用两个隔离客户端复现 TCP 从零建档与共同选人。
+
+## 0.3.39 · 在线协作预览 / Online cooperation preview
+
+- 房主发起共同保存，当前在线玩家暂停。恢复部分席位共同档时请使用相同的在线阵容。缺席席位的交割记录需要保持一致。旧档不自动转换。
+- 星球改派需要房主、原所有者和接收者参加。完成后重新建房。增员和火箭改派仍按原有规则。
+- Steam 在请求之间探测更好的路径。房主离线时，好友可尝试旧版 P2P，若仍共享原 Steam 大厅，还可尝试大厅消息。没有公共大厅时无法走该通道。
+- The host starts a group save. Online players pause. Restore a partial snapshot with the same online roster and unchanged records for absent players. Legacy saves retain their original rules.
+- World reassignment requires the host and both parties. Recreate the room afterwards. Enrollment and rocket reassignment retain the original rules.
+- Steam checks for better routes between requests. Without the host, peers can try legacy P2P and can use Lobby messages only while sharing the original Steam lobby.
 
 ## 0.3.38 · 观看、标记和语言 / Views, pins and language
 

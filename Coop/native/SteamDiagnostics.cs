@@ -20,7 +20,7 @@ namespace GalaxyCoop.Native {
     private void ClassicEvents(){
         classicInvite=Callback<P2PSessionRequest_t>.Create(m=>{
             var id=m.m_steamIDRemote;
-            if(!ClassicRoom || !Known(id))return;
+            if(!(NativeMod.PeerMode && NativeMod.AllowSteamPeer(id)) && (!ClassicRoom || !Known(id)))return;
             try{classicUsers.Add(id);TraceNet("legacy accept="+SteamNetworking.AcceptP2PSessionWithUser(id));}
             catch(Exception e){TraceNet("legacy accept "+e.GetType().Name);}
         });
@@ -36,7 +36,7 @@ namespace GalaxyCoop.Native {
         catch(Exception e){TraceNet("legacy close "+e.GetType().Name);}
     }
     private void ClearClassic(){
-        ClearPipes();classicTrying=classicSelected=false;nextClassic=0;classicProbes.Clear();
+        ResetPaths();ClearPipes();classicTrying=classicSelected=false;nextClassic=0;classicProbes.Clear();
         foreach(var id in new List<CSteamID>(classicUsers))DropClassic(id);
         classicReady.Clear();
     }
@@ -45,11 +45,11 @@ namespace GalaxyCoop.Native {
         if(classicTrying || !Checking || !steamFour || IsHost || directScope!=0)return;
         classicTrying=true;nextClassic=0;TraceNet("legacy probing");
     }
-    private void SendClassic(CSteamID id,SteamPacket packet){
+    private void SendClassic(CSteamID id,SteamPacket packet,int channel=ClassicChannel){
         var b=packet.Encode();
         classicUsers.Add(id);
         try{
-            if(SteamNetworking.SendP2PPacket(id,b,(uint)b.Length,EP2PSend.k_EP2PSendReliable,ClassicChannel))return;
+            if(SteamNetworking.SendP2PPacket(id,b,(uint)b.Length,EP2PSend.k_EP2PSendReliable,channel))return;
         }catch(Exception e){throw new IOException("旧版 Steam P2P 接口不可用",e);}
         throw new IOException("旧版 Steam P2P 发送失败");
     }
@@ -86,6 +86,7 @@ namespace GalaxyCoop.Native {
     }
     private void ClassicPacket(CSteamID sender,SteamPacket p){
         if(p.Lobby!=LobbyId || !Known(sender))return;
+        if(!IsHost && sender==peer && PathReply(p,true))return;
         if(IsHost){
             if(p.Kind==SteamPacketKind.Probe){
                 if(classicReady.Add(sender))TraceNet("legacy probe received "+Token(sender.m_SteamID));
@@ -120,6 +121,7 @@ namespace GalaxyCoop.Native {
         TraceNet("room "+(reply?"ack":"hello")+" queued="+ok);
     }
     private void LobbyMessage(LobbyChatMsg_t msg){
+        if(NativeMod.PeerMode){MeshMessage(msg);return;}
         if(!steamFour || lobby==CSteamID.Nil || msg.m_ulSteamIDLobby!=LobbyId || NativeMod.ClosingRoom)return;
         try{
             var data=new byte[4096];CSteamID sender;EChatEntryType kind;

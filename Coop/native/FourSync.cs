@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace GalaxyCoop.Native
@@ -100,7 +101,15 @@ namespace GalaxyCoop.Native
                 destination=ClusterManager.Instance.GetWorld(id);
                 if(!destination.IsDiscovered && ChartVisible(destination))destination.SetDiscovered(true);
                 stagedVersion=checked(VersionFor(replica.ReceivedByWorld,id)+1);
-                stagedRoots=ApplyPlanet(destination,data,false,data[16]);
+                try{stagedRoots=ApplyPlanet(destination,data,false,data[16]);}
+                catch(InvalidDataException invalid){
+                    if(staged!=null || four==null || !binding.IsCrewless(id) || !PeerPlanet(replica,id) ||
+                        Components.LiveMinionIdentities.GetWorldItems(id).Count!=0 || BitConverter.ToInt32(data,8)!=destination.WorldSize.x ||
+                        BitConverter.ToInt32(data,12)!=destination.WorldSize.y)throw;
+                    four.RetryWorld(id,fourSource,invalid);
+                    // Keep the previous watermark until the missing world refreshes.
+                    return;
+                }
                 if(staged==null)CommitScene();
             }
             internal bool FourStaged {get{return staged!=null || fourQueue.Count!=0;}}
@@ -113,6 +122,17 @@ namespace GalaxyCoop.Native
         // The subscription request and its acknowledged baseline are private to a reader.
         private sealed partial class FourSession
         {
+            internal readonly HashSet<int> rejectedViews=new HashSet<int>();
+            private readonly Dictionary<int,float> retryWorldAt=new Dictionary<int,float>();
+            internal void RetryWorld(int world,int owner,Exception failure){
+                if(SeatOf(Mark,world)!=owner || owner==me)throw new IOException("Ownership changed during view retry",failure);
+                rejectedViews.Add(world);
+                float when;
+                if(retryWorldAt.TryGetValue(world,out when) && Time.realtimeSinceStartup<when)return;
+                retryWorldAt[world]=Time.realtimeSinceStartup+30;
+                Debug.LogWarning("[Galaxy View] retry W"+world+" "+failure);
+                QueueViews(world,true);
+            }
             private int Size {get{return Mark.FourHomes.Length;}}
             private const int Magic=0x37544746, Slice=8*1024;
             internal string Health(){
@@ -123,7 +143,7 @@ namespace GalaxyCoop.Native
             private const float Lease=45f;
             internal readonly SubscribedPlanet Mark;
             internal readonly PairRoom Codec;
-            private readonly int me;
+            internal readonly int me;
             private readonly Guid room;
             private readonly byte packs;
             private Guid instance;
@@ -312,6 +332,9 @@ namespace GalaxyCoop.Native
                             if(other<0 || other>=Size || other==i || ruler==i)rulersMatch=false;
                             branchDiff=true;
                         }
+                        if(change!=null && change.World>=0 && (change.Members&(1<<i))==0){
+                            w.Write((byte)2);w.Write("房间已变化，请重新连接");return s.ToArray();
+                        }
                         if(change!=null && branchDiff)throw new IOException("改派中发现存档分支不同");
                         bool moving=r.ReadBoolean();
                         if(moving){
@@ -330,15 +353,16 @@ namespace GalaxyCoop.Native
                         }
                         // The poll preceding a snapshot may already have advanced fragment offsets
                         // and used relay credit. Consume it and return normal credit before freezing.
-                        bool arm=change!=null && change.World==-2 && change.Phase==1 && !moving;
-                        if(change!=null && !arm && !(change.World==-2 && change.Phase==5 && change.Votes[i]==5 && !moving)){
+                        bool excluded=change!=null && change.World==-2 && (change.Members&(1<<i))==0;
+                        bool arm=!excluded && change!=null && change.World==-2 && change.Phase==1 && !moving;
+                        if(!excluded && change!=null && !arm && !(change.World==-2 && change.Phase==5 && change.Votes[i]==5 && !moving)){
                             w.Write((byte)3);w.Write(serial);WriteOrder(w,i);
                             return s.ToArray();
                         }
                         HostIn+=bytes.Length;ReadPlan(r,i);ReadCommunity(r,i);ReadAtHost(i,r);ReadFrame(r,p,i);
                         w.Write((byte)1);w.Write(serial);w.Write(branchDiff);if(branchDiff){w.Write(Branch);w.Write(Epoch.ToByteArray());foreach(int ruler in Mark.FourRulers)w.Write(ruler);}WritePlan(w,i);w.Write(Mark.StandardPrinting);
                         w.Write((byte)(arm?1:askAt>0?2:0));if(arm)w.Write(change.Id.ToByteArray());
-                        for(int k=0;k<Size;k++)w.Write(Online(k));
+                        for(int k=0;k<Size;k++)w.Write(arm?(change.Members&(1<<k))!=0:Online(k));
                         WritePeers(w,i);WriteCommunity(w,i);SendToGuest(i,w);WriteFrame(w,p);HostOut+=s.Length;
                         return s.ToArray();
                     }
@@ -405,7 +429,7 @@ namespace GalaxyCoop.Native
                     ReadPeers(r);ReadCommunity(r,0);ReadAtGuest(r);ReadFrame(r,links[0],0);
                     ApplyPrintRule(Mark,standardPrinting);
                     if(order==2){
-                        if(askAt==0)NotifySave("房主发起共同存档，请暂停游戏。全员就绪后自动保存。",60);
+                        if(askAt==0)NotifySave("房主发起共同存档，请暂停游戏。在线成员就绪后自动保存。",60);
                         askAt=Time.realtimeSinceStartup;
                     }else if(askAt>0){
                         askAt=0;if(order==0)NotifySave("本轮共同存档已取消",4);
@@ -468,7 +492,18 @@ namespace GalaxyCoop.Native
                 CaptureView();
                 if(decode!=null){
                     if(!decode.IsCompleted)return;
-                    var bytes=decode.GetAwaiter().GetResult();decode=null;
+                    var completed=decode;decode=null;
+                    rejectedViews.Clear();
+                    byte[] bytes;
+                    try{bytes=completed.GetAwaiter().GetResult();}
+                    catch(InvalidDataException error){
+                        var failed=decodingPipe;
+                        if(failed==links[decodingSeat] && failed.Awaiting!=null){
+                            foreach(int id in failed.Awaiting.Layers.Keys)RetryWorld(id,decodingSeat,error);
+                            failed.Delivered=failed.Ask;failed.Awaiting=null;failed.ForceFull=true;
+                        }
+                        decodingSeat=-1;decodingPipe=null;return;
+                    }
                     try{
                         if(decodingPipe!=links[decodingSeat])return;
                         bool fresh=decodingVersion==1 && decodingPipe.Delivered==0 && basisVersion[decodingSeat]==0 &&

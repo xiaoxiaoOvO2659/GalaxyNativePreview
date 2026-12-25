@@ -12,6 +12,7 @@ namespace GalaxyCoop.Native {
     private sealed class Assignment {
         internal Guid Id,Before,Ship;
         internal int World,From,To,Phase,Local,Sent,Read;
+        internal int Members;
         internal readonly int[] Votes=new int[4];
         internal byte[] Data,Hash;
         internal bool Modified,Finished,Started;
@@ -48,6 +49,10 @@ namespace GalaxyCoop.Native {
         }
         internal void ShowCredit(){NotifyKnowledge();}
         internal static byte[] OwnerHash(byte[] data){return HashPlanet(data);}
+        internal bool NoLocalTransfer(){
+            return !broken && fault==null && pendingReply==null && savedOffer==null && waiting==null && writing==null &&
+                departures.Count==0 && !ownershipDirty && staged==null && mineInbox==null && skyInbox==null && move==null;
+        }
         internal bool IdleLane(bool disk=true){
             return freightReady && delivered && !broken && fault==null && pendingReply==null && savedOffer==null &&
                 waiting==null && writing==null && departures.Count==0 && !ownershipDirty && staged==null &&
@@ -123,12 +128,12 @@ namespace GalaxyCoop.Native {
             var ui=SteamLobby.Instance;
             if(change!=null){
                 if(change.World< -2){ui.Caption(new Rect(23,125,493,90),"正在为新玩家生成 W"+(-3-change.World)+" 的独立存档，请保持暂停…",0,16);return;}
-                if(change.World==-2){ui.Caption(new Rect(23,125,493,90),"正在写入全员共同安全档，请保持暂停…",0,16);return;}
+                if(change.World==-2){ui.Caption(new Rect(23,125,493,90),"正在写入在线玩家共同安全档，请保持暂停…",0,16);return;}
                 ui.Caption(new Rect(21,124,493,118),Player(change.From,8)+" → "+Player(change.To,8)+"    "+(change.World>=0?"W"+change.World:"在轨太空舱")+
-                    "\n"+new[]{"","正在核对全员存档","离站存档与发送","正在恢复人员和库存","确认全员归属","完成"}[change.Phase]+"\n请保持暂停，等待全员完成。",0,16);return;
+                    "\n"+new[]{"","正在核对参与者存档","离站存档与发送","正在恢复人员和库存","确认参与者归属","完成"}[change.Phase]+"\n请保持暂停，等待参与者完成。",0,16);return;
             }
-            ui.Caption(new Rect(22,99,496,69),assignInfo??"全员暂停，等交割结束。先选接收人，再选要移交的星球或火箭。人员和物资一同移交。可交出最后一颗星球，保留席位。",0,14);
-            if(me!=0 || !FourActive){ui.Caption(new Rect(21,204,495,60),"全员在线后，由房主发起改派。完成后请读取新档并重连。",0,15);return;}
+            ui.Caption(new Rect(22,99,496,69),assignInfo??"星球改派需房主和收发双方暂停，火箭改派仍需全员暂停。先选接收人，再选星球或火箭。人员和物资一同移交。",0,14);
+            if(me!=0 || !FourActive){ui.Caption(new Rect(21,204,495,60),"由房主发起改派。完成后请读取新档并重连。",0,15);return;}
             ui.Caption(new Rect(22,178,95,33),"接收人",0,15);
             for(int i=0;i<Size;i++)if(ui.KeyButton(new Rect(121+i*99,178,96,33),Player(i,6),true,chosen==i)){chosen=i;confirmKey=null;}
             if(Size<4 && ui.KeyButton(new Rect(121+Size*99,178,96,33),"+ 新玩家",true,chosen==Size)){chosen=Size;confirmKey=null;assignInfo="仅可分配房主有复制人的附属星球。完成后请全员读入增员档，并将新席位文件发给好友。";}
@@ -147,16 +152,23 @@ namespace GalaxyCoop.Native {
             GUI.EndScrollView();
         }
         private readonly bool[] assignReady=new bool[4];
+        private bool QuietLanes(bool partial,bool disk){
+            for(int i=0;i<Size;i++)if(i!=me && lanes[i]!=null){
+                if(partial && !Online(i)){if(!lanes[i].NoLocalTransfer())return false;}
+                else if(!lanes[i].IdleLane(disk))return false;
+            }
+            return true;
+        }
         private bool ReadyForAssignment(){
             bool draining=Codec.FourStaged && !damaged && !ownershipPending && clashes.Count==0 && committing==null &&
                 Enumerable.Range(0,Size).All(i=>i==me || (Online(i) && confirmed[i]));
-            return SpeedControlScreen.Instance.IsPaused && (draining || (CanRotate && Game.Instance.CanSave())) && activeSave==null &&
+            return SpeedControlScreen.Instance.IsPaused && (draining || ((SnapshotReady()) && Game.Instance.CanSave())) && activeSave==null &&
                 !Mark.ImpactPlaying && Mark.StoryPlaying==0 && Mark.PendingMine==null && Mark.FourPending.Count==0 &&
-                lanes.All(link=>link==null || link.IdleLane(false));
+                QuietLanes(true,false);
         }
         private void RequestAssignment(int source,int dest,int world,Guid ship){
             if(me!=0 || change!=null || Frozen)throw new IOException("请房主先完成当前交接");
-            for(int i=1;i<Size;i++)if(!Online(i) || !assignReady[i] || Time.realtimeSinceStartup-links[i].Contact>5)
+            for(int i=1;i<Size;i++)if((world>=0?i==source || i==dest:world!=-2 || Online(i)) && (!Online(i) || !assignReady[i] || Time.realtimeSinceStartup-links[i].Contact>5))
                 throw new IOException("等待 "+Player(i)+" 暂停并完成订阅和交割，请稍后再试");
             var a=new Assignment{Id=Guid.NewGuid(),Before=Epoch,World=world,Ship=ship,From=source,To=dest,Phase=1};
             StartAssignment(a);
@@ -166,10 +178,12 @@ namespace GalaxyCoop.Native {
             if(a.Id==Guid.Empty || a.Before!=Epoch || a.From==a.To || a.From<0 || a.From>=Size || a.To<0 || a.To>=Size ||
                (a.World< -2?!CanEnroll(a):a.World==-2?(a.Ship!=Guid.Empty || a.From!=0 || a.To!=1):a.Ship==Guid.Empty?SeatOf(Mark,a.World)!=a.From:a.World!=-1))
                 throw new IOException("归属不符或改派目标无效");
+            a.Members=a.World==-2?ConnectedSeats():a.World>=0?1|(1<<a.From)|(1<<a.To):(1<<Size)-1;
+            if((a.Members&(1<<me))==0 || (a.Members&ConnectedSeats())!=a.Members)throw new IOException("改派参与方尚未上线");
             bool finishing=me!=0 && Codec.FourStaged && !damaged && !ownershipPending && committing==null;
-            if(!SpeedControlScreen.Instance.IsPaused || (!finishing && (!CanRotate || !Game.Instance.CanSave())) || activeSave!=null ||
+            if(!SpeedControlScreen.Instance.IsPaused || (!finishing && (!(a.World==-2 || a.World>=0?SnapshotReady():CanRotate) || !Game.Instance.CanSave())) || activeSave!=null ||
                 Mark.ImpactPlaying || Mark.StoryPlaying>0 || Mark.PendingMine!=null || Mark.FourPending.Count!=0 ||
-                lanes.Any(link=>link!=null && !link.IdleLane()))throw new IOException(Player(me)+" 请先暂停，等待全员订阅和交割完成");
+                !QuietLanes(a.World==-2 || a.World>=0,true))throw new IOException(Player(me)+" 请先暂停，等待参与者订阅和交割完成");
             var p=Participant(a);
             if(p!=null && me==a.To)a.TargetOffer=p.AssignmentOffer(a.Id);
             if(p!=null)p.BeginAssignment(a,me==a.From);
@@ -246,7 +260,8 @@ namespace GalaxyCoop.Native {
                     ClusterManager.Instance.GetWorld(id).SetDiscovered(true);
                     if(Mark.PublicStories!=null && Mark.PublicStories.ContainsKey(id)){
                         if(Mark.LocalStories==null)Mark.LocalStories=new Dictionary<int,int>();
-                        Mark.LocalStories[id]=Mark.PublicStories[id];
+                        int localFlags;Mark.LocalStories.TryGetValue(id,out localFlags);
+                        Mark.LocalStories[id]=localFlags|Mark.PublicStories[id];
                     }
                 }
                 if(me==a.From && ClusterManager.Instance.activeWorldId==id){
@@ -275,8 +290,8 @@ namespace GalaxyCoop.Native {
             if(!SpeedControlScreen.Instance.IsPaused || Time.realtimeSinceStartup-a.Last>100)
                 throw new IOException("改派已超时或暂停解除。请全员核对同一轮改派前存档");
             if(a.Local==0 && Codec.FourStaged)return;
-            if(a.Local==0 && (!CanRotate || !CanWriteGroup() || activeSave!=null ||
-                lanes.Any(l=>l!=null && a.World==-2 && !l.IdleLane())))throw new IOException("共同保存期间交割状态变化，请等待后重试");
+            if(a.Local==0 && (!(a.World==-2 || a.World>=0?SnapshotReady():CanRotate) || !CanWriteGroup() || activeSave!=null ||
+                (a.World==-2 && !QuietLanes(true,true))))throw new IOException("共同保存期间交割状态变化，请等待后重试");
             if(a.Local==0){
                 var pre=Checkpoint((a.World==-2?"Group-":"BeforeAssignment-")+a.Id.ToString("N").Substring(0,8));
                 Archive(a.Id,a.World==-2?"共同存档":a.World< -2?"增员前":a.World>=0?"星球改派前":"火箭改派前",pre);
@@ -311,13 +326,13 @@ namespace GalaxyCoop.Native {
             if(me==0){
                 a.Votes[0]=a.Local;
                 int next=a.Phase;
-                if(a.Phase==1 && a.Votes.Take(Size).All(v=>v==1))next=a.World==-2?5:a.World< -2?4:2;
-                if(a.Phase==2 && Enumerable.Range(0,Size).All(i=>i==a.To || a.Votes[i]==2) && a.Data!=null && (a.From==0 || a.Read==a.Data.Length))next=3;
+                if(a.Phase==1 && Enumerable.Range(0,Size).All(i=>(a.Members&(1<<i))==0 || a.Votes[i]==1))next=a.World==-2?5:a.World< -2?4:2;
+                if(a.Phase==2 && Enumerable.Range(0,Size).All(i=>(a.Members&(1<<i))==0 || i==a.To || a.Votes[i]==2) && a.Data!=null && (a.From==0 || a.Read==a.Data.Length))next=3;
                 if(a.Phase==3 && a.Votes[a.To]==3)next=4;
-                if(a.Phase==4 && a.Votes.Take(Size).All(v=>v==4))next=5;
+                if(a.Phase==4 && Enumerable.Range(0,Size).All(i=>(a.Members&(1<<i))==0 || a.Votes[i]==4))next=5;
                 if(next!=a.Phase){a.Phase=next;a.Last=Time.realtimeSinceStartup;}
                 if(a.Phase==5){
-                    if(a.Votes.Take(Size).Skip(1).Any(v=>v!=5))return;
+                    if(Enumerable.Range(1,Size-1).Any(i=>(a.Members&(1<<i))!=0 && a.Votes[i]!=5))return;
                     if(a.CloseAfter==0)a.CloseAfter=Time.realtimeSinceStartup+1;
                     if(Time.realtimeSinceStartup<a.CloseAfter)return;
                 }

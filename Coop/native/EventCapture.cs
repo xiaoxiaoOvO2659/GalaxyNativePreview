@@ -237,8 +237,13 @@ namespace GalaxyCoop.Native
                             }
                             if(stores!=null || toggle!=null)row.Device.Panel=CapturePanel(obj);
                         }
-                        row.Pending=ReadPending(obj,IsLoose);
-                        if(!IsLoose || row.Pose!=null)row.Pose=SampleDisplay(obj,row.Kind,building,false);
+                        try{
+                            row.Pending=ReadPending(obj,IsLoose);
+                            if(!IsLoose || row.Pose!=null)row.Pose=SampleDisplay(obj,row.Kind,building,false);
+                        }catch(Exception ex){
+                            if(!IsLoose || !ViewFault(ex))throw;
+                            WarnItem(row.Tag,ex);return false;
+                        }
                         output.Add(row);
                         return true;
                     }

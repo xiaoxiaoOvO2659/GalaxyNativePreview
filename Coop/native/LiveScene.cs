@@ -160,16 +160,25 @@ namespace GalaxyCoop.Native
      Debug.LogWarning("[Galaxy View] 缺少兼容的本地定义，仅跳过只读显示 "+id);
    }
    private static bool VisibleStack(StackView v){
-    if(v==null)return true; // malformed rows still go through normal validation
-    if(ElementLoader.FindElementByHash(v.Element)==null || (v.Tag!=null && Prefab(v.Tag)==null)){
-     SkipView(v.Tag??v.Element.ToString());return false;
+    try{ValidateCargoStack(v,true);return true;}
+    catch(Exception ex){
+        if(!ViewFault(ex))throw;
+        WarnItem(v==null?"?":v.Tag??v.Element.ToString(),ex);return false;
     }
-    if(v.Extra!=null){
-     try{CheckSpecial(v);}
-     catch(InvalidDataException){SkipView(v.Tag);return false;}
-     catch(JsonException){SkipView(v.Tag);return false;}
-    }
-    return true;
+   }
+   private static bool ViewFault(Exception ex){
+       return !(ex is OutOfMemoryException || ex is StackOverflowException || ex is System.Threading.ThreadAbortException ||
+           ex is AccessViolationException);
+   }
+   private static float nextItemWarning;
+   private static void WarnItem(string tag,Exception ex){
+       string key="item "+tag+" "+ex.GetType().Name;
+       if(missingViews.Count>=128 || !missingViews.Add(key))return;
+       Debug.LogWarning("[Galaxy View] skipped "+key+" "+ex.Message);
+       if(Time.realtimeSinceStartup>=nextItemWarning){
+           nextItemWarning=Time.realtimeSinceStartup+30;
+           Show("已跳过异常物品的只读显示，联机继续。");
+       }
    }
    private static bool VisibleRow(SceneEntry e){
     if(e.Kind=="item")return e.Items==null || e.Items.All(VisibleStack);
@@ -202,12 +211,13 @@ namespace GalaxyCoop.Native
    }
             private static StackView PreviewStack(GameObject obj)
             {
-                if(IsItem(obj,true)){
-                    try{
-                        if(StateFields(obj,null,false,true)!=null)return CabinStack(obj);
-                    }catch(InvalidDataException){return null;}
+                try{
+                    if(IsItem(obj,true) && (obj.GetComponent<Electrobank>()!=null || StateFields(obj,null,false,true)!=null))return CabinStack(obj);
+                    return StackOf(obj);
+                }catch(Exception ex){
+                    if(!ViewFault(ex))throw;
+                    WarnItem(obj==null?"?":obj.name,ex);return null;
                 }
-                return StackOf(obj);
             }
 
             private static StackView StackOf(GameObject obj)
@@ -376,7 +386,10 @@ namespace GalaxyCoop.Native
                             if (stack == null || (stack.Tag==null && obj.GetComponent<SubstanceChunk>()==null)) continue;
                             if(stack.Tag==null)entry.Tag="@"+(int)stack.Element;
                             entry.Kind="item";
-                            if(!indexOnly && !world.IsModuleInterior)entry.Pending=ReadPending(obj,true);
+                            if(!indexOnly && !world.IsModuleInterior){
+                                try{entry.Pending=ReadPending(obj,true);}
+                                catch(Exception ex){if(transferring || !ViewFault(ex))throw;WarnItem(entry.Tag,ex);}
+                            }
                             entry.Items=new[]{stack};
                         }
                     }
@@ -388,7 +401,8 @@ namespace GalaxyCoop.Native
                         if(entry.Kind=="plant" || entry.Kind=="animal")entry.Cabin=CaptureLife(obj);
                     }
                     if(!indexOnly && !transferring && (!world.IsModuleInterior || preview))
-                        entry.Pose=SampleDisplay(obj,entry.Kind,building,preview);
+                        try{entry.Pose=SampleDisplay(obj,entry.Kind,building,preview);}
+                        catch(Exception ex){if(entry.Kind!="item" || !ViewFault(ex))throw;WarnItem(entry.Tag,ex);}
                     if(index!=null)index.Remember(root,entry,building,indexOnly);
                     result.Add(entry);
                 }
@@ -447,7 +461,13 @@ namespace GalaxyCoop.Native
                 if(parent!=null)parent.Position+=size;
                 using(var stream=slice){
                     if(world.IsModuleInterior || transferring)result=ReadJsonRows(stream);
-                    else using(var packed=new BinaryReader(stream))result=ReadRows(packed,world.WorldSize.x*world.WorldSize.y);
+                    else using(var packed=new BinaryReader(stream)){
+                        try{result=ReadRows(packed,world.WorldSize.x*world.WorldSize.y);}
+                        catch(Exception ex){
+                            if(!ViewFault(ex) || ex is InvalidDataException)throw;
+                            throw new InvalidDataException("W"+world.id+" scene decode",ex);
+                        }
+                    }
                 }
                 if(result==null || result.Count>(world.IsModuleInterior?16:1)*world.WorldSize.x*world.WorldSize.y)
                     throw new InvalidDataException("星球场景对象数量错误");
@@ -464,6 +484,7 @@ namespace GalaxyCoop.Native
                         var xy=Grid.CellToXY(e.Cell);
                         e.X=xy.x+0.5f;e.Y=xy.y+0.5f;
                     }
+                    try{
                     if(e==null || !InWorld(world,e.Cell) || !(e.X>=0 && e.X<Grid.WidthInCells && e.Y>=0 && e.Y<Grid.HeightInCells) ||
                         Grid.PosToCell(new Vector3(e.X,e.Y,0))!=e.Cell)
                         throw new InvalidDataException("场景位置越界 W"+world.id+(e==null?"":(" "+e.Tag+" cell="+e.Cell+" xy="+e.X+","+e.Y)));
@@ -504,9 +525,9 @@ namespace GalaxyCoop.Native
                         CheckBuildingState(e.Tag,d);
                         foreach(var group in d.Stores){
                             if(group==null)throw new InvalidDataException("缺少库存");
-                            foreach(var item in group)ValidateCargoStack(item,(item!=null && item.Extra!=null && item.Extra.Custom!=null) || world.IsModuleInterior || transferring);
+                            foreach(var item in group)ValidateCargoStack(item,(item!=null && item.Extra!=null && (item.Extra.Custom!=null || item.Extra.Bank!=null)) || world.IsModuleInterior || transferring);
                         }
-                        if(d.Rail!=null)ValidateCargoStack(d.Rail,(d.Rail!=null && d.Rail.Extra!=null && d.Rail.Extra.Custom!=null) || world.IsModuleInterior || transferring);
+                        if(d.Rail!=null)ValidateCargoStack(d.Rail,(d.Rail!=null && d.Rail.Extra!=null && (d.Rail.Extra.Custom!=null || d.Rail.Extra.Bank!=null)) || world.IsModuleInterior || transferring);
                         if(d.Pipe!=null){ValidateStack(d.Pipe);if(d.Pipe.Tag!=null)throw new InvalidDataException("管道内容错误");}
                     }
                     else if(e.Kind=="item")
@@ -517,15 +538,21 @@ namespace GalaxyCoop.Native
                     else if((e.Kind!="animal" && e.Kind!="plant") || LifeKind(Prefab(e.Tag))!=e.Kind ||
                         !(e.Value>=-1 && e.Value<1e9f) || e.Items!=null)
                         throw new InvalidDataException("无效生物 "+e.Tag);
-                    if(e.Items!=null)foreach(var stack in e.Items)ValidateCargoStack(stack,(stack!=null && stack.Extra!=null && stack.Extra.Custom!=null) || world.IsModuleInterior || transferring);
-                    if(e.Kind=="item" && e.Items[0].Extra==null && e.Items[0].Tag!=null && (string.IsNullOrEmpty(e.Tag) || e.Items[0].Element!=Prefab(e.Tag).GetComponent<PrimaryElement>().ElementID))
-                        throw new InvalidDataException("物品与材质不匹配");
+                    if(e.Items!=null)foreach(var stack in e.Items)ValidateCargoStack(stack,(stack!=null && stack.Extra!=null && (stack.Extra.Custom!=null || stack.Extra.Bank!=null)) || world.IsModuleInterior || transferring);
+                    // Crafted items may inherit their material from recipe ingredients.
                     if(e.Life!=null && (e.Life.Length!=12 || e.Life.Any(v=>v.HasValue && !(Math.Abs(v.Value)<1e12f))))
                         throw new InvalidDataException("生物数值错误");
                     if(e.EggWeights!=null && (e.EggWeights.Count>128 || e.EggWeights.Values.Any(v=>!(v>=0 && v<=100))))
                         throw new InvalidDataException("繁殖权重错误");
                     if(e.Mutations!=null && (e.Mutations.Length>16 || e.Mutations.Any(id=>!Db.Get().PlantMutations.resources.Any(m=>m.Id==id))))
                         throw new InvalidDataException("植物突变错误");
+                    }catch(Exception bad){
+                        if(transferring || world.IsModuleInterior || e==null || !ViewFault(bad) ||
+                            (e.Kind!="item" && (e.Kind!="building" || !(bad is InvalidDataException || bad is JsonException || bad is ArgumentException || bad is FormatException))))throw;
+                        if(e.Kind=="item")WarnItem(e.Tag+" W"+world.id,bad);
+                        if(omitted==null)omitted=new HashSet<SceneEntry>();
+                        omitted.Add(e);SkipView((e.Tag??"?")+" W"+world.id+" "+bad.GetType().Name);
+                    }
                 }
                 if(omitted!=null)result.RemoveAll(omitted.Contains);
                 return result;
@@ -611,10 +638,19 @@ namespace GalaxyCoop.Native
                 foreach(var entry in old.SelectMany(g=>g))
                 {
                     if(retained.Contains(entry.Local.GetInstanceID()))continue;
-                    if(entry.Kind=="building" && entry.Local.GetComponent<SolidConduit>()!=null)ApplyRail(entry.Cell,null);
+                    bool preview=!destination.IsModuleInterior && (move==null || !move.Importing);
+                    if(entry.Kind=="building" && entry.Local.GetComponent<SolidConduit>()!=null){
+                        try{ApplyRail(entry.Cell,null);}
+                        catch(Exception ex){if(!preview || !ViewFault(ex))throw;WarnItem(entry.Tag+" rail",ex);}
+                    }
                     if(entry.Kind=="building")foreach(var store in entry.Local.GetComponents<Storage>())
-                        foreach(var item in Stored(store).ToList())store.ConsumeIgnoringDisease(item);
-                    removing=true;Util.KDestroyGameObject(entry.Local);
+                        foreach(var item in Stored(store).ToList()){
+                            try{store.ConsumeIgnoringDisease(item);}
+                            catch(Exception ex){if(!preview || !ViewFault(ex))throw;WarnItem(entry.Tag+" inventory",ex);}
+                        }
+                    removing=true;
+                    try{Util.KDestroyGameObject(entry.Local);}
+                    catch(Exception ex){if(!preview || entry.Kind!="item" || !ViewFault(ex))throw;WarnItem(entry.Tag,ex);}
                 }
                 staged=rows;
                 stage=1;stageCursor=0;
@@ -762,8 +798,8 @@ namespace GalaxyCoop.Native
                 return data;
             }
 
-            private static void ApplyEquipment(SceneEntry row){ApplyEquipmentView(row,true);}
-            private static void ApplyEquipmentView(SceneEntry row,bool inventory)
+            private static void ApplyEquipment(SceneEntry row){ApplyEquipmentView(row,true,false);}
+            private static void ApplyEquipmentView(SceneEntry row,bool inventory,bool readOnly)
             {
                 var obj=row.Local;
                 var data=row.Device;
@@ -810,9 +846,12 @@ namespace GalaxyCoop.Native
                 }
                 for(int i=0;inventory && i<stores.Length;i++){
                     if(row.Cabin!=null)FillCabinStore(stores[i],row.Cell,data.Stores[i]);
-                    else FillBin(row,stores[i],data.Stores[i]);
+                    else FillBin(row,stores[i],data.Stores[i],readOnly);
                 }
-                if(obj.GetComponent<SolidConduit>()!=null)ApplyRail(row.Cell,data.Rail);
+                if(obj.GetComponent<SolidConduit>()!=null){
+                    try{ApplyRail(row.Cell,data.Rail);}
+                    catch(Exception ex){if(!readOnly || !ViewFault(ex))throw;WarnItem(row.Tag+" rail",ex);}
+                }
                 if(data.Reaction!=null)RestoreReactor(obj,data.Reaction);
                 if(data.Machine!=null)RestoreMachine(obj,data.Machine,row.Cabin!=null);
                 var pipe=obj.GetComponent<Conduit>();
@@ -834,6 +873,13 @@ namespace GalaxyCoop.Native
                             ports.SendSignal(ports.outputPortInfo[i].id,data.Signals[i]);
             }
 
+            private static void CheckMaterial(GameObject prefab,StackView s){
+                var p=prefab==null?null:prefab.GetComponent<PrimaryElement>();
+                var element=ElementLoader.FindElementByHash(s.Element);
+                if(p==null || p.Element==null || element==null || (p.ElementID!=s.Element &&
+                    (!element.IsSolid || !p.Element.IsSolid || p.Element.tag==prefab.GetComponent<KPrefabID>().PrefabTag || prefab.GetComponent<SpaceArtifact>()!=null)))
+                    throw new InvalidDataException("物品与材质不匹配 "+(s.Tag??(s.Extra==null?"?":s.Extra.Tag))+" "+s.Element);
+            }
             private static void ValidateStack(StackView s)
             {
                 if(s==null || !(s.Mass>0 && s.Mass<=1e7f && s.Temp>=0 && s.Temp<=10000 && s.Rot>=-1 && s.Rot<1e10f) ||
@@ -842,6 +888,7 @@ namespace GalaxyCoop.Native
                 var element=ElementLoader.FindElementByHash(s.Element);
                 if(element==null || (s.Tag==null ? !(element.IsGas || element.IsLiquid) : !IsItem(Prefab(s.Tag))))
                     throw new InvalidDataException("无效物质 "+s.Tag);
+                if(s.Tag!=null)CheckMaterial(Prefab(s.Tag),s);
             }
 
             private static void RestoreStack(GameObject obj,StackView s,bool fresh=false)
@@ -855,6 +902,10 @@ namespace GalaxyCoop.Native
                     }
                 }
                 var p=obj.GetComponent<PrimaryElement>();
+                if(p.ElementID!=s.Element){
+                    p.SetElement(s.Element,false);p.Mass=s.Mass;
+                }
+                if(!fresh && s.Extra!=null && s.Extra.Bank!=null)WriteBank(obj,s.Extra.Bank);
                 p.Temperature=s.Temp;
                 if(p.DiseaseIdx!=s.Disease || p.DiseaseCount!=s.Count){
                     if(p.DiseaseCount>0)p.ModifyDiseaseCount(-p.DiseaseCount,"Galaxy");
@@ -873,25 +924,29 @@ namespace GalaxyCoop.Native
                 return store.items.Where(o=>o!=null && PreviewStack(o)!=null);
             }
 
-            private static void FillBin(SceneEntry entry,Storage store,StackView[] stacks)
+            private static void FillBin(SceneEntry entry,Storage store,StackView[] stacks,bool readOnly)
             {
                 var filter=entry.Local.GetComponent<TreeFilterable>();
                 var items=Stored(store).ToList();
                 var missing=new List<StackView>();
                 foreach(var stack in stacks)
                 {
+                    try{
                     if(filter!=null && stack.Tag!=null && !filter.ContainsTag(new Tag(stack.Tag)))
                         filter.AddTagToFilter(new Tag(stack.Tag));
                     var found=items.FirstOrDefault(o=>o.GetComponent<PrimaryElement>().ElementID==stack.Element &&
                         (stack.Tag==null || o.GetComponent<KPrefabID>().PrefabTag.Name==stack.Tag) &&
                         o.GetComponent<PrimaryElement>().Mass==stack.Mass);
                     if(found!=null){
-                        RestoreStack(found,stack);
                         items.Remove(found);
+                        RestoreStack(found,stack);
                     }else missing.Add(stack);
+                    }catch(Exception ex){if(!readOnly || !ViewFault(ex))throw;WarnItem(entry.Tag+" inventory",ex);}
                 }
-                foreach(var item in items)store.ConsumeIgnoringDisease(item);
+                foreach(var item in items)try{store.ConsumeIgnoringDisease(item);}
+                catch(Exception ex){if(!readOnly || !ViewFault(ex))throw;WarnItem(entry.Tag+" old inventory",ex);}
                 foreach(var s in missing){
+                    try{
                     if(s.Tag!=null){
                         var item=SpawnItem(entry.Cell,s);
                         RestoreStack(item,s);
@@ -899,6 +954,7 @@ namespace GalaxyCoop.Native
                     }else if(ElementLoader.FindElementByHash(s.Element).IsGas)
                         store.AddGasChunk(s.Element,s.Mass,s.Temp,s.Disease,s.Count,false,false);
                     else store.AddLiquid(s.Element,s.Mass,s.Temp,s.Disease,s.Count,false,false);
+                    }catch(Exception ex){if(!readOnly || !ViewFault(ex))throw;WarnItem(entry.Tag+" incoming inventory",ex);}
                 }
             }
 
@@ -956,6 +1012,7 @@ namespace GalaxyCoop.Native
                     if(stageCursor>start && (stageCursor-start)%8==0 && System.Diagnostics.Stopwatch.GetTimestamp()>=deadline)return;
                     var e=staged[stageCursor++];
                     var obj=e.Local;
+                    try{
                     if(stage==1)
                     {
                         if(obj!=null && !InWorld(destination,Grid.PosToCell(obj)))throw new InvalidDataException("目标已离开订阅星球");
@@ -1020,7 +1077,7 @@ namespace GalaxyCoop.Native
                                 // Stage 1 has created all neighbours. Zero is an explicit cut.
                                 if(e.Links.HasValue)CabinConnections(obj,e.Cell,e.Links.Value,true);
                                 RestorePanel(obj,e.Device.Panel);
-                                ApplyEquipmentView(e,(stagedLayers&Goods)!=0);
+                                ApplyEquipmentView(e,(stagedLayers&Goods)!=0,!destination.IsModuleInterior);
                                 RestorePending(e);
                             }
                         }
@@ -1033,6 +1090,10 @@ namespace GalaxyCoop.Native
                     }
                     else if(move!=null && move.Importing && (e.Kind=="building" || e.Kind=="dig"))
                         throw new InvalidDataException("交接工单或建筑已失效 "+e.Tag+" @"+e.Cell);
+                    }catch(Exception bad){
+                        if((e.Kind!="item" && !(stage==2 && e.Kind=="building")) || (move!=null && move.Importing) || destination.IsModuleInterior || !ViewFault(bad))throw;
+                        WarnItem(e.Tag+" W"+destination.id,bad);
+                    }
                 }
                 stageCursor=0;
                 if(stage++==1)stageAt=Time.realtimeSinceStartup+(patching?0:.45f);

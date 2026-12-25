@@ -58,7 +58,11 @@ namespace GalaxyCoop.Native
                     if(i==me)continue;
                     if(lanes[i].RepairLane())return true;
                     if(!lanes[i].TradeReady)continue;
-                    lanes[i].CommitTick();
+                    try{lanes[i].CommitTick();}
+                    catch(InvalidDataException ex){
+                        if(committing!=null)throw;
+                        lanes[i].PauseInvalidTransfer(ex);continue;
+                    }
                     if(committing!=null)return true;
                 }
                 return false;
@@ -67,6 +71,10 @@ namespace GalaxyCoop.Native
 
         private sealed partial class PairRoom
         {
+            internal void PauseInvalidTransfer(Exception error){
+                fault="交割暂停 · "+error.GetBaseException().Message;
+                Show(fault);Debug.LogWarning("[Galaxy Transit] P"+(peerSeat+1)+" "+error);
+            }
             private int peerSeat=-1;
             private bool fourLane {get{return peerSeat>=0;}}
             private byte[] laneOffer,laneReply,laneCabin;

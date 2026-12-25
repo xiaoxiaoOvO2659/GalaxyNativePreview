@@ -7,6 +7,27 @@ using Newtonsoft.Json;
 using UnityEngine;
 
 namespace GalaxyCoop.Native {
+ // Register before entering a colony. IDs and revisions are carried by the existing schema.
+ public static class GalaxyContent {
+    internal sealed class Handler {
+        internal string Contract;
+        internal Func<MonoBehaviour,string> Capture;
+        internal Func<string,bool> Validate;
+        internal Action<MonoBehaviour,string> Restore;
+    }
+    private static readonly Dictionary<Type,Handler> registry=new Dictionary<Type,Handler>();
+    public static void Register<T>(string id,int revision,Func<T,string> capture,Func<string,bool> validate,Action<T,string> restore) where T:MonoBehaviour {
+        if(string.IsNullOrEmpty(id) || id.Length>96 || id.Any(c=>!char.IsLetterOrDigit(c) && "._-".IndexOf(c)<0) ||
+           revision<1 || capture==null || validate==null || restore==null || typeof(T).Assembly==typeof(Game).Assembly)
+            throw new ArgumentException("Invalid Galaxy content adapter");
+        string key="adapter:"+id+":"+revision;
+        lock(registry){
+            if(registry.ContainsKey(typeof(T)) || registry.Values.Any(v=>v.Contract==key))throw new ArgumentException("Duplicate Galaxy content adapter");
+            registry.Add(typeof(T),new Handler{Contract=key,Capture=m=>capture((T)m),Validate=validate,Restore=(m,s)=>restore((T)m,s)});
+        }
+    }
+    internal static Handler Find(Type type){Handler adapter;lock(registry)return registry.TryGetValue(type,out adapter)?adapter:null;}
+ }
  public sealed partial class NativeMod {
   private sealed partial class PairRoom {
    // Bind exclusively to fields declared on the local prefab. The wire carries no CLR types.
@@ -37,9 +58,26 @@ namespace GalaxyCoop.Native {
    private static Extension StateFields(GameObject o,Extension incoming=null,bool apply=false,bool schemaOnly=false){
     var names=new List<string>();
     var values=new List<string>();
+    var checks=new List<System.Action>();
     var writes=new List<System.Action>();
     foreach(var mb in o.GetComponents<MonoBehaviour>()){
-     if(mb==null || !(mb is ISaveLoadable))continue;
+     if(mb==null)continue;
+     var adapter=GalaxyContent.Find(mb.GetType());
+     if(adapter!=null){
+      names.Add(adapter.Contract);
+      if(schemaOnly)continue;
+      try{
+       if(values.Count>=256 || (incoming!=null && (incoming.Values==null || values.Count>=incoming.Values.Length)))throw new InvalidDataException();
+       var payload=incoming==null?adapter.Capture(mb):incoming.Values[values.Count];
+       if(payload==null || payload.Length>65536)throw new InvalidDataException();
+       checks.Add(()=>{try{if(!adapter.Validate(payload))throw new InvalidDataException();}
+        catch(Exception error){throw new InvalidDataException("Unsupported content: "+adapter.Contract,error);}});
+       values.Add(payload);
+       if(incoming!=null && apply){var obj=mb;writes.Add(()=>adapter.Restore(obj,payload));}
+      }catch(Exception ex){throw new InvalidDataException("Unsupported content: "+adapter.Contract,ex);}
+      continue;
+     }
+     if(!(mb is ISaveLoadable))continue;
      var t=mb.GetType();
      if(t.Assembly==typeof(Game).Assembly || t.Assembly==typeof(KMonoBehaviour).Assembly)continue;
      var fields=SavedFields(t);
@@ -63,6 +101,7 @@ namespace GalaxyCoop.Native {
     var schema=string.Join("|",names);
     if(incoming!=null && (schema!=incoming.Schema || incoming.Values==null || incoming.Values.Length!=values.Count))
      throw new InvalidDataException("扩展组件结构不匹配 "+o.name);
+    foreach(var check in checks)check();
     foreach(var write in writes)write();
     return names.Count==0?null:new Extension{Schema=schema,Values=values.ToArray()};
    }

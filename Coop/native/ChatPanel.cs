@@ -258,7 +258,7 @@ namespace GalaxyCoop.Native
                     case "备份我的进度":fullText="在线、离线都能用。只保存自己的进度，不要求队友暂停。原版手动保存和自动保存也兼容。";break;
                     case "复制路径":fullText="把联机存档文件夹的路径复制到剪贴板。";break;
                     case "刷新":fullText="重新检查本机存档和交割记录，隐藏损坏或不匹配的档案。";break;
-                    case "改派归属":fullText="全员暂停后，房主可以将星球或火箭连同人员和物资交给队友。";break;
+                    case "改派归属":fullText="星球改派需房主和收发双方暂停，火箭改派仍需全员暂停。";break;
                     case "一键重连":fullText="按当前存档和上次的联机方式恢复连接，无需重新分配星球。";break;
                     case "导出连接诊断":fullText="将本次连接记录保存到桌面。不会自动发送。";break;
                     case "聊天":fullText="按 Enter 展开聊天并输入消息，按 Esc 收起。";break;

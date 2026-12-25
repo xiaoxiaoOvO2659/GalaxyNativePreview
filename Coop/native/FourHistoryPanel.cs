@@ -19,6 +19,7 @@ namespace GalaxyCoop.Native {
             if(publicLane)stamp+="|"+Bilateral(sky)+"|"+mining.Number+"-"+mining.Id.ToString("N");
             return BitConverter.ToString(OwnerHash(System.Text.Encoding.UTF8.GetBytes(stamp))).Replace("-","");
         }
+        internal string SnapshotStamp(){return LaneStamp();}
         internal string SafeStamp(){
             string stamp=LaneStamp();
             if(CurrentHead()!=stamp || stamp!=head)throw new IOException("请先恢复最新的交割档");
@@ -57,7 +58,12 @@ namespace GalaxyCoop.Native {
                     return;
                 }
                 if(file==null || committing!=null || Applying || retiring>=0 || clashes.Count!=0 || ownershipPending)return;
-                string stamp=Watermarks();
+                string stamp;
+                try{stamp=Watermarks();}
+                catch(IOException){
+                    if(managed || ConnectedSeats()==(1<<Size)-1)throw;
+                    Debug.Log("[Galaxy Four] kept native save without independent proof while peers absent");return;
+                }
                 var dest=managed?file:NewLocalSave();
                 if(!managed)File.Copy(file,dest,false);
                 else if(!PlainPath(file) || Path.GetFullPath(FourDirectory())!=Path.GetDirectoryName(Path.GetFullPath(file)) ||
@@ -75,7 +81,8 @@ namespace GalaxyCoop.Native {
             if(lanes.Any(l=>l!=null && l.Diverged))return LocalCandidates(true);
             var folder=FourDirectory();var result=LocalCandidates(false);
             if(!Directory.Exists(folder) || result.Count>=5)return result;
-            string stamp=Watermarks();
+            string stamp;
+            try{stamp=Watermarks();}catch(IOException){return result;}
             foreach(string seal in Directory.GetFiles(folder,"*.sav.ok").OrderByDescending(x=>x)){
                 try{
                     var path=seal.Substring(0,seal.Length-3);
@@ -124,7 +131,7 @@ namespace GalaxyCoop.Native {
                     catch(Exception ex){historyError=ex.GetBaseException().Message;}
                     return;
                 }
-            }else Caption(new Rect(21,152,500,36),"全员暂停后，由房主发起共同保存或恢复。");
+            }else Caption(new Rect(21,152,500,36),"在线玩家暂停后，由房主发起共同保存或恢复。");
             if(safeList==null){safeList=NativeMod.FourFiles(false);storeInfo=NativeMod.StorageSummary();}
             if(Hit(new Rect(16,106,202,35),"备份我的进度",mint,tile)){
                 safeList=NativeMod.FourFiles(true);storeInfo=NativeMod.StorageSummary();historyError=null;

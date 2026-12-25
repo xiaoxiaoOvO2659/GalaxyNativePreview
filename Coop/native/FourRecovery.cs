@@ -48,7 +48,9 @@ namespace GalaxyCoop.Native {
         private void Archive(Guid group,string kind,string source){
             string id=group.ToString("N"),path=Path.Combine(Groups,id+".sav");
             Directory.CreateDirectory(Groups);
-            var receipts=lanes.Select(l=>l==null?"":l.SafeStamp()).ToArray();
+            bool subset=change!=null && change.Members!=(1<<Size)-1;
+            if(subset && (kind=="共同存档" || kind=="星球改派后" || kind=="星球改派前"))kind+="@"+change.Members;
+            var receipts=lanes.Select((l,i)=>l==null?"":subset && (change.Members&(1<<i))==0?l.SnapshotStamp():l.SafeStamp()).ToArray();
             File.Copy(source,path,false);FlushSave(path);
             var info=new[]{Identity,LocalId,Token(id,kind),Digest(path),kind,Epoch.ToString("N"),Branch,
                 string.Join("|",receipts),Mark.FourHistory.Substring(Mark.FourHistory.Length-32),""};
@@ -165,19 +167,31 @@ namespace GalaxyCoop.Native {
             SaveNotice=msg;saveUntil=Time.realtimeSinceStartup+duration;
             if(msg!=null){Show(msg);Debug.Log("[Galaxy Save] "+msg);}
         }
+        private int invited;
+        private int ConnectedSeats(){
+            int mask=1<<me;
+            for(int i=0;i<Size;i++)if(i!=me && Online(i))mask|=1<<i;
+            return mask;
+        }
+        private bool SnapshotReady(){
+            if(instance==Guid.Empty || Applying || ownershipPending || clashes.Count>0 || committing!=null || damaged)return false;
+            for(int i=0;i<Size;i++)if(i!=me && Online(i) && !confirmed[i])return false;
+            return (me==0 || Online(0)) && (ConnectedSeats() & ~(1<<me))!=0;
+        }
         internal void RequestGroupSave(){
             if(askAt>0){askAt=0;NotifySave("已取消共同存档",4);return;}
-            if(me!=0 || change!=null || Frozen || !Enumerable.Range(1,Size-1).All(Online))throw new IOException("共同存档需要所有玩家在线");
+            if(me!=0 || change!=null || Frozen || ConnectedSeats()==1)throw new IOException("共同存档至少需要一名在线队友");
+            invited=ConnectedSeats();
             askAt=Time.realtimeSinceStartup;
-            NotifySave("已通知全员共同存档，请暂停游戏并等待队友。",60);
+            NotifySave("已通知在线玩家共同存档，请暂停游戏并等待队友。",60);
         }
         private void CheckGroupSave(){
             if(askAt<=0 || me!=0)return;
-            if(!FourHost || change!=null || Frozen || !Enumerable.Range(1,Size-1).All(Online) || Time.realtimeSinceStartup-askAt>60){
+            if(!FourHost || change!=null || Frozen || invited!=ConnectedSeats() || Time.realtimeSinceStartup-askAt>60){
                 askAt=0;NotifySave("共同存档已取消，请核对在线和暂停状态。",5);return;
             }
             if(Time.realtimeSinceStartup-askAt<2 || !ReadyForAssignment() ||
-                Enumerable.Range(1,Size-1).Any(i=>!assignReady[i] || links[i].Contact<askAt || Time.realtimeSinceStartup-links[i].Contact>5))return;
+                Enumerable.Range(1,Size-1).Any(i=>Online(i) && (!assignReady[i] || links[i].Contact<askAt || Time.realtimeSinceStartup-links[i].Contact>5)))return;
             askAt=0;
             try{GroupSave();}catch(IOException ex){NotifySave(ex.Message,6);}
         }
@@ -259,10 +273,10 @@ namespace GalaxyCoop.Native {
                 var after=After(Epoch).ToString("N");
                 if(!PlainPath(Path.Combine(Groups,after+".sav")) || !PlainPath(Path.Combine(Groups,after+".sav.ok")))return "";
                 var info=Inspect(after);
-                if((info[4]!="星球改派后" && info[4]!="火箭改派后") || info[5]!=id || info[6]!=Branch ||
+                if(!Eligible(info) || (info[4].Split('@')[0]!="星球改派后" && info[4]!="火箭改派后") || info[5]!=id || info[6]!=Branch ||
                    info[2]!=Token(after,info[4]) || !Mark.FourHistory.EndsWith(info[8],StringComparison.Ordinal) ||
                    Digest(SaveLoader.GetActiveSaveFilePath())!=info[3] ||
-                   info[7]!=string.Join("|",lanes.Select(l=>l==null?"":l.SafeStamp()).ToArray()))return "";
+                   info[7]!=string.Join("|",lanes.Select((l,i)=>l==null?"":(ScopeOf(info[2])&(1<<i))==0?l.SnapshotStamp():l.SafeStamp()).ToArray()))return "";
                 return g[0]+info[2];
             }catch(Exception e){Debug.LogWarning("[Galaxy Four] no in-place resume "+e.Message);return "";}
         }
@@ -279,7 +293,7 @@ namespace GalaxyCoop.Native {
         private bool CanFinishMove(string ticket){
             return ticket.Length==96 && !recoveryVotes.Any(x=>x) && !decision &&
                 stagedMove.Take(Size).Any(t=>t=="P"+ticket) &&
-                Enumerable.Range(0,Size).All(i=>Online(i) && catalogs[i]!=null && catalogs[i].Contains(ticket) &&
+                Enumerable.Range(0,Size).All(i=>(ScopeOf(ticket)&(1<<i))==0 || Online(i) && catalogs[i]!=null && catalogs[i].Contains(ticket) &&
                     (stagedMove[i]=="P"+ticket || stagedMove[i]=="A"+ticket));
         }
         private void FinishPacket(int i,BinaryWriter w,string ticket){
@@ -302,7 +316,7 @@ namespace GalaxyCoop.Native {
             waitingMatch=false;recovering=true;
             catalogs[me]=new List<string>();
             foreach(var seal in Seals().Take(12)){
-                try{var info=Inspect(Path.GetFileName(seal).Substring(0,32));if(info[4]!="独立存档")catalogs[me].Add(info[2]);}
+                try{var info=Inspect(Path.GetFileName(seal).Substring(0,32));if(info[4]!="独立存档" && Eligible(info))catalogs[me].Add(info[2]);}
                 catch(Exception e){Debug.LogWarning("[Galaxy Four] skip group "+e.Message);}
             }
             IndexIndependent();
@@ -312,16 +326,36 @@ namespace GalaxyCoop.Native {
             Debug.Log("[Galaxy Four] matching "+catalogs[me].Count+" groups "+reason);
             Show("已暂停跨星操作，请打开安全存档核对多人回档点");
         }
+        private int cachedRoster;
+        private readonly Dictionary<string,int> groupMasks=new Dictionary<string,int>();
+        private bool Eligible(string[] info){
+            if(!info[4].StartsWith("共同存档@",StringComparison.Ordinal) && !info[4].StartsWith("星球改派前@",StringComparison.Ordinal) && !info[4].StartsWith("星球改派后@",StringComparison.Ordinal))return true;
+            int mask;
+            if(!int.TryParse(info[4].Substring(info[4].IndexOf('@')+1),out mask) || mask<=1 || mask>=(1<<Size) || (mask&1)==0 ||
+               (mask&(1<<me))==0 || info[2]!=Token(info[2].Substring(0,32),info[4]) || info[5]!=Epoch.ToString("N") || info[6]!=Branch)return false;
+            var stamps=info[7].Split('|');
+            for(int i=0;i<Size;i++)if((mask&(1<<i))==0 && (i>=stamps.Length || lanes[i]==null ||
+                !lanes[i].NoLocalTransfer() || lanes[i].SnapshotStamp()!=stamps[i]))return false;
+            groupMasks[info[2]]=mask;
+            return true;
+        }
+        private int ScopeOf(string t){int mask;return groupMasks.TryGetValue(t,out mask)?mask:(1<<Size)-1;}
+        private bool Voted(bool[] flags,int first=0){
+            return selected!="" && Enumerable.Range(first,Size-first).All(i=>(ScopeOf(selected)&(1<<i))==0 || flags[i]);
+        }
         private string[] Common(){
-            if(me!=0 || catalogs.Take(Size).Any(c=>c==null) || Enumerable.Range(1,Size-1).Any(i=>!Online(i)))return new string[0];
+            int mask=ConnectedSeats();
+            if(me!=0 || mask==1 || Enumerable.Range(0,Size).Any(i=>(mask&(1<<i))!=0 && catalogs[i]==null))return new string[0];
+            if(mask!=cachedRoster){cachedRoster=mask;cachedCommon=null;}
             if(cachedCommon!=null)return cachedCommon;
             var available=new List<string>();
             foreach(string t in catalogs[0]){
+                if(ScopeOf(t)!=mask)continue;
                 if(vectors.ContainsKey(t)){
                     var pick=new string[Size];pick[0]=t;
                     if(!Fit(pick,1))continue;
                     sets[t]=pick;
-                }else if(!catalogs.Take(Size).All(c=>c.Contains(t)))continue;
+                }else if(!Enumerable.Range(0,Size).All(i=>(mask&(1<<i))==0 || catalogs[i].Contains(t)))continue;
                 available.Add(t);
             }
             return cachedCommon=available.OrderByDescending(t=>File.GetLastWriteTimeUtc(MatchFile(t)+(independent.ContainsKey(t)?".match":".ok"))).ToArray();
@@ -335,7 +369,7 @@ namespace GalaxyCoop.Native {
             string id=selected.Substring(0,32);
             PublishIndependent(selected);
             var info=Inspect(id);
-            if(info[2]!=selected)throw new IOException("文件已改变，请重新匹配");
+            if(info[2]!=selected || !Eligible(info))throw new IOException("文件已改变，请重新匹配");
             var folder=Path.Combine(FreightRoot,"Safe",LocalId);Directory.CreateDirectory(folder);
             var path=Path.Combine(folder,"Galaxy-Four-Resume-"+proposed+".sav");
             File.Copy(Path.Combine(Groups,id+".sav"),path,false);FlushSave(path);
@@ -396,15 +430,16 @@ namespace GalaxyCoop.Native {
                 if(moveProof!="" && CanFinishMove(moveProof.Substring(1))){
                     string ticket=moveProof.Substring(1);
                     ApplyMove(ticket);
-                    for(int k=1;k<Size;k++)finishMove[k]=ticket;
+                    for(int k=1;k<Size;k++)if((ScopeOf(ticket)&(1<<k))!=0)finishMove[k]=ticket;
                     FinishPacket(i,w,ticket);return;
                 }
                 var common=Common();
                 if(selected=="" && common.Length>0)Choose(common[0]);
+                if(selected!="" && (ScopeOf(selected)&(1<<i))==0){w.Write((byte)5);w.Write(links[i].Sequence);return;}
                 if(selected!="" && !list.Contains(SelectedFor(i)))throw new IOException("恢复档已变化，请重新匹配");
-                if(recoveryVotes.Take(Size).All(v=>v) && common.Contains(selected))Authorize();
-                if(released.Take(Size).All(v=>v))decision=true;
-                if(decision && observed.Take(Size).Skip(1).All(v=>v))unlocked=true;
+                if(Voted(recoveryVotes) && common.Contains(selected))Authorize();
+                if(Voted(released))decision=true;
+                if(decision && Voted(observed,1))unlocked=true;
             }
             w.Write((byte)4);w.Write(links[i].Sequence);w.Write(SelectedFor(i));w.Write(proposed);
             w.Write((byte)recoveryVotes.Count(x=>x));w.Write(released[0]);w.Write(decision);w.Write(observed[i]);
@@ -427,7 +462,7 @@ namespace GalaxyCoop.Native {
         internal void RecoveryPanel(){
             var ui=SteamLobby.Instance;var common=Common();
             int confirmedCount=me==0?recoveryVotes.Count(v=>v):count;
-            ui.Caption(new Rect(23,104,495,42),"多人共同恢复     "+Player(me,8)+"     已确认 "+confirmedCount+" / "+Size,0,17);
+            ui.Caption(new Rect(23,104,495,42),"多人共同恢复     "+Player(me,8)+"     已确认 "+confirmedCount+" / "+Enumerable.Range(0,Size).Count(i=>(ScopeOf(selected)&(1<<i))!=0),0,17);
             ui.Caption(new Rect(23,149,493,57),problem??(selected==""?
                 (me==0 && catalogs.Take(Size).All(c=>c!=null)?"没有各席均可用的安全档，请检查各自的备份。":"正在匹配各席的存档、归属和交割记录…"):
                 "恢复批次 "+proposed.Substring(0,8)+"  ·  回档将丢失之后的进展。\n核对批次后各自读档，独立档的本机编号可以不同。"),0,14);
@@ -439,7 +474,7 @@ namespace GalaxyCoop.Native {
                     foreach(var token in items){
                         string file=MatchFile(token)+(independent.ContainsKey(token)?".match":".ok");
                         var info=File.ReadAllLines(file);
-                        string label=File.GetLastWriteTime(file).ToString("MM-dd HH:mm:ss")+"    "+info[4]+"    "+token.Substring(0,8);
+                        string label=File.GetLastWriteTime(file).ToString("MM-dd HH:mm:ss")+"    "+(info[4].StartsWith("共同存档@")?"共同存档 · "+string.Join("/",Enumerable.Range(0,Size).Where(i=>(ScopeOf(token)&(1<<i))!=0).Select(i=>Player(i,5)).ToArray()):info[4])+"    "+token.Substring(0,8);
                         if(ui.KeyButton(new Rect(5,y,463,40),(token==selected?"选中   ":"")+label,me==0 && !recoveryVotes.Any(x=>x),token==selected))Choose(token);
                         y+=44;
                     }

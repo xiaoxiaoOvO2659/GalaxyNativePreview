@@ -202,7 +202,10 @@ namespace GalaxyCoop.Native {
                 retired.Clear();
                 foreach(var kv in actors){
                     if(now-kv.Value.Seen>2.5f){kv.Value.Remove();retired.Add(kv.Key);}
-                    else kv.Value.Draw(now);
+                    else try{kv.Value.Draw(now);}catch(Exception failure){
+                        PortraitError(failure);retired.Add(kv.Key);
+                        try{kv.Value.Remove();}catch(Exception cleanup){PortraitError(cleanup);}
+                    }
                 }
                 foreach(int key in retired)actors.Remove(key);
                 if(retired.Count>0 && actors.Count==0)viewToken++;
@@ -317,7 +320,8 @@ namespace GalaxyCoop.Native {
                         y>=bounds.WorldOffset.y && y<bounds.WorldOffset.y+bounds.WorldSize.y &&
                         at>=0 && at<=86400 && Mathf.Abs(angle)<=36000)){r.BaseStream.Position=next;continue;}
                     Vector3 pos=new Vector3(x,y,Grid.GetLayerZ(Grid.SceneLayer.Move));
-                    Portrait p;
+                    Portrait p=null;
+                    try{
                     if(!actors.TryGetValue(id,out p)){
                         if(size==0 || (flags&32)!=0 || actors.Count>=PairProtocol.GroundCrew){r.BaseStream.Position=next;continue;}
                         actors[id]=p=new Portrait();p.Create((flags&8)!=0,pos);
@@ -327,6 +331,10 @@ namespace GalaxyCoop.Native {
                     if(r.BaseStream.Position>next)throw new InvalidDataException("人物外观长度无效");
                     r.BaseStream.Position=next;
                     if(!p.Pose(f,action,index,at,flags,pos,angle,now))PortraitMisses++;else PortraitSamples++;
+                    }catch(Exception failure){
+                        r.BaseStream.Position=next;actors.Remove(id);PortraitMisses++;PortraitError(failure);
+                        if(p!=null)try{p.Remove();}catch(Exception cleanup){PortraitError(cleanup);}
+                    }
                 }
             }catch(Exception e){PortraitError(e);ClearViews();}
             finally{r.BaseStream.Position=end;}

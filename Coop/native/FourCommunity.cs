@@ -210,7 +210,7 @@ namespace GalaxyCoop.Native {
             foreach(var row in owners){
                 ValidateClaim(row.Key);
                 int old;
-                if(row.Value<0 || row.Value>=Size || (Mark.FourOwners.TryGetValue(row.Key,out old) && old!=row.Value) ||
+                if(row.Value<0 || row.Value>=Size || (Mark.FourOwners.TryGetValue(row.Key,out old) && old!=row.Value && (me==0 || old==me || row.Value==me)) ||
                    (row.Value==me)!=PendingColony(Mark,row.Key))
                     throw new InvalidDataException("W"+row.Key+" 归属不一致，停止订阅");
             }
@@ -296,9 +296,9 @@ namespace GalaxyCoop.Native {
                 }
                 ownershipPending=n>0 || Mine().Any(id=>!next.ContainsKey(id));
                 if(clashes.Count==0){
-                    if(Mark.FourOwners.Any(x=>!next.ContainsKey(x.Key) || next[x.Key]!=x.Value))
+                    if(Mark.FourOwners.Any(x=>!next.ContainsKey(x.Key) || next[x.Key]!=x.Value && (x.Value==me || next[x.Key]==me)))
                         throw new InvalidDataException("房主缺少已知归属，请读取最新档");
-                    if(next.Count!=Mark.FourOwners.Count){InstallOwners(next);Refresh();}
+                    if(next.Count!=Mark.FourOwners.Count || Mark.FourOwners.Any(x=>next[x.Key]!=x.Value)){InstallOwners(next);Refresh();}
                 }
             }
         }

@@ -102,6 +102,7 @@ namespace GalaxyCoop.Native
                     wasOffline = true;
                     return;
                 }
+                if(!NativeMod.PeerMode && (meshRoom!=CSteamID.Nil || meshPaths.Count>0))ReleaseMesh();
                 if (!started) Initialize();
                 else if (wasOffline) SetStatus("Steam 已恢复，可重新建房或接受邀请");
                 wasOffline = false;
@@ -135,6 +136,7 @@ namespace GalaxyCoop.Native
                 try{ClassicTick(Time.realtimeSinceStartup);}catch(Exception ex){TraceNet("legacy "+ex.GetType().Name);}
                 if(steamFour && IsHost)return;
                 float now = Time.realtimeSinceStartup;
+                if(ClassicRoom && connected && !IsHost && peer!=CSteamID.Nil)MaintainRoute(now);
                 if (pending != null && now >= pendingUntil)
                     FailPending("等待 Steam 响应超时，正在尝试恢复连接");
                 if (connected && now - lastContact > (NativeMod.WaitingForWorld ? 120f : NativeMod.OwnerBusy ? NativeMod.OwnerWaitSeconds : Timeout))
@@ -219,6 +221,7 @@ namespace GalaxyCoop.Native
                     SetStatus("未登录 Steam，可使用已配置的 TCP");
                     return;
                 }
+                if(!NativeMod.PeerMode && (meshRoom!=CSteamID.Nil || meshPaths.Count>0))ReleaseMesh();
                 if (!started) Initialize();
                 if (working || HasLobby) return;
                 // The fallback menu button must advertise the same protocol as
@@ -374,11 +377,20 @@ namespace GalaxyCoop.Native
                 }
                 finally { SteamNetworkingMessage_t.Release(messages[index]); }
                 if(direct){
-                    var p=SteamPacket.Decode(bytes);
-                    if(p.Lobby==PeerScope)NativeMod.DirectPacket(sender,p,this);
+                    try{
+                        if(NativeMod.PeerMode)MeshInput(sender,bytes,0);
+                        else{
+                            var p=SteamPacket.Decode(bytes);
+                            if(p.Lobby==PeerScope)NativeMod.DirectPacket(sender,p,this);
+                        }
+                    }catch(InvalidDataException){TraceNet("invalid direct frame");}
+                     catch(IOException ex){TraceNet("direct transport "+ex.GetType().Name);}
                     continue;
                 }
-                try { if(steamFour && IsHost)RouteFour(sender,SteamPacket.Decode(bytes));else if(!roomSelected && !classicSelected)Route(SteamPacket.Decode(bytes)); }
+                try { if(steamFour && IsHost)RouteFour(sender,SteamPacket.Decode(bytes));else {
+                    var packet=SteamPacket.Decode(bytes);
+                    if(!PathReply(packet,false) && !roomSelected && !classicSelected)Route(packet);
+                } }
                 catch (InvalidDataException error) { SetStatus(error.Message); }
                 catch (IOException error) { if(Checking){reason="Steam 收发失败";TraceNet("io "+error.GetType().Name);} SetStatus(error.Message); }
             }
@@ -424,6 +436,54 @@ namespace GalaxyCoop.Native
             return sequence;
         }
 
+        // Probe the unused transport without replaying live requests or changing room membership.
+        private readonly uint[] pathProbe=new uint[2];
+        private readonly float[] pathTime=new float[2],pathOk=new float[2];
+        private readonly int[] pathWins=new int[2];
+        private float pathNext,holdRoute;
+        private void ResetPaths(){
+            pathNext=holdRoute=0;
+            for(int n=0;n<2;n++){pathProbe[n]=0;pathOk[n]=-100;pathWins[n]=0;}
+        }
+        private bool PathReply(SteamPacket packet,bool legacy){
+            int n=legacy?1:0;
+            if(IsHost || !connected || packet.Lobby!=LobbyId || packet.Kind!=SteamPacketKind.ProbeReply ||
+               packet.Sequence==0 || packet.Sequence!=pathProbe[n])return false;
+            pathProbe[n]=0;
+            float now=Time.realtimeSinceStartup;
+            if(now-pathTime[n]<4){
+                pathOk[n]=now;pathWins[n]=Math.Min(3,pathWins[n]+1);
+            }else pathWins[n]=0;
+            return true;
+        }
+        private void MaintainRoute(float now){
+            if(now>=pathNext){
+                pathNext=now+5;
+                for(int k=0;k<2;k++){
+                    if(!roomSelected && !classicSelected && k==1 && now-lastContact<4)continue;
+                    if(pathProbe[k]!=0)pathWins[k]=0;
+                    pathProbe[k]=NextSequence();pathTime[k]=now;
+                    var probe=new SteamPacket(SteamPacketKind.Probe,LobbyId,pathProbe[k],Empty);
+                    try{if(k==1)SendClassic(peer,probe);else SendTo(peer,probe);}
+                    catch(IOException){pathWins[k]=0;}
+                }
+            }
+            if(pending!=null || roomPing!=0 || now<holdRoute)return;
+            int current=roomSelected?2:classicSelected?1:0;
+            int target=current;
+            if(current>0 && pathWins[0]>=3 && now-pathOk[0]<6)target=0;
+            else if(current==2 && pathWins[1]>=3 && now-pathOk[1]<6)target=1;
+            else if(current<2 && now-lastContact>6 && now-pathOk[current]>6){
+                int alt=1-current;
+                if(pathWins[alt]>0 && now-pathOk[alt]<6)target=alt;
+                else if(!pipes.ContainsKey(peer))pipes.Add(peer,new RoomPipe(LobbyId,peer.m_SteamID,false));
+                else if(pipes[peer].Ready && !pipes[peer].Busy)target=2;
+            }
+            if(current==target)return;
+            roomSelected=target==2;classicSelected=target==1;
+            holdRoute=now+12;lastContact=now;probeAt=nextClassic=now;
+            TraceNet("live route "+current+" -> "+target+" (request boundary)");
+        }
         private void Send(SteamPacket packet){
             if(roomSelected){
                 var pipe=pipes[peer];
@@ -451,6 +511,7 @@ namespace GalaxyCoop.Native
         internal Task<byte[]> Request(byte[] payload)
         {
             if (!Connected || IsHost || pending != null) throw new IOException("Steam guest connection is unavailable");
+            if(ClassicRoom)MaintainRoute(Time.realtimeSinceStartup);
             requestSequence = NextSequence();
             Send(new SteamPacket(SteamPacketKind.Request, LobbyId, requestSequence, payload));
             pendingUntil = Time.realtimeSinceStartup + (NativeMod.WaitingForWorld ? 120f : NativeMod.OwnerBusy ? NativeMod.OwnerWaitSeconds : Timeout);
@@ -517,7 +578,7 @@ namespace GalaxyCoop.Native
             {
                 try { CloseChannel(); }
                 catch (Exception e) { Debug.LogWarning("[Galaxy Steam] Close channel: "+e.Message); }
-                try { if(directScope==0)SteamMatchmaking.LeaveLobby(lobby); }
+                try { if(directScope==0 && (!retainPeers || lobby!=meshRoom))SteamMatchmaking.LeaveLobby(lobby); }
                 catch (Exception e) { Debug.LogWarning("[Galaxy Steam] Leave: "+e.Message); }
             }
             advertised=null;
