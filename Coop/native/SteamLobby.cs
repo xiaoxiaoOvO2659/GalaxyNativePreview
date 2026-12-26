@@ -34,6 +34,12 @@ namespace GalaxyCoop.Native
         private float operationDeadline;
         private bool started;
         private bool wasOffline;
+        private float ownerMissingSince=-1,updateFaultSince=-1,diagnosticRetry;
+        private bool AllowOwnerLookup(CSteamID current,float now){
+            if(current!=CSteamID.Nil){ownerMissingSince=-1;return current==owner;}
+            if(ownerMissingSince<0){ownerMissingSince=now;TraceNet("owner unavailable, waiting");}
+            return now-ownerMissingSince<12;
+        }
         private bool expanded;
         private bool connected;
         private readonly List<KeyValuePair<CSteamID, string>> friends = new List<KeyValuePair<CSteamID, string>>();
@@ -116,7 +122,7 @@ namespace GalaxyCoop.Native
                     ResetRoom("Steam 账号发生变化，请切回原账号",false);
                     return;
                 }
-                if (directScope==0 && SteamMatchmaking.GetLobbyOwner(lobby) != owner)
+                if (directScope==0 && !AllowOwnerLookup(SteamMatchmaking.GetLobbyOwner(lobby),entered))
                 {
                     if(steamFour && NativeMod.ContinueSteam())DetachLobby();
                     else {if(steamFour)NativeMod.LostSteam();ResetRoom("原房间不可用。已配对的玩家会重试，也可接受新邀请。", true);}
@@ -132,11 +138,12 @@ namespace GalaxyCoop.Native
                 }
                 UpdatePeer();
                 Rendezvous(Time.realtimeSinceStartup);
-                SampleNet(Time.realtimeSinceStartup);
+                if(entered>=diagnosticRetry)try{SampleNet(entered);}
+                catch(Exception e){diagnosticRetry=entered+5;TraceNet("sample "+e.GetType().Name);}
                 Receive();
                 try{RoomTick(Time.realtimeSinceStartup);}catch(Exception ex){TraceNet("lobby "+ex.GetType().Name);}
                 try{ClassicTick(Time.realtimeSinceStartup);}catch(Exception ex){TraceNet("legacy "+ex.GetType().Name);}
-                if(steamFour && IsHost)return;
+                if(steamFour && IsHost){updateFaultSince=-1;return;}
                 float now = Time.realtimeSinceStartup;
                 if(ClassicRoom && connected && !IsHost && peer!=CSteamID.Nil)MaintainRoute(now);
                 if (pending != null && now >= pendingUntil)
@@ -168,9 +175,14 @@ namespace GalaxyCoop.Native
                     }
                     catch (IOException error) { if(Checking){reason="Steam 收发失败";TraceNet("io "+error.GetType().Name);} SetStatus(error.Message); }
                 }
+                updateFaultSince=-1;
             }
             catch (Exception error)
             {
+                if(HasLobby && started && !working){
+                    if(updateFaultSince<0){updateFaultSince=entered;TraceNet("retry update "+error.GetType().Name);}
+                    if(entered-updateFaultSince<12)return;
+                }
                 TraceNet("update exception "+error.GetType().Name);
                 if (HasLobby || working){if(steamFour)NativeMod.LostSteam();else NativeMod.RetrySteamFailure();ResetRoom(error.Message, started && !wasOffline);}
                 else SetStatus(error.Message);
@@ -181,8 +193,10 @@ namespace GalaxyCoop.Native
         private void LateUpdate()
         {
             if(NativeMod.ClosingRoom)return;
-            SampleRates();
-            HealthTick(Time.realtimeSinceStartup);
+            if(Time.realtimeSinceStartup>=diagnosticRetry)try{
+                SampleRates();
+                HealthTick(Time.realtimeSinceStartup);
+            }catch(Exception e){diagnosticRetry=Time.realtimeSinceStartup+5;TraceNet("health "+e.GetType().Name);}
             NativeMod.RunLocalRetry();
             NativeMod.CheckFourRetry(this);
             NativeMod.TickRestore();
@@ -561,6 +575,7 @@ namespace GalaxyCoop.Native
 
         private void ResetRoom(string message, bool contactSteam,bool retainPeers=false)
         {
+            ownerMissingSince=updateFaultSince=-1;
             // Invalidate the old room even when Steam is no longer reachable.
             ulong old = LobbyId;
             ForgetDiscovery();

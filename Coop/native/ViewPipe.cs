@@ -77,17 +77,26 @@ namespace GalaxyCoop.Native {
             int serial=r.ReadInt32();if(serial==0)return;
             var p=links[seat];
             int known=r.ReadInt32(),n=r.ReadByte();
-            if(serial!=checked(p.Requested+1) || (known!=0 && known!=p.Requested) ||
-                p.Packing!=null || (p.Send!=null && known!=0) || p.ToCapture!=null)
-                throw new InvalidDataException("订阅请求或基准序号异常");
+            // Consume the bounded plan even when a layer is stale. Never skip the ledger after it.
+            bool stale=serial<=p.Requested;
+            bool full=!stale && serial-1!=p.Requested || (known!=0 && known!=p.Requested) ||
+                p.Packing!=null || (p.Send!=null && known!=0) || p.ToCapture!=null;
             var plan=new ViewRequest();
             for(int j=0;j<n;j++){
                 int id=r.ReadByte(),mask=r.ReadByte();
                 if(id==255 || mask==0 || mask>Everything || ((mask&Detail)!=0 && (mask&3)==0) || plan.Layers.ContainsKey(id))
-                    throw new InvalidDataException("订阅图层无效");
+                {
+                    PairRoom.ViewWarning("layer P"+(seat+1),new InvalidDataException("订阅图层无效"));
+                    continue;
+                }
                 // Ownership may have changed while the request was in flight.
                 // CaptureFour always intersects these ids with our current ownership.
                 plan.Layers.Add(id,mask);
+            }
+            if(stale)return;
+            if(full){
+                PairRoom.ViewWarning("baseline P"+(seat+1),new InvalidDataException("订阅请求或基准序号异常"));
+                known=0;
             }
             // A verified full refresh can supersede an incomplete read-only stream.
             if(p.Send!=null){p.Send=null;p.Offset=0;}
@@ -96,7 +105,7 @@ namespace GalaxyCoop.Native {
         private void CaptureView(){
             for(int k=0;k<Size;k++){
                 int i=captureCursor++%Size;var p=links[i];
-                if(i==me || !Online(i) || p.ToCapture==null || Time.realtimeSinceStartup<p.PackAfter)continue;
+                if(i==me || !Online(i) || p.ToCapture==null || p.Packing!=null || Time.realtimeSinceStartup<p.PackAfter)continue;
                 float start=Time.realtimeSinceStartup;
                 try{
                     int prefix;
@@ -104,7 +113,7 @@ namespace GalaxyCoop.Native {
                     var plan=p.ToCapture;
                     for(int j=0;j<Size;j++){
                         var q=links[j];
-                        if(j==me || q.ToCapture==null || !Online(j) || start<q.PackAfter ||
+                        if(j==me || q.ToCapture==null || q.Packing!=null || !Online(j) || start<q.PackAfter ||
                             q.ToCapture.Layers.Count!=plan.Layers.Count || plan.Layers.Any(x=>q.ToCapture.For(x.Key)!=x.Value))continue;
                         q.Packing=PlanetDelta.Pack(raw.Array,raw.Count,prefix,q.Known==0?null:q.Previous,q.Known);
                         q.PackingPlan=q.ToCapture;q.ToCapture=null;
@@ -119,6 +128,11 @@ namespace GalaxyCoop.Native {
         private void CompleteViews(){
             foreach(var p in links){
                 if(p==null || p.Packing==null || !p.Packing.IsCompleted)continue;
+                // A newer request can replace the plan while compression is still running.
+                if(p.ToCapture!=null){
+                    if(p.Packing.IsFaulted)GC.KeepAlive(p.Packing.Exception);
+                    p.Packing=null;p.PackingPlan=null;continue;
+                }
                 SnapshotCodec.Frame f;
                 try{f=p.Packing.GetAwaiter().GetResult();}
                 catch(Exception ex){

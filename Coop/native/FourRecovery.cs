@@ -25,9 +25,14 @@ namespace GalaxyCoop.Native {
         internal static void Atomic(string path,params string[] lines){
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var tmp=Path.Combine(Path.GetDirectoryName(path),Guid.NewGuid().ToString("N")+".tmp");
-            File.WriteAllLines(tmp,lines);
-            using(var stream=File.Open(tmp,FileMode.Open,FileAccess.Write,FileShare.None))stream.Flush(true);
-            if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
+            try{
+                File.WriteAllLines(tmp,lines);
+                using(var stream=File.Open(tmp,FileMode.Open,FileAccess.Write,FileShare.None))stream.Flush(true);
+                if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
+            }catch{
+                try{File.Delete(tmp);}catch(IOException){}catch(UnauthorizedAccessException){}
+                throw;
+            }
         }
         private static string Sum(string value){
             return BitConverter.ToString(PairRoom.OwnerHash(System.Text.Encoding.UTF8.GetBytes(value))).Replace("-","");

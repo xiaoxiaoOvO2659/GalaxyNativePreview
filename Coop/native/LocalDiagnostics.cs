@@ -104,7 +104,7 @@ namespace GalaxyCoop.Native {
                 frameGap>3?"游戏主线程有长间隔。读档或切换场景也可能引起，不一定是网络故障。":
                 c==null || !c.Online?"未取得在线样本，连接后再判断。":"本轮采样未发现明显连接异常。");
             frameGap=0;
-            string sample=System.DateTime.UtcNow.ToString("O")+" GT "+PairProtocol.Release+" 协议 "+PairProtocol.Version+" DLC "+NativeMod.ContentLabel+"\n"+liveHealth+"\n"+localAdvice;
+            string sample=System.DateTime.UtcNow.ToString("O")+" GT "+PairProtocol.Release+" 协议 "+PairProtocol.Version+" DLC "+NativeMod.ContentLabel+" "+NativeMod.BuildReport+"\n"+liveHealth+"\n"+localAdvice;
             if(healthHistory.Count>=120)healthHistory.Dequeue();
             healthHistory.Enqueue(sample);
             healthJob=Task.Run(()=>InspectAndWrite(sample));

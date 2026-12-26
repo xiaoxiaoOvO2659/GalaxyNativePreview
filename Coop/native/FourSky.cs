@@ -130,10 +130,16 @@ namespace GalaxyCoop.Native {
         }
         internal void WritePublic(BinaryWriter w){
             if(!publicLane)throw new InvalidDataException("公共事件路由不符");
+            byte[] mine=null,events=null,cells=null;
+            try{
+                if(!Diverged){mine=SendMining();events=SendSky();}
+                cells=SettlementCells();
+            }catch(Exception e){
+                PublicFault("publish",e);mine=events=cells=null;
+            }
             WriteWarnings(w);
             if(binding.Host)w.Write(four.TeamCount());
-            PutBytes(w,SendMining());PutBytes(w,SendSky());
-            PutBytes(w,SendCells());
+            PutBytes(w,mine);PutBytes(w,events);PutBytes(w,cells);
         }
         internal void ReadPublic(BinaryReader r){
             if(!publicLane)throw new InvalidDataException("公共事件来源不符");
@@ -145,14 +151,15 @@ namespace GalaxyCoop.Native {
             var mine=GetBytes(r,PairProtocol.MiningLimit);
             var events=GetBytes(r,PairProtocol.SkyLimit);
             var cells=GetBytes(r,PairProtocol.CellLimit);
-            if(!consistent || Diverged){HasStock=false;return;}
-            try{ReceiveMining(mine);ReceiveSky(events);}
-            catch(InvalidDataException e){
-                if(!e.Message.Contains("分叉"))throw;
-                Debug.LogWarning("[Galaxy rollback] "+e.Message);
-                FlagDifference(true);HasStock=false;return;
-            }
-            ReceiveCells(cells);HasStock=true;
+            if(!consistent || Diverged){HasStock=false;SettlementResponse(cells);return;}
+            try{ReceiveMining(mine);ReceiveSky(events);ReceiveCells(cells);HasStock=true;}
+            catch(Exception e){PublicFault("apply",e);}
+        }
+        private void PublicFault(string stage,Exception e){
+            if(!ViewFault(e))throw e;
+            if(!publicConflict)Debug.LogWarning("[Galaxy Settlement] "+stage+" P"+(peerSeat+1)+" "+e);
+            HasStock=false;
+            if(!awaitEcho)FlagDifference(true);
         }
         private void InitPublic(){
             if(!publicLane)return;

@@ -223,7 +223,7 @@ namespace GalaxyCoop.Native {
             if(clashes.Count>0)ConflictTick();
             if(Group.Online && Time.realtimeSinceStartup>=lastTraffic){
                 lastTraffic=Time.realtimeSinceStartup+1;
-                Codec.TouchTraffic();
+                if(Time.realtimeSinceStartup>=resumeAux[3])try{Codec.TouchTraffic();}catch(Exception fault){DelayAux(3,"TouchTraffic",fault);}
             }
             Mark.FilmSent|=Mark.FilmLocal&3;
             if(Mark.LocalStories!=null)foreach(var row in Mark.LocalStories)

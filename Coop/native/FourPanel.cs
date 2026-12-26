@@ -226,7 +226,9 @@ namespace GalaxyCoop.Native
                             if(Hit(new Rect(276,251,250,42),"保留本地编号",tile,light))NativeMod.DecideIdentity(false);
                         }else if(host && NativeMod.PublicApproval){
                             Text(new Rect(24,146,489,91),"与"+NativeMod.PublicPartner+"的公共结算冲突。确认后采用房主星图资源，旧公共记录不再重放。各自星球、人员和库存保留。",amber,15);
-                            if(Hit(new Rect(20,251,501,42),"确认使用房主公共资源",plum,light))NativeMod.ApprovePublic();
+                            if(Hit(new Rect(16,251,310,42),"确认使用房主公共资源",plum,light,15))NativeMod.ApprovePublic();
+                            if(Hit(new Rect(334,251,192,42),"稍后处理",tile,light,15))NativeMod.DeferPublic();
+                            Text(new Rect(24,300,490,66),"稍后处理不影响联机经营。可从房间页重新核对。",muted,14);
                         }else if(host && NativeMod.FourCodes!=null){
                             SeatsList(140,false);AddressLine(296);
                             Text(new Rect(23,339,494,36),"请把对应的席位码单独发给每位好友。",muted,14);
@@ -265,7 +267,9 @@ namespace GalaxyCoop.Native
             }
             string error=!string.IsNullOrEmpty(fourError)?fourError:NativeMod.FourIssue;
 
-            Text(new Rect(24,431,492,60),error??(fourLink?(active?status:"每人先读取自己的最新存档，再恢复连接。"):(NativeMod.RollbackNotice??"关闭的图层保留上次画面。星际运输与交割始终同步。")),error==null?muted:amber,14);
+            if(host && NativeMod.DeferredPublic && !NativeMod.PublicApproval && active && fourLink){
+                if(Hit(new Rect(16,434,510,43),"重新核对公共结算",tile,amber))NativeMod.ReviewPublic();
+            }else Text(new Rect(24,431,492,60),error??(fourLink?(active?status:"每人先读取自己的最新存档，再恢复连接。"):(NativeMod.RollbackNotice??"关闭的图层保留上次画面。星际运输与交割始终同步。")),error==null?muted:amber,14);
         }
     }
 }

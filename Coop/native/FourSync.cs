@@ -512,10 +512,19 @@ namespace GalaxyCoop.Native
                 }
                 decodingSeat=-1;decodingPipe=null;
             }
+            // Only independent tasks can be deferred. Never skip a commit or a staged world write.
+            private readonly float[] resumeAux=new float[9];
+            private void DelayAux(int slot,string task,Exception error){
+                resumeAux[slot]=Time.realtimeSinceStartup+3;
+                PairRoom.ViewWarning(task,error);
+            }
             internal void Tick(){
-                if(change==null){SaveLink();RememberFriends(false);}
+                if(change==null){
+                    if(Time.realtimeSinceStartup>=resumeAux[0])try{SaveLink();}catch(Exception fault){DelayAux(0,"SaveLink",fault);}
+                    if(Time.realtimeSinceStartup>=resumeAux[1])try{RememberFriends(false);}catch(Exception fault){DelayAux(1,"RememberFriends",fault);}
+                }
                 WarpTick();ServiceStorage();
-                DrawPortraits();
+                if(Time.realtimeSinceStartup>=resumeAux[2])try{DrawPortraits();}catch(Exception fault){DelayAux(2,"DrawPortraits",fault);}
                 if(damaged)return;
                 if(recovering || blocked && !waitingMatch){
                     if(instance!=Guid.Empty && me!=0){
@@ -536,10 +545,10 @@ namespace GalaxyCoop.Native
                 }
                 if(waitingMatch){Match();return;}
                 if(change==null && committing==null && !Applying && activeSave==null && Game.Instance.CanSave())CommunityTick();
-                RestoreStored();
+                if(Time.realtimeSinceStartup>=resumeAux[4])try{RestoreStored();}catch(Exception fault){DelayAux(4,"RestoreStored",fault);}
                 if(instance==Guid.Empty)return;
                 CheckGroupSave();
-                if(change==null)ViewTick();
+                if(change==null && Time.realtimeSinceStartup>=resumeAux[5])try{ViewTick();}catch(Exception fault){DelayAux(5,"ViewTick",fault);}
                 if(ResumePrimary())return;
                 if(switching){if(SafeSwitch)BeginPeers();return;}
                 if(peersOnly){PeerTick();if(!peersOnly)return;}
@@ -560,10 +569,11 @@ namespace GalaxyCoop.Native
                 if(recovering || waitingMatch)return;
                 if(change!=null){if(me==0)TickChange();return;}
                 if(me!=0 && !peersOnly)HostedTick();
-                DigTick();CompleteViews();
+                if(Time.realtimeSinceStartup>=resumeAux[6])try{DigTick();}catch(Exception fault){DelayAux(6,"DigTick",fault);}
+                if(Time.realtimeSinceStartup>=resumeAux[7])try{CompleteViews();}catch(Exception fault){DelayAux(7,"CompleteViews",fault);}
                 if(clashes.Count>0 || Codec.FourStaged || !Game.Instance.CanSave() || activeSave!=null)return;
                 try{if(TradeTick())return;}catch{if(committing!=null)damaged=true;throw;}
-                CaptureView();
+                if(Time.realtimeSinceStartup>=resumeAux[8])try{CaptureView();}catch(Exception fault){DelayAux(8,"CaptureView",fault);}
                 if(decode!=null){
                     if(!decode.IsCompleted)return;
                     var completed=decode;decode=null;

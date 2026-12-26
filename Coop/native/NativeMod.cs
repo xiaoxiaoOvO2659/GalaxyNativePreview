@@ -34,7 +34,7 @@ namespace GalaxyCoop.Native
         {
             configPath = Path.Combine(Path.GetDirectoryName(typeof(NativeMod).Assembly.Location), "native-room.txt");
             pairPath = Path.Combine(Path.GetDirectoryName(configPath), "native-pair.txt");
-            harmony.PatchAll(typeof(NativeMod).Assembly);
+            InstallHooks(harmony);
         }
 
         internal static bool CanJoinTcp
@@ -651,8 +651,8 @@ namespace GalaxyCoop.Native
                 using (var algorithm = SHA256.Create())
                     if (!Match(hash, algorithm.ComputeHash(checkpoint)))
                         throw new InvalidDataException("Downloaded checkpoint checksum differs");
-                if (BitConverter.ToUInt32(checkpoint, 0) != WorldProtocol.Build)
-                    throw new InvalidDataException("Downloaded save build differs");
+                if (checkpoint.Length<4 || BitConverter.ToInt32(checkpoint, 0)<=0)
+                    throw new InvalidDataException("Invalid checkpoint header");
                 if(FourGuest){
                     initialId=session;
                     path=FourPath(session,initialSeat);

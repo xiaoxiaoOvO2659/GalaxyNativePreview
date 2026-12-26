@@ -17,7 +17,7 @@ namespace GalaxyCoop.Native {
             try{
                 SaveGame.Header h;
                 var id=SaveLoader.LoadHeader(__0,out h).colonyGuid;
-                if(h.buildVersion!=WorldProtocol.Build || id==Guid.Empty)return;
+                if(h.buildVersion<=0 || id==Guid.Empty)return;
                 var staged=FourSession.PendingArchive(id,__0) ?? FourSession.ResumeInterrupted(id,__0);
                 if(staged!=null){
                     Debug.Log("[Galaxy Capture] staged recovery "+Path.GetFileName(staged));

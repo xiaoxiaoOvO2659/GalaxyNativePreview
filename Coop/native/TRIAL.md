@@ -1,4 +1,33 @@
-# Galaxy Together · 0.3.53
+# Galaxy Together · 0.3.57
+
+## V0.3.57 游戏版本兼容 / Game build compatibility
+
+- 以本机运行时构建号为准。仅程序集标识不同可直接联机。构建号与 766861 不同或读取失败时，可选择继续联机或保持离线，重新打开联机面板可再决定。本次同意仅在当前游戏进程有效。
+- 诊断中分别显示构建号、程序集标识、联机协议、选择及未加载的补丁。单个补丁加载失败时继续安装其余补丁。不同版本的游戏可能无法读档或交割，请备份双方存档。仍需眼冒金星和兼容的联机协议。
+- The running game build is checked separately from the assembly ID. A different ID alone is allowed. On an unknown or untested build, choose whether to connect for this session or stay offline. Reopen Multiplayer to reconsider.
+- Diagnostics list the build, module ID, protocol, decision and skipped patches. A failed patch does not prevent later patches from loading. Back up both saves first. Save loading and transfers may fail across builds. Spaced Out! and a compatible network protocol are still required.
+
+## V0.3.56 共同开局进度 / Shared setup progress
+- 选星和选人时，顶部显示所有玩家的初始星及确认状态。↔ 标出传送器连接的两名玩家。拖动标题可移动面板。
+- 房主可以提前确认自己的名单，也可以沿用原版出发流程。选人确认与选星确认分开计算。
+- 按 Enter 后可直接输入，Esc 收起。中文组词期间的回车不发送。Windows 候选框跟随光标，具体显示取决于输入法。
+- Press Enter to type and Esc to close the chat panel. Enter during IME composition does not send a message. Windows candidate placement depends on the active IME.
+- Both setup screens list every player's starting asteroid and readiness. A ↔ marks each end of the teleporter link. Drag the title to reposition the panel.
+- The host can mark their crew ready before launch or proceed as usual. Map and crew confirmations are separate.
+
+## V0.3.55 联机容错 / Connection resilience
+- 远端显示、订阅调度、诊断采样等独立重试。Steam 房主信息短暂缺失时保留房间。仍需核对身份和交割凭据。
+- Retry display, subscription scheduling and diagnostic tasks independently. Keep the room through brief Steam owner lookup failures. Identity and transfer checks remain in place.
+
+## V0.3.54 公共结算与断线恢复 / Public settlement and reconnect
+
+房主可选择「稍后处理」，在房间页点「重新核对公共结算」返回。等待时可以继续经营、聊天、查看订阅和本地保存。冲突双方的交割与公共结算需等核对完成。采用房主星图资源会丢弃该次冲突的旧公共结算记录，保留各自殖民地和库存。
+
+房主确认后等待好友当前连接的回应，双方分别保存后才报告完成。未完成的选择会随原配对重连继续。记录变化则重新询问。请所有玩家一同升级，旧版副机无法回应新版确认请求。
+
+Choose Review later to keep playing and return via Review public settlement in Room. Local play, chat, read-only views and local saves remain available. Transfers between the affected seats and their public settlement wait for resolution. Choosing host resources discards old conflicting public records and keeps local colonies and inventories.
+
+The host waits for a live response and both local saves before reporting completion. Reconnect with the same pairing to resume a pending choice. Changed records require a new choice. Update every player together. Older guests cannot answer the new confirmation request.
 
 ## V0.3.53 读档自动连接 / Auto-connect on load
 
@@ -364,7 +393,7 @@ Items such as metal ore power banks retain the material used to make them. Inval
 
 交接完成前不要退出。遇到未知任务或模板不匹配，保留双方安全档和 GalaxyFreight，先恢复到双方兼容的交接前存档。旧版本此前已丢失的设施状态无法从新协议推算。手动加装的世界模板、所有剧情的中间动画、每一种剧情组合仍需进一步验证。
 
-2–4 人试玩版，游戏构建 766861，联机协议 74。请全员一起更新。每位玩家都需要《眼冒金星》，其他扩展包在新开局时取交集。沿用 Steam 和 TCP。旧版本无法与新版混联。
+2–4 人试玩版，测试构建 766861，联机协议 74。请全员一起更新。每位玩家都需要《眼冒金星》，其他扩展包在新开局时取交集。沿用 Steam 和 TCP。旧版本无法与新版混联。
 
 ## 打印舱周期
 

@@ -331,7 +331,7 @@ namespace GalaxyCoop.Native
                     var state=OpeningProtocol.ReadReply(result);
                     LobbyPing[i]=edit.Ping;
                     if(state.Error.Length==0 && edit.Action!=OpeningAction.Leave){playerKeys[i]=edit.Client;lobbyNames[i+1]=CleanNickname(edit.Nickname);}else if(edit.Action==OpeningAction.Leave)lobbyNames[i+1]=null;
-                    return result;
+                    return Opening.WithProgress(state,result);
                 }
                 if(!fourPlaying || playerKeys[i]==Guid.Empty || !GameReady(Game.Instance))return WorldProtocol.Failure(Waiting);
                 return InitialFile(i,request);
@@ -355,7 +355,10 @@ namespace GalaxyCoop.Native
                     fourPlaying=true;Opening.Started();
                     Show("共同开局已完成，等待好友下载初始档");
                 }
-                if(fourServers!=null)for(int i=0;i<fourServers.Length;i++){int seat=i;fourServers[i].Tick(bytes=>FourRequest(seat,bytes));}
+                if(fourServers!=null)for(int i=0;i<fourServers.Length;i++){int seat=i;
+                    try{fourServers[i].Tick(bytes=>FourRequest(seat,bytes));}
+                    catch(Exception fault){PairRoom.ViewWarning("TCP P"+(seat+2),fault);}
+                }
                 if(!loadingFour && four==null && seatFiles!=null && delivered.Take(Seats-1).All(x=>x))LoadFour(initialPath);
                 return;
             }
@@ -396,6 +399,10 @@ namespace GalaxyCoop.Native
             int count=SteamMatchmaking.GetNumLobbyMembers(lobby);
             for(int i=0;i<count;i++)if(SteamMatchmaking.GetLobbyMemberByIndex(lobby,i)==member)return Array.IndexOf(fourPeers,member);
             return -1;
+        }
+        internal bool SettlementMember(ulong user){
+            try{return user!=0 && HasLobby && MemberIndex(new CSteamID(user))>=0;}
+            catch(Exception){return false;}
         }
         private void SyncMembers(){
             if(!steamFour || !IsHost)return;

@@ -241,6 +241,7 @@ namespace GalaxyCoop.Native {
         if(export!=null)return;
         string data="Galaxy Together "+PairProtocol.Release+" | "+Application.unityVersion+" | "+Environment.Version+
             " | protocol "+LobbyProtocol+(steamFour?" four":"")+" | sent="+sentCount+" replies="+replyCount+" | "+System.DateTime.UtcNow.ToString("O")+"\r\n"+string.Join("\r\n",journal.ToArray());
+        data+="\r\n"+NativeMod.BuildReport+"\r\n"+NativeMod.HookReport;
         data+="\r\n运行采样\r\n"+string.Join("\r\n",healthHistory.ToArray())+"\r\n"+fileHealth+"\r\n"+fileInventory;
         string dir=ReportDir();
         if(string.IsNullOrEmpty(dir))dir=Application.persistentDataPath;

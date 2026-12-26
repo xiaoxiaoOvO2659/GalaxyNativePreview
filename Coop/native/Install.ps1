@@ -21,7 +21,13 @@ foreach($line in $manifest){
     if((Read-TrialHash "$PSScriptRoot/$file") -ne $expected){throw "Package file mismatch $file"}
 }
 . "$PSScriptRoot/Environment.ps1"
-Assert-OniBuild
+if (!(Test-Path -LiteralPath "$game\OxygenNotIncluded_Data\StreamingAssets\expansion1_bundle")) { throw 'Expansion1 missing' }
+foreach ($binary in $hashes.Keys) {
+    $path=Join-Path "$game\OxygenNotIncluded_Data" $binary
+    if (!(Test-Path -LiteralPath $path -PathType Leaf) -or (Read-TrialHash $path) -ne $hashes[$binary]) {
+        Write-Warning "Game file differs from tested build 766861 ($binary). Check compatibility in Multiplayer before connecting."
+    }
+}
 function Test-NativeInstall([string]$Folder){
     foreach($name in 'GalaxyNativePreview.dll','mod.yaml','mod_info.yaml'){
         if(!(Test-Path -LiteralPath "$Folder/$name" -PathType Leaf) -or
@@ -47,7 +53,7 @@ if($existing){
 }
 $oldDll=Test-Path -LiteralPath "$targetMod/ClusterTraitGenerationManager.dll"
 if(!$oldDll -and (Test-NativeInstall $targetMod)){
-    Write-Host 'Galaxy Together 0.3.53 is ready. Enable Galaxy Together and the content mods needed for this save, then restart ONI.'
+    Write-Host 'Galaxy Together 0.3.57 is ready. Enable Galaxy Together and the content mods needed for this save, then restart ONI.'
     return
 }
 if($CheckOnly){throw 'Installation incomplete. Run Install.cmd'}

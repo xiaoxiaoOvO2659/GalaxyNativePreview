@@ -358,7 +358,7 @@ namespace GalaxyCoop.Native
                     if(keep.Contains(file) || !PlainPath(file) || !Regex.IsMatch(Path.GetFileName(file),
                         @"^Galaxy-(Freight|Sky|Mining|Knowledge|Transit|Boarding|Dock|Orbital)-\d{8}-\d{9}-[a-f0-9]{8}\.sav$"))continue;
                     SaveGame.Header h;
-                    if(SaveLoader.LoadHeader(file,out h).colonyGuid!=id || h.buildVersion!=WorldProtocol.Build)continue;
+                    if(SaveLoader.LoadHeader(file,out h).colonyGuid!=id || h.buildVersion<=0)continue;
                     list.Add(new HistoryItem{Source=file,Hash=new FileInfo(file).Length+"-"+File.GetLastWriteTimeUtc(file).Ticks});
                 }
                 result.AddRange(list.Skip(3));

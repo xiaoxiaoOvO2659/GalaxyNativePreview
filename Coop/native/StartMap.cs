@@ -205,9 +205,10 @@ namespace GalaxyCoop.Native
             rect.y=Mathf.Clamp(rect.y,4,Mathf.Max(4,Screen.height-rect.height-4));
             return rect;
         }
-        internal static Rect SetupHeader(bool map,string title,string status){
+        internal static Rect SetupHeader(bool map,string title,string status,OpeningRow[] rows=null){
+            bool show=rows!=null && rows.Length>=2 && rows.Length<=4;
             float w=Mathf.Min(Screen.width-24,810);
-            var area=new Rect((Screen.width-w)*.5f,8,w,map?84:48);
+            var area=new Rect((Screen.width-w)*.5f,8,w,(map?84:48)+(show?50:0));
             area=FloatPanel(area,ref headerPos,724031,131);
             HeaderBounds=area;
             Backdrop(area);
@@ -216,14 +217,19 @@ namespace GalaxyCoop.Native
             GUI.color=old;
             var font=new GUIStyle(GUI.skin.label){fontSize=17,fontStyle=FontStyle.Bold,alignment=TextAnchor.MiddleCenter,richText=false};
             font.normal.textColor=Color.white;
-            GUI.Label(new Rect(area.x,area.y,131,area.height-15),LocaleGT.T(title),font);
-            font.fontSize=12;GUI.Label(new Rect(area.x,area.yMax-20,131,18),LocaleGT.T("拖动调整位置"),font);
+            GUI.Label(new Rect(area.x,area.y,131,area.height-15-(show?50:0)),LocaleGT.T(title),font);
+            font.fontSize=12;GUI.Label(new Rect(area.x,area.yMax-20-(show?50:0),131,18),LocaleGT.T("拖动调整位置"),font);
             font.fontSize=15;font.wordWrap=true;font.fontStyle=FontStyle.Normal;
-            GUI.Label(new Rect(area.x+137,area.y+1,w-248-(!map && OpeningGuest.Active!=null?118:0),46),LocaleGT.T(status),font);
+            GUI.Label(new Rect(area.x+137,area.y+1,w-248-(!map && (show || OpeningGuest.Active!=null)?118:0),46),LocaleGT.T(status),font);
+            if(show)DrawProgress(area,rows);
             return area;
         }
         internal static void HostHeader(bool map,string status){
-            var area=SetupHeader(map,map?"01   选择星球":"02   选择复制人",status);
+            var rows=NativeMod.Opening.Progress();
+            if(rows!=null)status=map?"星图、规则或间距更改后需要重新确认":"请选择自己的复制人";
+            var area=SetupHeader(map,map?"01   选择星球":"02   选择复制人",status,rows);
+            if(!map && rows!=null && GUI.Button(new Rect(area.xMax-220,area.y+8,108,31),LocaleGT.T(ReadyRow(rows[0])?"取消确认":"确认名单")))
+                NativeMod.Opening.ToggleHostCrew();
             if(!map && NativeMod.Opening!=null && NativeMod.Opening.CanShowDepart &&
                 GUI.Button(new Rect(area.xMax-106,area.y+8,102,31),LocaleGT.T("出发")))NativeMod.Opening.DepartFromHeader();
             if(map && screen!=null && Layout!=null && Allowed(Layout)){
@@ -243,7 +249,7 @@ namespace GalaxyCoop.Native
             if(screen==null || !screen.gameObject.activeInHierarchy || plan!=null)return;
             bool paired=NativeMod.Opening!=null;
             float left=Screen.width>=1920?22:Screen.width-400;
-            float top=124;
+            float top=NativeMod.FourHost?150:124;
             float width=380;
             if(NativeMod.FourHost){
                 width=Mathf.Clamp((Screen.width-Screen.height)/2-18,222,380);

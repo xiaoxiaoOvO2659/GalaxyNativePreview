@@ -241,7 +241,9 @@ namespace GalaxyCoop.Native
         }
         private static void EnterFour(){
             if(!SaveLoader.Instance.loadedFromSave || !Game.Instance.GameStarted() || !Game.Instance.baseAlreadyCreated)return;
-            ClockTick(false);TickColony();four.Tick();
+            try{ClockTick(false);}catch(Exception e){PairRoom.ViewWarning("ClockTick",e);}
+            TickColony();
+            four.Tick();
         }
         private static void CleanupFour(){
             localCheck=null;

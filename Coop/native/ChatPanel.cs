@@ -128,6 +128,87 @@ namespace GalaxyCoop.Native
     public sealed partial class SteamLobby
     {
         private const string Composer="GalaxyChatText";
+        // Same overload as GUI.TextField, but claim the edit ID before it processes the first character.
+        private delegate void EditField(Rect rect,int id,GUIContent content,bool multiline,int limit,GUIStyle style);
+        private static EditField chatEditor;
+        private static bool editorChecked;
+        private int composerId,imeFrame=-100;
+        private GUIStyle chatStyle;
+        // Only target the game window on the Unity thread. Never switch the user's keyboard layout.
+        private static class CandidateWindow {
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+            private struct Form {
+                public uint Index,Style;
+                public int X,Y,Left,Top,Right,Bottom;
+            }
+            [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetFocus();
+            [System.Runtime.InteropServices.DllImport("imm32.dll")] private static extern IntPtr ImmGetContext(IntPtr window);
+            [System.Runtime.InteropServices.DllImport("imm32.dll")] private static extern bool ImmReleaseContext(IntPtr window,IntPtr context);
+            [System.Runtime.InteropServices.DllImport("imm32.dll")] private static extern bool ImmSetCandidateWindow(IntPtr context,ref Form form);
+            [System.Runtime.InteropServices.DllImport("imm32.dll")] private static extern bool ImmGetCandidateWindow(IntPtr context,uint index,out Form form);
+            private static IntPtr savedWindow,savedContext;
+            private static Form original,last;
+            private static bool unavailable;
+            internal static void Position(Vector2 caret,bool restore){
+                if(unavailable || Application.platform!=RuntimePlatform.WindowsPlayer)return;
+                try{
+                    IntPtr window=restore?savedWindow:GetFocus();
+                    if(window==IntPtr.Zero)return;
+                    var context=ImmGetContext(window);
+                    if(context==IntPtr.Zero)return;
+                    try{
+                        if(restore){
+                            if(context==savedContext)ImmSetCandidateWindow(context,ref original);
+                            return;
+                        }
+                        if(window!=savedWindow || context!=savedContext){
+                            if(!ImmGetCandidateWindow(context,0,out original))original=default(Form);
+                            savedWindow=window;savedContext=context;last=default(Form);
+                        }
+                        int x=Mathf.Clamp(Mathf.RoundToInt(caret.x),0,Math.Max(0,Screen.width-360));
+                        int y=Mathf.RoundToInt(caret.y);
+                        if(y>Screen.height-155)y=Math.Max(0,y-175);
+                        if(last.Style!=0 && last.X==x && last.Y==y)return;
+                        var next=new Form{Style=0x40,X=x,Y=y}; // CFS_CANDIDATEPOS
+                        if(ImmSetCandidateWindow(context,ref next))last=next;
+                    }finally{ImmReleaseContext(window,context);}
+                }catch(Exception e){unavailable=true;Debug.LogWarning("[Galaxy Chat] IME "+e.Message);}
+                finally{if(restore)savedWindow=savedContext=IntPtr.Zero;}
+            }
+        }
+        private string ReadDraft(Rect box,string draft){
+            if(!editorChecked){
+                editorChecked=true;
+                try{
+                    var method=AccessTools.Method(typeof(GUI),"DoTextField",new[]{typeof(Rect),typeof(int),typeof(GUIContent),typeof(bool),typeof(int),typeof(GUIStyle)});
+                    if(method!=null)chatEditor=(EditField)Delegate.CreateDelegate(typeof(EditField),method);
+                }catch(Exception e){Debug.LogWarning("[Galaxy Chat] "+e.Message);}
+            }
+            if(chatStyle==null)chatStyle=new GUIStyle(field){fontSize=16};
+            EditMode(true);
+            if(Input.imeCompositionMode!=IMECompositionMode.On)Input.imeCompositionMode=IMECompositionMode.On;
+            GUI.SetNextControlName(Composer);
+            if(chatEditor==null){
+                string raw=GUI.TextField(box,draft,PairProtocol.ChatLimit,chatStyle);
+                GUI.FocusControl(Composer);
+                return raw;
+            }
+            composerId=GUIUtility.GetControlID(FocusType.Keyboard,box);
+            if(focusDraft || GUIUtility.keyboardControl!=composerId)GUIUtility.keyboardControl=composerId;
+            var content=new GUIContent(draft);
+            chatEditor(box,composerId,content,false,PairProtocol.ChatLimit,chatStyle);
+            if(Event.current.type==EventType.Repaint){
+                var editor=(TextEditor)GUIUtility.GetStateObject(typeof(TextEditor),composerId);
+                var caret=chatStyle.GetCursorPixelPosition(box,content,Mathf.Clamp(editor.cursorIndex,0,content.text.Length));
+                float x=Mathf.Clamp(caret.x-editor.scrollOffset.x,box.x+8,box.xMax-8);
+                // Anchor the IME under the caret in screen pixels, not in the scaled group.
+                Input.compositionCursorPos=new Vector2((pane.x+x)*zoom,(pane.y+box.yMax)*zoom);
+                if(composing && Application.isFocused)CandidateWindow.Position(Input.compositionCursorPos,false);
+                else CandidateWindow.Position(Vector2.zero,true);
+                focusDraft=false;
+            }
+            return content.text;
+        }
         private bool focusDraft,typing,authorityTab,quickChat;
         private Rect transcript;
         private RoomChat visibleRoom;
@@ -213,11 +294,15 @@ namespace GalaxyCoop.Native
         private void EditMode(bool active){
             if(active==typing)return;
             if(active){oldIme=Input.imeCompositionMode;Input.imeCompositionMode=IMECompositionMode.On;}
-            else {Input.imeCompositionMode=oldIme;composing=false;}
+            else {CandidateWindow.Position(Vector2.zero,true);Input.imeCompositionMode=oldIme;composing=false;}
             typing=active;
         }
         private void LeaveField(){
-            if(typing)GUI.FocusControl(null);
+            if(typing){
+                if(composerId!=0 && GUIUtility.keyboardControl==composerId)GUIUtility.keyboardControl=0;
+                GUI.FocusControl(null);
+            }
+            composerId=0;imeFrame=-100;
             focusDraft=false;EditMode(false);
         }
         private void Block(Rect r,Color c){
@@ -363,7 +448,7 @@ namespace GalaxyCoop.Native
             PlaceDock(w,h,(recover?286:room==null?184:282)+grip,colony);
             bool openKey=room!=null && colony && !expanded && !quickChat && Event.current.type==EventType.KeyDown && !TextInputActive() &&
                 (Event.current.keyCode==KeyCode.Return || Event.current.keyCode==KeyCode.KeypadEnter) && !typing;
-            if(openKey){quickChat=focusDraft=true;room.Follow=true;Event.current.Use();}
+            if(openKey){quickChat=focusDraft=true;EditMode(true);room.Follow=true;Event.current.Use();}
             if(quickChat && (room==null || !colony || expanded ||
                 (Event.current.type==EventType.KeyDown && Event.current.keyCode==KeyCode.Escape && !composing))){
                 quickChat=false;LeaveField();
@@ -501,7 +586,7 @@ namespace GalaxyCoop.Native
             if(pickup!=null && details!=null && details.StartsWith("待核算",StringComparison.Ordinal))
                 details="暂存物资在核算前不能卸货或使用";
             Text(new Rect(28,147,486,30),details,muted,14);
-            string desc=room==null?"游戏 766861  ·  原版双星  ·  "+NativeMod.ContentLabel:
+            string desc=room==null? "ONI "+NativeMod.BuildLabel+"  ·  "+NativeMod.ContentLabel:
                 room.Matching?"请在「存档与恢复」确认共同回档":room.Moving?"双方请保持暂停  ·  在「房间与改派」查看传输进度":room.PadNotice!=null?room.PadNotice:
                 NativeMod.CheckingSafety?"正在核对双方安全档与交割记录…":
                 !room.Ready?"等待对方响应":room.Busy?"正在接收或应用星球数据":"星球同步空闲  ·  Enter 打开聊天";
@@ -644,23 +729,14 @@ namespace GalaxyCoop.Native
             if(room.Follow)room.Unread=0;
             if(!room.Follow && Hit(new Rect(363,354,137,30),room.Unread==0?"回到最新":room.Unread+" 条新消息",mint,ink,13))room.Follow=true;
             var e=Event.current;
-            bool send=typing && e.type==EventType.KeyDown && (e.keyCode==KeyCode.Return || e.keyCode==KeyCode.KeypadEnter)
-                && !composing && string.IsNullOrEmpty(Input.compositionString);
-            if(send)e.Use();
-            GUI.SetNextControlName(Composer);
+            composing=!string.IsNullOrEmpty(Input.compositionString);
+            if(composing)imeFrame=Time.frameCount;
+            bool enter=e.type==EventType.KeyDown && (e.keyCode==KeyCode.Return || e.keyCode==KeyCode.KeypadEnter);
+            bool send=typing && enter && !composing && Time.frameCount-imeFrame>1;
+            if(enter)e.Use();
             var box=new Rect(16,403,418,42);
-            string text=GUI.TextField(box,room.Draft,PairProtocol.ChatLimit,field);
-            if(text=="" && !typing)Text(new Rect(28,403,380,42),"输入消息…",muted,15);
+            string text=ReadDraft(box,room.Draft);
             if(text!=room.Draft){room.Draft=text;room.Error=null;}
-            if(focusDraft || (quickChat && e.type==EventType.Repaint && Application.isFocused && GUI.GetNameOfFocusedControl()!=Composer)){
-                GUI.FocusControl(Composer);
-                if(Application.isFocused && e.type==EventType.Repaint && GUI.GetNameOfFocusedControl()==Composer)focusDraft=false;
-            }
-            EditMode(GUI.GetNameOfFocusedControl()==Composer);
-            if(typing){
-                Input.compositionCursorPos=new Vector2((pane.x+box.x+10)*zoom,(pane.y+box.yMax)*zoom);
-                if(e.type==EventType.Repaint)composing=!string.IsNullOrEmpty(Input.compositionString);
-            }
             bool ok=room.Ready && PairProtocol.ValidMessage(room.Draft);
             bool click=Hit(new Rect(442,403,84,42),"发送",ok?mint:tile,ok?ink:muted);
             if((click || send) && !string.IsNullOrWhiteSpace(room.Draft)){
@@ -791,6 +867,7 @@ namespace GalaxyCoop.Native
             if(!lane || NativeMod.CanRetryLane)Text(new Rect(20,445,350,47),"重新打开联机面板可再次处理",muted,14);
             ExportButton();return true;
         }
+        internal void CloseBuildPanel(){expanded=false;}
         private void OnGUI(){
             if(NativeMod.ClosingRoom)return;
             if(NativeMod.OpeningGui()){
@@ -823,7 +900,7 @@ namespace GalaxyCoop.Native
                 GUI.matrix=Matrix4x4.Scale(new Vector3(zoom,zoom,1));
                 fullText=null;
                 var dialog=new Rect((Screen.width/zoom-520)*.5f,(Screen.height/zoom-246)*.5f,520,246);
-                if(NativeMod.ColonyDialog(this,dialog)){
+                if(NativeMod.BuildDialog(this,dialog,expanded) || NativeMod.ColonyDialog(this,dialog)){
                     if(Event.current.type==EventType.Repaint){Shield();SizeShield(shields[1],new Rect(0,0,Screen.width/zoom,Screen.height/zoom));}
                     return;
                 }

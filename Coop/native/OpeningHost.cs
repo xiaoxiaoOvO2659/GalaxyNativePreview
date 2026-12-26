@@ -40,6 +40,7 @@ namespace GalaxyCoop.Native
             }
             if(worlds.Any(string.IsNullOrEmpty) || worlds.Distinct().Count()!=worlds.Length)
                 throw new InvalidDataException("初始星球重复或缺失，请重新选择");
+            warpAtLaunch=StartMap.WarpMask();
             foreach(var page in group)page.lockedWorlds=worlds;
             Debug.Log("[Galaxy Seats] confirmed P1..P"+worlds.Length+" "+string.Join(" | ",worlds));
         }
@@ -113,6 +114,7 @@ namespace GalaxyCoop.Native
         internal void ShowCrew(MinionSelectScreen screen)
         {
             if (phase == OpeningPhase.Playing) return;
+            if(crew!=screen || phase!=OpeningPhase.Crew)approvedCrew=null;
             crew = screen;
             Split = DualOpening.IsDual(screen);
             phase = OpeningPhase.Crew;

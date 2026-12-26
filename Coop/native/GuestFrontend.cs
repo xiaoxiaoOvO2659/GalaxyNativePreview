@@ -308,7 +308,8 @@ namespace GalaxyCoop.Native
             if(rosterBlocked && crew!=null)state=OpeningCompatibility.Mismatch;
             bool map=view!=null && view.Phase==OpeningPhase.Map;
             if(view!=null && view.Phase==OpeningPhase.Waiting)state+="    ·    "+NativeMod.GuestDelay;
-            var area=StartMap.SetupHeader(map,map?"01   选择星球":view!=null && view.Phase==OpeningPhase.Crew?"02   选择复制人":"联机大厅",error??state);
+            var area=StartMap.SetupHeader(map,map?"01   选择星球":view!=null && view.Phase==OpeningPhase.Crew?"02   选择复制人":"联机大厅",error??state,
+                view==null?null:view.Rows.Where(r=>r.Key.StartsWith("@progress/")).ToArray());
             if(view!=null && view.Phase==OpeningPhase.Map){
                 var range=view.Rows.FirstOrDefault(r=>r.Key=="@distance");
                 if(range!=null){
@@ -320,7 +321,7 @@ namespace GalaxyCoop.Native
                 }
             }
             if(crew!=null && view!=null && view.Phase==OpeningPhase.Crew &&
-                GUI.Button(new Rect(area.xMax-215,area.y+8,108,31),view.GuestReady?"取消确认":"确认名单"))GuestProceed();
+                GUI.Button(new Rect(area.xMax-215,area.y+8,108,31),LocaleGT.T(view.GuestReady?"取消确认":"确认名单")))GuestProceed();
             if(GUI.Button(new Rect(area.xMax-102,area.y+8,93,31),"离开房间"))leaving=true;
         }
     }

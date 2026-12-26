@@ -33,7 +33,7 @@ namespace GalaxyCoop.Native
         {
             SaveGame.Header header;
             byte required=Required(SaveLoader.LoadHeader(file,out header).dlcIds);
-            if(header.buildVersion!=WorldProtocol.Build || OpeningProtocol.Shared(required,common)!=required)
+            if(header.buildVersion<=0 || OpeningProtocol.Shared(required,common)!=required)
                 throw new InvalidDataException("开局检查点与双方共有 DLC 或版本不符，已停止读档");
         }
         internal static byte Required(List<string> list)
