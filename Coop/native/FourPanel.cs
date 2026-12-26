@@ -147,7 +147,7 @@ namespace GalaxyCoop.Native
                 Text(new Rect(21,100,496,50),status,light,16);
                 CheckPanel();ExportButton();
                 if(Hit(new Rect(18,393,506,41),"离开房间，继续本地游戏",tile,light)){
-                    NativeMod.StopFourRetry();CloseFour();
+                    PlayOffline();
                 }
                 return;
             }
@@ -182,8 +182,8 @@ namespace GalaxyCoop.Native
                     if(!active && (NativeMod.FourRetrying || working) && offered==CSteamID.Nil){
                         Band(100,"正在恢复原房间","本地游戏继续");
                         Text(new Rect(24,159,490,88),working?status:"正在等待下一次连接。恢复后自动核对本地进度，离开房间后停止重试。",light,15);
-                        if(Hit(new Rect(16,385,510,38),"离开房间，停止重试",tile,light)){
-                            NativeMod.StopFourRetry();if(working)ResetRoom("已离开房间",SteamReady());else CloseFour();
+                        if(Hit(new Rect(16,385,510,38),"离线游玩，停止自动连接",tile,light)){
+                            PlayOffline();
                         }
                     }else if(!active && !working && !HasLobby){
                         if(offered!=CSteamID.Nil){
@@ -191,10 +191,10 @@ namespace GalaxyCoop.Native
                             if(Hit(new Rect(276,97,148,37),"接受邀请",mint,ink)){Join(offered);return;}
                             if(Hit(new Rect(430,97,90,37),"忽略",tile,light))offered=CSteamID.Nil;
                         }else Band(100,"恢复上次连接","存档 "+m.FourId.Substring(0,12));
-                        Caption(new Rect(22,141,496,39),host?"使用已有连接，请在「存档」页一键重连。":"存档页可一键重连。星球和火箭归属由房主改派。");
+                        Caption(new Rect(22,141,496,39),NativeMod.OfflineChosen?"离线游玩中，点击一键重连恢复自动连接":host?"使用已有连接，请在「存档」页一键重连。":"存档页可一键重连。星球和火箭归属由房主改派。");
                         NicknameRow(189);
                         if(host){
-                            Band(244,"重新建房","重建后请重新邀请好友");
+                            Band(244,"重新建房","Steam 好友可自动重连");
                             if(Hit(new Rect(17,288,252,40),"创建 Steam 房间",tile,light)){createFour=true;Create();if(!working)createFour=false;}
                             if(Hit(new Rect(274,288,252,40),"创建 TCP 房间",tile,light)){NativeMod.BeginFour(true);fourError="";}
                             Text(new Rect(26,346,486,62),"请先建房或重连，等待房主及交接双方在线并暂停。",muted,14);
@@ -257,8 +257,8 @@ namespace GalaxyCoop.Native
                                 if(Hit(new Rect(16,385,173,38),"返回原房间",mint,ink)){NativeMod.RetryFour(this);return;}
                             }else if(m.FourHomes.Length>2 && Hit(new Rect(16,385,173,38),"转为好友直连",tile,light)){NativeMod.SwitchDirect(this);return;}
                         }
-                        if(Hit(new Rect(197,385,329,38),host?"关闭房间，继续本地游戏":"离开房间，继续本地游戏",tile,light)){
-                            NativeMod.StopFourRetry();CloseFour();
+                        if(Hit(new Rect(197,385,329,38),host?"关闭房间，离线游玩":"离开房间，离线游玩",tile,light)){
+                            PlayOffline();
                         }
                     }else Text(new Rect(24,165,494,62),status,light,16,TextAnchor.MiddleCenter);
                 }catch(Exception e){fourError=e.GetBaseException().Message;NativeMod.SafetyAlert(fourError);}

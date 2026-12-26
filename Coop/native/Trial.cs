@@ -39,7 +39,7 @@ namespace GalaxyCoop.Native
         private static ulong TrialProfile(string release)
         {
             // Identical baseline frames. Optional observer support is advertised in resume replies only.
-            if(release=="0.3.47" || release=="0.3.48" || release=="0.3.49" || release=="0.3.50" || release=="0.3.51")release="0.3.46";
+            if(release=="0.3.47" || release=="0.3.48" || release=="0.3.49" || release=="0.3.50" || release=="0.3.51" || release=="0.3.52" || release=="0.3.53")release="0.3.46";
             string identity=release+"|"+typeof(Game).Assembly.ManifestModule.ModuleVersionId+"|NativeStarts-1|EXPANSION1";
             using(var sha=SHA256.Create())return BitConverter.ToUInt64(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(identity)),0);
         }

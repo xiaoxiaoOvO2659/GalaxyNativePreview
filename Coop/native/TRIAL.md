@@ -1,4 +1,18 @@
-# Galaxy Together · 0.3.51
+# Galaxy Together · 0.3.53
+
+## V0.3.53 读档自动连接 / Auto-connect on load
+
+- 载入有本机配对记录的多人档，核对席位后约 3 秒自动沿用上次的 Steam 或 TCP 连接。房主自动开房，副机自动查找。新电脑、从未配对或记录不可用时先手动建立一次连接。
+- 连接期间或在房间中选择「离线游玩」，当前电脑会记住这局游戏中该席位的选择。正常退出游戏不会关闭自动连接。在「存档」点击「一键重连」即可恢复。主动离线不会删除重连记录。
+- After loading a paired save, the host reopens the room and guests reconnect over the last Steam or TCP connection after about three seconds. Pair manually once on new machines or if no valid local record exists.
+- Choose Play offline to stop automatic connections for this save and seat on this PC. Quitting normally keeps auto-connect enabled. Select Reconnect in Saves to turn it back on.
+
+## V0.3.52 一键重连 / Steam reconnect
+
+- 双方更新后，各自载入同一局的席位档，打开「存档」点击「一键重连」。房主重建的续玩房间会允许 Steam 好友加入，好友无需重发房号或邀请。首次共同开局仍按原流程。建议房主先点。
+- 沿用已有重连记录。旧档首次按存档标识查找，成功配对后在本地记录房主。好友状态不可用时尝试原房间，仍可手动邀请或使用房号。多个匹配房间请接受指定邀请。未保存过重连记录的席位需要首次配对。
+- Both players should update, load their own save for the same game and choose Reconnect on the Saves tab. Start with the host. Recreated Steam rooms allow friends to join. Initial setup is unchanged.
+- Existing reconnect records work without conversion. The client looks up the save among Steam friends, checks the lobby and remembers the host locally on pairing. If discovery is unavailable it tries the saved room. Use an invitation for ambiguous matches or if there is no reconnect record.
 
 ## V0.3.51 氧气、食物与复制人通知 / Oxygen, food and duplicant alerts
 

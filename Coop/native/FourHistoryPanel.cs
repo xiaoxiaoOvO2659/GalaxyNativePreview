@@ -159,8 +159,12 @@ namespace GalaxyCoop.Native {
             if(NativeMod.FourHost){
                 if(Hit(new Rect(16,152,249,35),NativeMod.AskingGroup?"取消共同存档":"共同存档",tile,mint))NativeMod.FourGroup(true);
                 if(Hit(new Rect(274,152,252,35),"共同回档",tile,mint))NativeMod.FourGroup(false);
+            }else if(!NativeMod.FourActive && (working || HasLobby)){
+                if(Hit(new Rect(16,152,510,36),"离线游玩，停止自动连接",tile,light)){PlayOffline();return;}
             }else if((!NativeMod.FourActive || NativeMod.PeerMode) && !working && !HasLobby){
-                if(Hit(new Rect(16,152,510,36),NativeMod.RetryCaption,mint,ink)){
+                bool canStop=NativeMod.FourRetrying;
+                if(canStop && Hit(new Rect(275,152,250,36),"离线游玩",tile,light)){PlayOffline();return;}
+                if(Hit(new Rect(16,152,canStop?249:510,36),"一键重连",mint,ink)){
                     try{fourError="";NativeMod.RetryFour(this);if(working || HasLobby){fourLink=true;fourHistoryPage=false;}}
                     catch(Exception ex){historyError=ex.GetBaseException().Message;NativeMod.SafetyAlert(historyError);}
                     return;

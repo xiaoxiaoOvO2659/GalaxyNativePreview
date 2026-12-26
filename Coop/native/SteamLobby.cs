@@ -106,6 +106,7 @@ namespace GalaxyCoop.Native
                 if (!started) Initialize();
                 else if (wasOffline) SetStatus("Steam 已恢复，可重新建房或接受邀请");
                 wasOffline = false;
+                DiscoveryTick();
                 if (working && Time.realtimeSinceStartup >= operationDeadline){
                     NativeMod.RetrySteamFailure();
                     ResetRoom("Steam 建房或加入超时，可重新尝试", true);
@@ -124,6 +125,7 @@ namespace GalaxyCoop.Native
 
                 if(directScope==0 && IsHost && advertised!=(steamFour?FourVersion:RoomVersion)){
                     if(!SteamMatchmaking.SetLobbyData(lobby,LobbyKey,steamFour?FourVersion:RoomVersion)){
+                        if(steamFour)NativeMod.LostSteam();
                         ResetRoom("续玩房间版本发布失败，请重新建房",true);return;
                     }
                     advertised=steamFour?FourVersion:RoomVersion;
@@ -253,6 +255,7 @@ namespace GalaxyCoop.Native
             if(steamFour)try{NativeMod.BeginFour(false);}catch(Exception ex){ResetRoom(ex.Message,true);return;}
             if (!SteamMatchmaking.SetLobbyData(lobby, LobbyKey, steamFour?FourVersion:RoomVersion))
             {
+                NativeMod.RetrySteamFailure();
                 ResetRoom("Steam could not publish room metadata", true);
                 return;
             }
@@ -301,12 +304,14 @@ namespace GalaxyCoop.Native
             if (ioFailed || result.m_EChatRoomEnterResponse != (uint)EChatRoomEnterResponse.k_EChatRoomEnterResponseSuccess)
             {
                 NativeMod.RetrySteamFailure();
+                ForgetDiscovery();
                 SetStatus("Steam 房间不可用（"+result.m_EChatRoomEnterResponse+"），请核对最新房号和好友加入权限，或请房主重新邀请。");
                 return;
             }
             lobby = entered;
             owner = SteamMatchmaking.GetLobbyOwner(lobby);
             steamFour=SteamMatchmaking.GetLobbyData(lobby,LobbyKey)==FourVersion && (Game.Instance==null || NativeMod.FourSave) && !NativeMod.PairConfigured;
+            if(!CheckDiscovery()){NativeMod.RetrySteamFailure();ResetRoom("房主或存档不匹配，正在重新查找",true);return;}
             if (!expected || owner == CSteamID.Nil || owner == local ||
                 SteamMatchmaking.GetLobbyData(lobby, LobbyKey) != (steamFour?FourVersion:RoomVersion))
             {
@@ -558,6 +563,7 @@ namespace GalaxyCoop.Native
         {
             // Invalidate the old room even when Steam is no longer reachable.
             ulong old = LobbyId;
+            ForgetDiscovery();
             TraceNet("leave");ResetCheck();
             if(steamFour){
                 foreach(var p in fourPeers)if(contactSteam && p!=CSteamID.Nil){
