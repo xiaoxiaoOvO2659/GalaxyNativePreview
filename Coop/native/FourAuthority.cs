@@ -16,7 +16,7 @@ namespace GalaxyCoop.Native {
         internal readonly int[] Votes=new int[4];
         internal byte[] Data,Hash;
         internal readonly Dictionary<string,byte[]> Stored=new Dictionary<string,byte[]>();
-        internal bool Modified,Finished,Started;
+        internal bool Modified,Finished,Started,Cancel,Warned;
         internal float Last,CloseAfter,Retired;
         internal byte[] SourceOffer,TargetOffer;
         internal string File;
@@ -73,7 +73,7 @@ namespace GalaxyCoop.Native {
         }
         internal void ForgetVisual(int world){
             if(showingWorld==world)ClearDisplay();
-            displays.Remove(world);parked.Remove(world);
+            displays.Remove(world);siteViews.Remove(world);parked.Remove(world);
             if(captureIndex!=null){captureIndex.Dispose();captureIndex=null;}
             bases.Clear();cacheBytes=0;
         }
@@ -145,6 +145,32 @@ namespace GalaxyCoop.Native {
     }
     private sealed partial class FourSession {
         private Assignment change;
+        private readonly HashSet<Guid> abandoned=new HashSet<Guid>();
+        private Assignment retryAssignment;
+        private const string Aborted="改派或共同保存已取消，原归属不变。请暂停后重试";
+        internal bool RetryAssignment(string reason){
+            var a=retryAssignment;
+            if(reason!=Aborted || me!=0 || a==null || a.Before!=Epoch)return false;
+            RequestAssignment(a.From,a.To,a.World,a.Ship);return true;
+        }
+        private void AbortPrepared(Assignment a){
+            if(a!=change || a.Phase!=1 || a.Modified || a.Local>1 || a.Before!=Epoch)
+                throw new IOException("改派未确认");
+            if(a.Local==1 && a.World!=-2)Atomic(Guard,"A",Branch,Epoch.ToString("N"));
+            var p=Participant(a);if(p!=null)p.CloseAssignment(false);
+            if(me==0){abandoned.Add(a.Id);if(a.World>=-2)retryAssignment=a;}
+            if(a.World>=-1)LogBook.Note(a.Id,a.From,a.To,a.World<0?"火箭改派":"星球改派","改派中止");
+            change=null;askAt=0;next=0;
+            Debug.LogWarning("[Galaxy Four] aborted preparation "+a.Id);
+            SafetyAlert(Aborted);
+        }
+        private void PrepareGuest(Assignment a){
+            try{StartAssignment(a);}
+            catch(IOException e){
+                if(a.Before!=Epoch || a.Id==Guid.Empty || me==0 || change!=null || a.From<0 || a.From>=Size || a.To<0 || a.To>=Size)throw;
+                change=a;a.Cancel=true;SafetyAlert(e.Message);
+            }
+        }
         private Guid Epoch {get{return string.IsNullOrEmpty(Mark.Authority)?Guid.Empty:Guid.Parse(Mark.Authority);}}
         internal bool Frozen {get{return blocked || waitingMatch || recovering || restoring;}}
         internal bool InChange {get{return change!=null;}}
@@ -227,7 +253,7 @@ namespace GalaxyCoop.Native {
             for(int i=1;i<Size;i++)if((world>=-1?i==source || i==dest:world!=-2 || Online(i)) && (!Online(i) || !assignReady[i] || Time.realtimeSinceStartup-links[i].Contact>5))
                 throw new IOException("等待 "+Player(i)+" 暂停并完成订阅和交割，请稍后再试");
             var a=new Assignment{Id=Guid.NewGuid(),Before=Epoch,World=world,Ship=ship,From=source,To=dest,Phase=1};
-            StartAssignment(a);
+            StartAssignment(a);retryAssignment=null;ClearNotice(Aborted);
         }
         private PairRoom Participant(Assignment a){return a.World<=-2?null:me==a.From?lanes[a.To]:me==a.To?lanes[a.From]:null;}
         private void StartAssignment(Assignment a){
@@ -244,10 +270,11 @@ namespace GalaxyCoop.Native {
             if(p!=null && me==a.To)a.TargetOffer=p.AssignmentOffer(a.Id);
             if(p!=null)p.BeginAssignment(a,me==a.From);
             if(a.World==-2){askAt=0;NotifySave("正在共同存档，请保持暂停…",8);}
+            if(a.World>=-1)LogBook.Note(a.Id,a.From,a.To,a.World<0?"火箭改派":"星球改派","准备改派");
             change=a;a.Last=Time.realtimeSinceStartup;Debug.Log("[Galaxy Four] prepared assignment "+a.Id);
         }
         private void WriteChange(BinaryWriter w){
-            var a=change;w.Write(a.Id.ToByteArray());w.Write(a.Local);
+            var a=change;w.Write(a.Id.ToByteArray());if(a.Cancel && a.Phase==1){w.Write(-1);return;}w.Write(a.Local);
             WriteOffer(w,me==a.From?a.SourceOffer:me==a.To?a.TargetOffer:null);
             bool sending=me==a.From && a.Local==2 && a.Sent<a.Data.Length;
             w.Write(sending);if(sending)a.Emit(w);
@@ -286,7 +313,7 @@ namespace GalaxyCoop.Native {
         private void ReadOrder(BinaryReader r){
             var a=new Assignment{Id=new Guid(r.ReadBytes(16)),Before=new Guid(r.ReadBytes(16)),Ship=new Guid(r.ReadBytes(16)),
                 World=r.ReadInt32(),From=r.ReadInt32(),To=r.ReadInt32(),Phase=r.ReadInt32()};
-            if(change==null && a.Phase==1)StartAssignment(a);
+            if(change==null && a.Phase==1)PrepareGuest(a);
             var current=change;
             if(current==null || current.Id!=a.Id || current.Before!=a.Before || current.Ship!=a.Ship || current.From!=a.From ||
                 current.To!=a.To || current.World!=a.World || a.Phase<current.Phase || a.Phase>5)throw new IOException("改派指令不匹配");
@@ -352,11 +379,22 @@ namespace GalaxyCoop.Native {
         }
         private void TickChange(){
             var a=change;
-            if(!SpeedControlScreen.Instance.IsPaused || Time.realtimeSinceStartup-a.Last>100)
-                throw new IOException("改派超时或暂停解除。请参与者核对本次改派前存档");
+            bool timeout=Time.realtimeSinceStartup-a.Last>100;
+            if(a.Phase==1 && (a.Cancel || timeout || !SpeedControlScreen.Instance.IsPaused)){
+                if(me==0)AbortPrepared(a);else a.Cancel=true;
+                return;
+            }
+            if(a.Phase>1 && (timeout || !SpeedControlScreen.Instance.IsPaused)){
+                if(!a.Warned){a.Warned=true;SafetyAlert("改派已进入写入阶段，请保持暂停，等待参与者完成保存");}
+                if(!SpeedControlScreen.Instance.IsPaused)return;
+                a.Last=Time.realtimeSinceStartup;
+            }
             if(a.Local==0 && Codec.FourStaged)return;
             if(a.Local==0 && (!(a.World>=-1?AssignmentReady(a):a.World==-2?SnapshotReady():CanRotate) || !CanWriteGroup() || activeSave!=null ||
-                (a.World==-2 && !QuietLanes(true,true))))throw new IOException("共同保存期间交割状态变化，请等待后重试");
+                (a.World==-2 && !QuietLanes(true,true)))){
+                if(me==0)AbortPrepared(a);else a.Cancel=true;
+                return;
+            }
             if(a.Local==0){
                 var pre=Checkpoint((a.World==-2?"Group-":"BeforeAssignment-")+a.Id.ToString("N").Substring(0,8));
                 Archive(a.Id,a.World==-2?"共同存档":a.World< -2?"增员前":a.World>=0?"星球改派前":"火箭改派前",pre);
@@ -410,6 +448,7 @@ namespace GalaxyCoop.Native {
             if(a.World< -2){ReleaseEnroll(a);return;}
             Atomic(Guard,"A",Branch,Epoch.ToString("N"));TrimGroups();
             if(a.SourceOffer!=null && Participant(a)!=null)Participant(a).ShowCredit();
+            LogBook.Note(a.Id,a.From,a.To,a.World<0?"火箭改派":"星球改派","改派已保存");
             a.Finished=true;
             change=null;linkSaved=false;Mark.FourSeen=new string[4];Refresh();next=0;
             string message=LocaleGT.T("改派已保存，正在刷新订阅")+" "+Path.GetFileName(a.File);

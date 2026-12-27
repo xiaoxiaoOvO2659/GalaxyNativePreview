@@ -8,6 +8,43 @@ using UnityEngine;
 
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
+    // The native save animation may still own the only write callback when
+    // the player presses Load. Let the current scene finish its writes first.
+    [HarmonyPatch(typeof(LoadScreen),"DoLoad",new Type[]{typeof(string)})]
+    private static class LoadAfterWrite {
+        private static FourSession waiting;
+        private static bool Busy {get{return activeSave!=null || delayedSaves.Count!=0 || committing!=null || finishingScene!=null;}}
+        [HarmonyPriority(Priority.First)]
+        private static bool Prefix(string __0){
+            if(four==null || Game.Instance==null || ClosingRoom || loadingFour || historyLoad349 || string.IsNullOrEmpty(__0))return true;
+            if(waiting==four)return false;
+            if(!Busy)return true;
+            waiting=four;
+            Debug.Log("[GT Reload] waiting for native save");
+            Game.Instance.StartCoroutine(WaitForWrite(four,__0));
+            return false;
+        }
+        private static System.Collections.IEnumerator WaitForWrite(FourSession owner,string path){
+            float start=Time.realtimeSinceStartup;
+            while(four==owner && !ClosingRoom && Busy && Time.realtimeSinceStartup-start<60f)
+                yield return null;
+            if(waiting!=owner)yield break;
+            waiting=null;
+            if(four!=owner || ClosingRoom)yield break;
+            if(Busy){
+                LoadingOverlay.Clear();
+                Show("保存仍在进行，已保留当前游戏。请等保存完成后再加载。");
+                yield break;
+            }
+            try{LoadScreen.DoLoad(path);}
+            catch(Exception e){
+                LoadingOverlay.Clear();
+                Debug.LogWarning("[GT Reload] "+e);
+                Show("读档失败 · "+e.GetBaseException().Message);
+            }
+        }
+        internal static void Clear(){waiting=null;}
+    }
     // Explicit history loads always win over automatic recovery.
     private static bool historyLoad349;
     [HarmonyPatch(typeof(LoadScreen),"DoLoad",new Type[]{typeof(string)})]

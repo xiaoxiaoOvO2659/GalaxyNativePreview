@@ -133,6 +133,23 @@ namespace GalaxyCoop.Native
                 button.onClick.AddListener(delegate{h.Folded=!h.Folded;sorted=-1;});
                 return h;
             }
+            private static string GroupStatus(SubscribedPlanet m,int seat){
+                bool self=seat==m.FourSeat;
+                if(!self && !FourOnline(seat))return "离线";
+                var ids=Published(m,seat);
+                if(ids.Length==0)return "暂无所属星球";
+                if(self)return "我在经营";
+                int enabled=0,received=0;
+                foreach(int id in ids){
+                    var rule=Preferences==null?null:Preferences.Rule(id);
+                    if(rule!=null && rule.Mask==0 && rule.Hz==0)continue;
+                    enabled++;
+                    if(four!=null && four.Age(id)>=0)received++;
+                }
+                if(enabled==0)return "暂停订阅";
+                if(received==0)return "等待订阅";
+                return received==ids.Length?"已订阅":"部分订阅";
+            }
             private void LateUpdate()
             {
                 if(listFailed || WorldSelector.Instance==null || !GameReady(Game.Instance))return;
@@ -155,7 +172,7 @@ namespace GalaxyCoop.Native
                     for(int i=0;i<headings.Length;i++){
                         string name=i==2?LocaleGT.T("未占领星球"):i==0?"房主":"好友";
                         if(ValidFour(mark)){
-                            name=i==mark.FourHomes.Length?LocaleGT.T("未占领星球"):SeatLabel(mark,i,10)+(i==0?"  "+LocaleGT.T("房主"):"")+(i==mark.FourSeat?LocaleGT.T("（我）"):"");
+                            name=i==mark.FourHomes.Length?LocaleGT.T("未占领星球"):SeatLabel(mark,i,9)+(i==0?"  "+LocaleGT.T("房主"):"")+(i==mark.FourSeat?LocaleGT.T("（我）"):"")+" · "+LocaleGT.T(GroupStatus(mark,i));
                         }else if(i!=2){
                             var lobby=SteamLobby.Instance;
                             var user=lobby==null?null:lobby.ListName(i==0);

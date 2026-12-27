@@ -137,7 +137,9 @@ namespace GalaxyCoop.Native {
                     ReadFrame(r,p,i);
                 }
                 if(r.BaseStream.Position!=data.Length)throw new InvalidDataException("好友消息尾部异常");
-                h.Received=serial;return true;
+                h.Received=serial;
+                if(direct)Group.DirectResponse(Time.realtimeSinceStartup);
+                return true;
             }
         }
         private byte[] HostedAnswer(int i,byte[] data){
@@ -161,6 +163,7 @@ namespace GalaxyCoop.Native {
             for(int i=1;i<Size;i++){
                 if(!CanRoute(i))continue;
                 var h=routes[i];var c=cards[i];
+                try{
                 if(h.Card!=c){h.Close();h.Card=c;h.Next=0;h.LastGood=-100;}
                 if(c==null)continue;
                 if(i>me){
@@ -190,6 +193,11 @@ namespace GalaxyCoop.Native {
                 }else{
                     int port=PeerPort(i,me);
                     h.Flight=Task.Run(()=>Wire.Exchange(c.Address,port,c.Secret,packet,4000));
+                }
+                }catch(Exception fault){
+                    if(!PairRoom.ViewFault(fault) || (committing!=null && committing==lanes[i]))throw;
+                    h.Close();h.LastGood=-100;h.Next=now+4;
+                    PairRoom.ViewWarning("direct P"+(i+1),fault);
                 }
             }
         }

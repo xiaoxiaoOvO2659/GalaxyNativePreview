@@ -9,6 +9,13 @@ using UnityEngine;
 namespace GalaxyCoop.Native {
  // Register before entering a colony. IDs and revisions are carried by the existing schema.
  public static class GalaxyContent {
+    // Register a standalone animated POI prefab on both ends before loading a world.
+    private static readonly HashSet<string> siteViews=new HashSet<string>(StringComparer.Ordinal);
+    public static void RegisterSiteView(string prefabId){
+        if(string.IsNullOrWhiteSpace(prefabId))throw new ArgumentException("prefabId");
+        lock(siteViews)siteViews.Add(prefabId);
+    }
+    internal static bool HasSiteView(string tag){lock(siteViews)return siteViews.Contains(tag);}
     internal sealed class Handler {
         internal string Contract;
         internal Func<MonoBehaviour,string> Capture;

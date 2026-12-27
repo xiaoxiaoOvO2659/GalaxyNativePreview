@@ -24,7 +24,7 @@ namespace GalaxyCoop.Native
         internal static bool ViewingPeer {get{return InColony && InspectingSubscription();}}
         internal static string HudMessage {
             get{return InColony && (Time.realtimeSinceStartup<messageUntil || HasRetry || SaveLocked() ||
-                (pair==null && !string.IsNullOrEmpty(status)))?status:null;}
+                (pair==null && four==null && !string.IsNullOrEmpty(status)))?status:null;}
         }
         private static bool applying;
         private static bool mirrorScene;
@@ -234,7 +234,7 @@ namespace GalaxyCoop.Native
         [HarmonyPatch(typeof(Game), "OnCleanUp")]
         private static class GameCleanup
         {
-            private static void Prefix()
+            internal static void Prefix()
             {
                 CleanupFour();
                 StopPair(null);

@@ -182,6 +182,7 @@ namespace GalaxyCoop.Native {
                 }
             }
             if(warpFrom<0)return;
+            if(Disputed(warpFrom) || Disputed(warpTo)){Gate(sender,false);Gate(receiver,false);probe=0;return;}
             var lane=Lane(warpTo);
             if(SeatOf(Mark,warpTo)==me)return;
             Gate(sender,Studied(sender) && lane!=null && lane.OnlineWarp(2));
@@ -216,7 +217,7 @@ namespace GalaxyCoop.Native {
         internal WarpConduitSender Sender {get{return sender;}}
         internal WarpConduitReceiver Receiver {get{return receiver;}}
         internal int PortStatus(int peer){
-            if(warpFrom<0 || SeatOf(Mark,warpTo)!=peer || Frozen || ChangingOwner)return 0;
+            if(warpFrom<0 || Disputed(warpFrom) || Disputed(warpTo) || SeatOf(Mark,warpTo)!=peer || Frozen || ChangingOwner)return 0;
             int flags=Studied(sender)?1:0;
             if(Studied(receiver)){
                 flags|=2;
@@ -255,13 +256,25 @@ namespace GalaxyCoop.Native {
         private static bool IsPipe(byte[] b){return b!=null && b.Length>=12 && BitConverter.ToInt32(b,8)==PipeCode;}
         private static bool IsPassage(byte[] b){return b!=null && b.Length>=12 && BitConverter.ToInt32(b,8)==PortalCode;}
         internal bool OnlineWarp(int flag){
-            return fourLane && TradeReady && !four.Frozen && peerWorld>=0 && peerWorld==four.WarpTo &&
+            return fourLane && TradeReady && !four.Frozen && !four.Disputed(four.WarpFrom) && !four.Disputed(four.WarpTo) && peerWorld>=0 && peerWorld==four.WarpTo &&
                 Time.realtimeSinceStartup-lastContact<3 && (peerPorts&flag)!=0;
         }
         internal bool CanWarp(){return OnlineWarp(4) && IdleLane() && !SpeedControlScreen.Instance.IsPaused;}
+        private bool invalidPortNotice;
         private void ReadPorts(BinaryReader reader){
             peerWorld=reader.ReadInt32();peerPorts=reader.ReadByte();
-            if(peerPorts>63 || peerPorts!=0 && !PeerDestination(peerWorld))throw new IOException("传送器归属不匹配");
+            // Availability is refreshed every frame. An old endpoint must not
+            // quarantine an unrelated delivery or acknowledge a transfer.
+            if(peerPorts<=63 && (peerPorts==0 || peerWorld>=0 && PeerDestination(peerWorld))){
+                if(peerPorts!=0)invalidPortNotice=false;
+                return;
+            }
+            peerWorld=-1;peerPorts=0;
+            if(!invalidPortNotice){
+                invalidPortNotice=true;
+                Debug.LogWarning("[Galaxy Warp] ignoring stale port advertisement");
+                Show("传送器归属暂未确认，仅暂停该路线，正在自动核对");
+            }
         }
         private void CheckWarpRoute(RouteIds route,bool inbound){
             if(!fourLane || !replica.FourHomes.Contains(route.From) && !replica.FourOwners.ContainsKey(route.From) ||

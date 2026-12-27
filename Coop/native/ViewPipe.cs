@@ -9,6 +9,9 @@ namespace GalaxyCoop.Native {
     private sealed partial class FourSession {
         private sealed partial class Pipe {
             internal int Ask,Requested,Known;
+            internal bool Audit;
+            internal System.Collections.Generic.Dictionary<int,RegionView> Regions;
+            internal readonly System.Collections.Generic.HashSet<int> ChangedSince=new System.Collections.Generic.HashSet<int>();
             internal readonly System.Collections.Generic.HashSet<int> MissingBaseline=new System.Collections.Generic.HashSet<int>();
             internal bool Dirty=true,RetryFirstPlan,ForceFull;
             internal int RequestedBasis;
@@ -18,7 +21,7 @@ namespace GalaxyCoop.Native {
             internal int BackgroundCursor,ActiveBurst;
             internal Task<SnapshotCodec.Frame> Packing;
         }
-        internal long ViewRx,ViewTx,ViewPackets,SharedCaptures,RawPublished,PackedPublished;
+        internal long ViewRx,ViewTx,ViewPackets,SharedCaptures,SharedPacks,RawPublished,PackedPublished;
         internal float Rate,LastCost,LastView=-1;
         private long rateStart;
         private float rateAt;
@@ -56,9 +59,11 @@ namespace GalaxyCoop.Native {
                 if(chosen<0 && ids.Contains(focus) && Due(focus,false,false)!=0)chosen=focus;
                 p.ActiveBurst=chosen==focus?Math.Min(2,p.ActiveBurst+1):0;
             }
+            p.Audit=p.ForceFull || p.Ask%12==0;
             p.Dirty=false;
             foreach(int id in ids){
                 if(batch && id!=chosen){if(Due(id,false,false)!=0)p.Dirty=true;continue;}
+                if(Timer(id).Manual)p.Audit=true;
                 int mask=Due(id,p.Ask==0,true);
                 if(mask!=0)plan.Layers.Add(id,mask);
             }
@@ -109,13 +114,24 @@ namespace GalaxyCoop.Native {
                 float start=Time.realtimeSinceStartup;
                 try{
                     int prefix;
+                    // A manual/full request sharing this capture also requires a fresh object pass.
+                    p.ToCapture.AuditObjects=links.Any(q=>q!=null && q.ToCapture!=null && q.Known==0 &&
+                        q.ToCapture.Layers.Count==p.ToCapture.Layers.Count && p.ToCapture.Layers.All(x=>q.ToCapture.For(x.Key)==x.Value));
                     var raw=Codec.CaptureFour(p.ToCapture,out prefix);
                     var plan=p.ToCapture;
+                    // These tasks and their immutable output are shared only inside this capture.
+                    // Each recipient still owns its own send offset, version and confirmation.
+                    Pipe packed=null;
                     for(int j=0;j<Size;j++){
                         var q=links[j];
                         if(j==me || q.ToCapture==null || q.Packing!=null || !Online(j) || start<q.PackAfter ||
                             q.ToCapture.Layers.Count!=plan.Layers.Count || plan.Layers.Any(x=>q.ToCapture.For(x.Key)!=x.Value))continue;
-                        q.Packing=PlanetDelta.Pack(raw.Array,raw.Count,prefix,q.Known==0?null:q.Previous,q.Known);
+                        if(packed!=null && packed.Known==q.Known && (q.Known==0 || ReferenceEquals(packed.Previous,q.Previous))){
+                            q.Packing=packed.Packing;SharedPacks++;
+                        }else{
+                            q.Packing=PlanetDelta.Pack(raw.Array,raw.Count,prefix,q.Known==0?null:q.Previous,q.Known);
+                            if(packed==null)packed=q;
+                        }
                         q.PackingPlan=q.ToCapture;q.ToCapture=null;
                         if(j!=i)SharedCaptures++;
                     }
@@ -154,6 +170,9 @@ namespace GalaxyCoop.Native {
                 p.MissingBaseline.Remove(entry.Key);
                 Timer(entry.Key).Last=LastView;delayedViews.Remove(entry.Key);
             }
+            p.ChangedSince.Clear();
+            foreach(var id in rejectedViews)p.ChangedSince.Add(id);
+            p.Regions=null;
             p.Delivered=p.Ask;
             confirmed[i]=true;ViewPackets++;p.Awaiting=null;
             if(Codec.RefreshedHistory){

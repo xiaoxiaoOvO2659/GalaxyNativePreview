@@ -171,11 +171,12 @@ namespace GalaxyCoop.Native {
                 }
             }else Caption(new Rect(21,152,500,36),"在线玩家暂停后，由房主发起共同保存或恢复。");
             if(safeList==null){safeList=NativeMod.BrowseLocal(false);storeInfo=NativeMod.StorageSummary();historyIndex=historyFilter=0;PageHistory();}
-            if(Hit(new Rect(16,106,202,35),"备份我的进度",mint,tile)){
+            if(Hit(new Rect(16,106,147,35),"备份我的进度",mint,tile)){
                 safeList=NativeMod.BrowseLocal(true);storeInfo=NativeMod.StorageSummary();historyError=null;historyIndex=0;PageHistory();
             }
-            if(Hit(new Rect(227,106,150,35),CopyText("复制路径"),tile,light))CopyValue(NativeMod.HistoryLocation,"复制路径");
-            if(Hit(new Rect(386,106,140,35),"刷新",tile,light)){safeList=NativeMod.BrowseLocal(false);storeInfo=NativeMod.StorageSummary();historyError=null;historyIndex=0;PageHistory();}
+            if(Hit(new Rect(170,106,130,35),"交割记录",tile,mint,14)){transferPage=true;transferDetail=null;transferIndex=0;return;}
+            if(Hit(new Rect(307,106,120,35),CopyText("复制路径"),tile,light))CopyValue(NativeMod.HistoryLocation,"复制路径");
+            if(Hit(new Rect(434,106,92,35),"刷新",tile,light)){safeList=NativeMod.BrowseLocal(false);storeInfo=NativeMod.StorageSummary();historyError=null;historyIndex=0;PageHistory();}
             if(shownFiles==null)PageHistory();
             if(Hit(new Rect(16,193,142,30),filters[historyFilter],tile,mint,14)){
                 historyIndex=0;historyFilter=(historyFilter+1)%filters.Length;historyError=null;PageHistory();

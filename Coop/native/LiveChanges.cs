@@ -174,6 +174,7 @@ namespace GalaxyCoop.Native {
             foreach(int c in finishedDigs)digs.Remove(c);
         }
         internal void DirtyCell(int cell,int layers){
+            if(Codec!=null && Grid.IsValidCell(cell))Codec.DirtyPublication(cell,layers);
             if(instance==Guid.Empty || damaged || change!=null || recovering || blocked)return;
             int id=Grid.WorldIdx[cell];
             for(int i=0;i<Size;i++){
@@ -189,7 +190,7 @@ namespace GalaxyCoop.Native {
         }
         private void Follow(int i){
             var p=links[i];
-            int id=StreamWorld(i),mask=id<0?0:Views.Rule(id).StreamMask;
+            int id=StreamWorld(i),mask=id<0 || Disputed(id)?0:Views.Rule(id).StreamMask;
             // Keep the last detailed readings until the next scheduled or manual snapshot.
             if((mask&Detail)!=0 && Pressure(i)>0)mask&=~Detail;
             if(p.LocalView==id && p.LocalMask==mask)return;
@@ -278,8 +279,9 @@ namespace GalaxyCoop.Native {
                 var ev=p.Changes.Peek();
                 if(ev.Version>p.Delivered)continue;
                 p.Changes.Dequeue();
-                if(p.MissingBaseline.Contains(ev.World) || ev.Version<p.Delivered || !confirmed[i] || ev.World!=p.LocalView || ev.Generation!=p.Generation)continue;
+                if(Disputed(ev.World) || p.MissingBaseline.Contains(ev.World) || ev.Version<p.Delivered || !confirmed[i] || ev.World!=p.LocalView || ev.Generation!=p.Generation)continue;
                 try{
+                    p.ChangedSince.Add(ev.World);
                     ChangeCells+=Codec.BeginChanges(i,ev.World,ev.Layers,ev.Data);ChangeBatches++;
                     Timer(ev.World).Last=LastView=Time.realtimeSinceStartup;
                 }catch(Exception ex){

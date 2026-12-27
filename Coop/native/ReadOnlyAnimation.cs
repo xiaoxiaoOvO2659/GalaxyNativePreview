@@ -89,6 +89,95 @@ namespace GalaxyCoop.Native
                     if(Original!=null)Original.enabled=true;
                 }
             }
+            private const int SiteLayers=Structures|Networks|Goods;
+            private static bool IsViewSite(SceneEntry e){
+                return e.Kind=="spring" || e.Kind=="vent" || e.Kind=="facility" || e.Kind=="relic";
+            }
+            private static string SiteViewKind(GameObject prefab){
+                switch(KindOf(prefab)){
+                    case "spring":return "spring";
+                    case "vent":return "vent";
+                    case "locker":case "pedestal":case "pajamas":case "mail":case "minor":return "relic";
+                    case null:
+                        if(prefab.GetComponent<Pickupable>()!=null || prefab.GetComponent<MinionIdentity>()!=null ||
+                            LifeKind(prefab)!=null)return null;
+                        var b=prefab.GetComponent<BuildingComplete>();
+                        if(b!=null && Buildable(b.Def))return null;
+                        if(prefab.GetComponent<WarpPortal>()!=null || prefab.GetComponent<WarpConduitSender>()!=null ||
+                            prefab.GetComponent<WarpConduitReceiver>()!=null)return "facility";
+                        return GalaxyContent.HasSiteView(prefab.GetComponent<KPrefabID>().PrefabTag.Name)?"facility":null;
+                    default:return "facility";
+                }
+            }
+            private readonly Dictionary<int,List<SceneEntry>> siteViews=new Dictionary<int,List<SceneEntry>>();
+            private void CaptureSiteViews(WorldContainer world,List<SceneEntry> rows,int layers){
+                foreach(var obj in captureIndex.Sites){
+                    if(obj==null || !obj.activeInHierarchy)continue;
+                    try{
+                        int cell=Grid.PosToCell(obj);
+                        if(!InWorld(world,cell) || Grid.Visible[cell]==0)continue;
+                        var tag=obj.GetComponent<KPrefabID>().PrefabTag.Name;
+                        var kind=SiteViewKind(Prefab(tag));
+                        if(kind==null)continue;
+                        var row=new SceneEntry{Kind=kind,Cell=cell,Tag=tag};
+                        if((LayerOf(row)&layers)==0)continue;
+                        var pose=SampleDisplay(obj,kind,null,true);
+                        if(pose==null){
+                            var anim=obj.GetComponent<KBatchedAnimController>();
+                            if(anim==null)continue;
+                            var initial=new HashedString(string.IsNullOrEmpty(anim.initialAnim) ?
+                                (kind=="spring"?"inactive":"idle"):anim.initialAnim);
+                            pose=new DisplayPose{Clip=initial.HashValue};
+                        }
+                        var pos=obj.transform.position;
+                        row.X=pos.x;row.Y=pos.y;row.Pose=pose;
+                        rows.Add(row);
+                    }catch(Exception ex){if(!ViewFault(ex))throw;ViewWarning("site capture",ex);}
+                }
+            }
+            private void RememberSites(WorldContainer world,List<SceneEntry> rows,int layers){
+                List<SceneEntry> list;
+                if(!siteViews.TryGetValue(world.id,out list))siteViews[world.id]=list=new List<SceneEntry>();
+                list.RemoveAll(row=>(LayerOf(row)&layers)!=0);
+                foreach(var row in rows)if(IsViewSite(row))list.Add(row);
+                rows.RemoveAll(IsViewSite);
+                if(showingWorld==world.id)refreshDisplay=true;
+            }
+            private int shownSiteMask;
+            private void ShowSites(int id){
+                List<SceneEntry> list;
+                if(!siteViews.TryGetValue(id,out list) || list.Count==0)return;
+                var originals=new Dictionary<string,KBatchedAnimController>();
+                if(captureIndex==null)captureIndex=new CaptureIndex(SaveLoader.Instance.saveManager);
+                foreach(var obj in captureIndex.Sites){
+                    if(obj==null || !obj.activeInHierarchy)continue;
+                    int cell=Grid.PosToCell(obj);
+                    if(Grid.IsValidCell(cell) && Grid.WorldIdx[cell]==id)
+                        originals[cell+"/"+obj.GetComponent<KPrefabID>().PrefabTag.Name]=obj.GetComponent<KBatchedAnimController>();
+                }
+                var seen=new HashSet<string>();
+                foreach(var row in list){
+                    string key=row.Cell+"/"+row.Tag;
+                    if((shownSiteMask&LayerOf(row))==0 || Grid.Visible[row.Cell]==0 || !seen.Add(key))continue;
+                    GameObject view=null;
+                    try{
+                        var src=Prefab(row.Tag).GetComponent<KBatchedAnimController>();
+                        if(src==null)continue;
+                        view=new GameObject("Galaxy "+row.Kind+" "+row.Tag);
+                        view.layer=src.gameObject.layer;
+                        var pos=Grid.CellToPosCBC(row.Cell,src.sceneLayer);
+                        pos.x=row.X;pos.y=row.Y;view.transform.position=pos;
+                        if(DisplayController(view,src,row.Pose,false,false)==null)continue;
+                        KBatchedAnimController original;
+                        if(originals.TryGetValue(key,out original) && original!=null && original.enabled)original.enabled=false;
+                        else original=null;
+                        showing.Add(new Visual{Target=new DisplayTarget(),Anchor=view,Cell=row.Cell,View=view,Original=original});
+                        view=null;
+                    }catch(Exception ex){if(!ViewFault(ex))throw;ViewWarning("site display",ex);}
+                    finally{if(view!=null){view.SetActive(false);UnityEngine.Object.Destroy(view);}}
+                }
+            }
+
             private sealed class DisplayTarget
             {
                 internal GameObject Anchor;
@@ -184,7 +273,12 @@ namespace GalaxyCoop.Native
                 if(id<0)return;
                 if(staged!=null && destination!=null && destination.id==id)return;
                 List<DisplayTarget> targets;
-                if(!displays.TryGetValue(id,out targets))return;
+                if(!displays.TryGetValue(id,out targets)){
+                    if(!siteViews.ContainsKey(id))return;
+                    targets=new List<DisplayTarget>();
+                }
+                int siteMask=four==null || four.Views==null?SiteLayers:four.Views.Rule(id).Mask&SiteLayers;
+                if(shownSiteMask!=siteMask){shownSiteMask=siteMask;refreshDisplay=true;}
                 if(showingWorld==id && !refreshDisplay){
                     if(Time.unscaledTime<nextDisplay)return;
                     nextDisplay=Time.unscaledTime+0.25f;
@@ -207,6 +301,7 @@ namespace GalaxyCoop.Native
                     showing.Clear();
                 }
                 showingWorld=id;refreshDisplay=false;
+                ShowSites(id);
                 foreach(var target in targets){
                     try{ShowTarget(target,previous);}
                     catch(Exception e){Debug.LogWarning("[Galaxy Display] W"+id+" @"+target.Cell+" "+e.GetBaseException().Message);}

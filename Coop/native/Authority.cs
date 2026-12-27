@@ -308,7 +308,7 @@ namespace GalaxyCoop.Native
                         // or hide the renderer of a building about to become local.
                         if(move.World>=0){
                             if(showingWorld==move.World)ClearDisplay();
-                            displays.Remove(move.World);
+                            displays.Remove(move.World);siteViews.Remove(move.World);
                             parked.Remove(move.World);
                         }
                         move.Started=true;committing=this;

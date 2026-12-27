@@ -20,7 +20,7 @@ namespace GalaxyCoop.Native {
     internal static void RetryFour(SteamLobby ui){
         if(four==null)return;
         if(FourActive && !PeerMode)return;
-        if(PeerMode && !four.SafeSwitch)throw new IOException("请等待本地保存完成再返回原房间");
+        if(PeerMode && !four.SafeReturn)throw new IOException("请等待本地保存完成再返回原房间");
         four.SetOffline(false);
         four.CancelAuto();
         try{four.ConnectLast(ui);}
@@ -32,6 +32,10 @@ namespace GalaxyCoop.Native {
         try{four.ConnectLast(ui);}
         catch(InvalidDataException e){fourIssue=e.Message;four.CancelAuto();SafetyAlert(fourIssue);}
         catch(Exception e){fourIssue=e.Message;four.Later();}
+    }
+    internal static void ArmSteamReturn(){if(four!=null)four.steamRetry=true;}
+    internal static bool TryColdSteamPeers(SteamLobby ui){
+        return four!=null && four.steamRetry && !FourActive && four.AutoFriends(ui);
     }
     internal static void RetrySteamFailure(){
         if(four!=null && four.steamRetry){four.steamRetry=false;four.Later();}
@@ -47,6 +51,8 @@ namespace GalaxyCoop.Native {
             if(me==0 || ClosingRoom || damaged || change!=null || Frozen || recovering || waitingMatch ||
                 error is InvalidDataException || !(error is IOException || error is System.Net.Sockets.SocketException ||
                 error is TimeoutException || error is OperationCanceledException))return false;
+            if(coldTcp && AutoFriends(SteamLobby.Instance))return true;
+            if(!FourActive)return true;
             primaryFailures=Math.Min(10,primaryFailures+1);
             retryPrimaryAt=Time.realtimeSinceStartup+2*primaryFailures;
             if(sequence>1 || Online(0))priorPrimary=instance;
@@ -64,6 +70,13 @@ namespace GalaxyCoop.Native {
         }
         internal float retryAt;
         private int attempts;
+        internal string PreviousTcpCode(){
+            if(me<=0 || !File.Exists(LastPath))return null;
+            var v=File.ReadAllLines(LastPath);
+            if(v.Length!=4 || v[1]!="TCP" || !v[0].StartsWith(Identity+"|"+me+"|",StringComparison.Ordinal) ||
+                !ValidSeatCode(v[3]) || v[3][0]-'1'!=me)return null;
+            return v[3];
+        }
         private string LastPath {get{return Path.Combine(FreightRoot,"Reconnect","four-"+LocalId+".txt");}}
         private string LinkScope {get{return Identity+"|"+me+"|"+Branch+"|"+Epoch.ToString("N");}}
         internal bool manualOffline;
@@ -113,6 +126,7 @@ namespace GalaxyCoop.Native {
                 ulong user,roomId;
                 if(!ulong.TryParse(v[2],out user) || !ulong.TryParse(v[3],out roomId) || user==0 || roomId==0)
                     throw new InvalidDataException("无法读取本地重连记录，请手动配对");
+                if(attempts>0 && AutoFriends(ui))return;
                 steamRetry=true;
                 try{ui.ResumeSteam(me==0,user,roomId);}
                 catch{steamRetry=false;throw;}
@@ -127,6 +141,7 @@ namespace GalaxyCoop.Native {
             }else{
                 if(v.Length!=4)throw new InvalidDataException("请重新输入 TCP 地址和席位码");
                 JoinFour(v[2],v[3],null);
+                coldTcp=Size>=3 && !Observing;
             }
             Show(me==0?"已按原席位码恢复房间":"正在核对原房间和存档");
         }
@@ -167,6 +182,54 @@ namespace GalaxyCoop.Native {
     }
  }
  public sealed partial class SteamLobby {
+    // While the mesh is live, only act on a fresh lobby-data response for the
+    // paired owner's advertised room. Keep playing through stale presence.
+    private Callback<LobbyDataUpdate_t> hostRoomUpdate;
+    private ulong watchRoom;
+    private float watchNext,watchUntil;
+    private bool watchReady;
+    private void HostRoomData(LobbyDataUpdate_t msg){
+        ReclaimData(msg);
+        if(watchRoom==0 || msg.m_ulSteamIDLobby!=watchRoom || msg.m_ulSteamIDMember!=watchRoom)return;
+        watchReady=msg.m_bSuccess!=0;
+    }
+    private bool ReturnCandidate(CSteamID friend,string scope,ulong cached,out ulong candidate){
+        if(Match(SteamFriends.GetFriendRichPresence(friend,DiscoveryKey),scope,friend.m_SteamID,out candidate))return true;
+        candidate=cached;
+        return meshRoom==CSteamID.Nil && cached!=0 && new CSteamID(cached).IsValid() && new CSteamID(cached).IsLobby();
+    }
+    internal bool ReturnToHost(float now,ulong host,string scope,ulong cached=0){
+        if(host==0 || scope==null || !FreeToReconnect || !started || NativeMod.ClosingRoom || NativeMod.OfflineChosen)return false;
+        if(!watchReady && now<watchNext)return false;
+        try{
+            var friend=new CSteamID(host);
+            ulong candidate;
+            if(watchReady && now<=watchUntil && ReturnCandidate(friend,scope,cached,out candidate)
+                && candidate==watchRoom){
+                var room=new CSteamID(candidate);
+                string stamp=Tag(scope,host,candidate);
+                if(SteamMatchmaking.GetLobbyData(room,DiscoveryKey)==stamp && room!=meshRoom){
+                    if(candidate==cached && !string.IsNullOrEmpty(SteamMatchmaking.GetLobbyData(room,KeepKey))){
+                        watchRoom=0;watchReady=false;watchNext=now+8;
+                        return StartColdLobby(room,host,scope);
+                    }
+                    watchRoom=0;watchReady=false;watchNext=now+12;
+                    bool open=expanded;
+                    expectedOwner=host;expectedTag=stamp;previousRoom=candidate;
+                    Join(room,true);expanded=open;
+                    if(!working){ForgetDiscovery();NativeMod.RetrySteamFailure();}
+                    return true;
+                }
+            }
+            watchReady=false;watchRoom=0;watchNext=now+6;
+            SteamFriends.RequestFriendRichPresence(friend);
+            if(ReturnCandidate(friend,scope,cached,out candidate)
+                && new CSteamID(candidate)!=meshRoom && SteamMatchmaking.RequestLobbyData(new CSteamID(candidate))){
+                watchRoom=candidate;watchUntil=now+6;
+            }
+        }catch(Exception e){watchNext=now+8;watchReady=false;TraceNet("mesh discovery "+e.GetType().Name);}
+        return false;
+    }
     private const string DiscoveryKey="gt_rejoin1";
     private string announcement,expectedTag,searchScope;
     private ulong expectedOwner,previousRoom;
@@ -198,7 +261,7 @@ namespace GalaxyCoop.Native {
                    !SteamFriends.SetRichPresence(DiscoveryKey,msg)){TraceNet("discovery publication pending");
                     if(announcement==null)SetStatus("正在重试发布房间，也可直接邀请好友");return;}
                 announcement=msg;TraceNet("discovery published");
-                SetStatus("房间已就绪，好友读档后点「一键重连」即可加入");
+                SetStatus("房间已就绪，同局队友读档后会自动连接");
             }catch(Exception e){TraceNet("discovery publish "+e.GetType().Name);}
         }
         if(searchScope==null || !working || now<nextSearch)return;
@@ -218,6 +281,13 @@ namespace GalaxyCoop.Native {
             }
         }catch(Exception e){TraceNet("discovery read "+e.GetType().Name);}
         if(found==0 && now<searchDeadline)return;
+        if(found==0){
+            working=false;
+            if(NativeMod.TryColdSteamPeers(this)){
+                ForgetDiscovery();operationDeadline=0;
+                SetStatus("房主暂时离线，正在自动连接同档好友");return;
+            }
+        }
         if(found==0){found=previousRoom;TraceNet("discovery cache miss, checking last room");}
         else{expectedOwner=who;expectedTag=Tag(searchScope,who,found);TraceNet("discovery matched "+Token(found));}
         searchScope=null;working=false;
@@ -236,6 +306,7 @@ namespace GalaxyCoop.Native {
     private void PlayOffline(){
         NativeMod.ChooseOffline();
         if(working || HasLobby)ResetRoom("已离开房间",SteamReady());else CloseFour();
+        if(NativeMod.PeerMode)NativeMod.EndFour();
         SetStatus("离线游玩中，点击一键重连恢复自动连接");
     }
     internal bool FreeToReconnect {get{return !HasLobby && !working;}}
@@ -243,7 +314,7 @@ namespace GalaxyCoop.Native {
     internal void ResumeSteam(bool host,ulong player,ulong room){
         if(!SteamReady() || !FreeToReconnect)throw new IOException("等待 Steam 恢复在线");
         if(ActiveSteamUser()!=player)throw new InvalidDataException("请切回原 Steam 账号");
-        if(host){createFour=true;Create();if(!working)createFour=false;}
+        if(host){if(!StartReclaim(player,room)){createFour=true;Create();if(!working)createFour=false;}}
         else if(NativeMod.DiscoveryScope!=null && room!=0){
             if(!started)Initialize();
             expectedOwner=NativeMod.DiscoveryOwner;previousRoom=room;

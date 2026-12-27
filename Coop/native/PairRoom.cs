@@ -352,7 +352,7 @@ namespace GalaxyCoop.Native
             public void Dispose()
             {
                 ClearDisplay();
-                displays.Clear();
+                displays.Clear();siteViews.Clear();
                 if(staged!=null && committing!=this)finishingScene=this;
                 ReleaseSnapshots();
                 foreach(var obj in markers.Values)if(obj!=null)UnityEngine.Object.Destroy(obj);

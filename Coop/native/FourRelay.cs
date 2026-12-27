@@ -21,7 +21,7 @@ namespace GalaxyCoop.Native
             private void ResetTrade(int seat,Guid nonce){
                 DropHosted(seat);
                 epochs[seat]=nonce;assignReady[seat]=false;
-                inbox[seat].Clear();life[seat]=votes[seat]=0;reports[seat]=null;
+                inbox[seat].Clear();chatOut[seat].Clear();life[seat]=votes[seat]=0;reports[seat]=null;
                 for(int j=0;j<Size;j++)mail[seat,j]=mail[j,seat]=null;
                 writable[seat]=false;confirmed[seat]=false;
                 if(seat!=me)lanes[seat].ClearLane();

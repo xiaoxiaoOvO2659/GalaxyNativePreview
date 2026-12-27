@@ -46,6 +46,24 @@ namespace GalaxyCoop.Native
                 public int Count;
             }
 
+            // Reuse only empty scratch space for routine previews. A large one-off world
+            // must not pin buffers (or Unity references) for the rest of the game.
+            private Dictionary<SceneKey,MatchBucket> spareIndex;
+            private HashSet<int> spareIds;
+            private struct MatchBucket {
+                internal SceneEntry First;
+                internal List<SceneEntry> Extra;
+                internal int Count {get{return Extra==null?1:1+Extra.Count;}}
+                internal SceneEntry At(int i){return i==0?First:Extra[i-1];}
+                internal bool TwinDoors(){
+                    int doors=0;
+                    for(int i=0;i<Count;i++){
+                        var c=At(i);
+                        if(c.Local!=null && !IsSite(c) && c.Local.GetComponent<Door>()!=null && ++doors>1)return true;
+                    }
+                    return false;
+                }
+            }
             private sealed class SceneEntry
             {
                 internal SceneEntry WithoutStock(){
@@ -265,6 +283,8 @@ namespace GalaxyCoop.Native
                 return Structures;
             }
             private static int LayerOf(SceneEntry entry){
+                if(entry.Kind=="relic")return Goods;
+                if(entry.Kind=="facility")return Networks;
                 if(entry.Kind=="item")return Goods;
                 if(entry.Kind=="animal" || entry.Kind=="plant")return Life;
                 if(entry.Kind=="building")return BuildingLayer(DefFor(entry.Tag));
@@ -277,10 +297,18 @@ namespace GalaxyCoop.Native
             private static List<SceneEntry> ReadLayers(WorldContainer world,bool preview,bool indexOnly,CaptureIndex index,bool transferring,int layers,HashSet<int> cells=null)
             {
                 var result = new List<SceneEntry>();
+                foreach(int unused in ScanLayers(world,preview,indexOnly,index,transferring,layers,cells,result,null)){}
+                return result;
+            }
+
+            private static IEnumerable<int> ScanLayers(WorldContainer world,bool preview,bool indexOnly,CaptureIndex index,bool transferring,int layers,HashSet<int> cells,List<SceneEntry> result,PreviewWork work)
+            {
                 var riding=new HashSet<GameObject>();
-                var candidates=cells!=null?CellRoots(cells,layers):index==null?SaveLoader.Instance.saveManager.GetLists().Values.SelectMany(list=>list):index.Collect(world,result,indexOnly,layers);
+                var single=indexOnly?new Dictionary<string,string[]>():null;
+                var candidates=cells!=null?CellRoots(cells,layers):index==null?SaveLoader.Instance.saveManager.GetLists().Values.SelectMany(list=>list):index.Collect(world,result,indexOnly,layers,work);
                 foreach(var root in candidates)
                 {
+                    if(work!=null && ReferenceEquals(root,null)){yield return 0;continue;}
                     try{
                     if(index==null && (root==null || !root.gameObject.activeInHierarchy || !BelongsTo(root,world)))continue;
                     var obj = root.gameObject;
@@ -329,7 +357,11 @@ namespace GalaxyCoop.Native
                         var primary = obj.GetComponent<PrimaryElement>();
                         entry.Temp = primary.Temperature;
                         var mats = decon.constructionElements;
-                        entry.Materials = mats == null || mats.Length == 0 ? new[]{primary.Element.tag.Name} :
+                        if(single!=null && (mats==null || mats.Length<=1)){
+                            var name=mats==null || mats.Length==0?primary.Element.tag.Name:mats[0].Name;
+                            if(name==null)entry.Materials=new string[1];
+                            else if(!single.TryGetValue(name,out entry.Materials))single[name]=entry.Materials=new[]{name};
+                        }else entry.Materials = mats == null || mats.Length == 0 ? new[]{primary.Element.tag.Name} :
                             mats.Length==1?new[]{mats[0].Name}:mats.Select(m=>m.Name).ToArray();
                         if(!indexOnly){
                             entry.Device=CaptureEquipment(obj,cell,building.Def);
@@ -373,19 +405,7 @@ namespace GalaxyCoop.Native
                                 result.Add(entry);
                                 continue;
                             }
-                            var amount = (entry.Kind=="animal" ? Db.Get().Amounts.Age : Db.Get().Amounts.Maturity).Lookup(obj);
-                            if (amount != null) entry.Value = amount.value;
-                            entry.Life=LifeValues(obj,null);
-                            if(entry.Kind=="animal"){
-                                entry.AnimalId=obj.GetInstanceID();
-                                var fertility=obj.GetSMI<FertilityMonitor.Instance>();
-                                if(fertility!=null && fertility.breedingChances!=null){
-                                    entry.EggWeights=new Dictionary<string,float>();
-                                    foreach(var chance in fertility.breedingChances)entry.EggWeights[chance.egg.Name]=chance.weight;
-                                }
-                            }
-                            var mutant=obj.GetComponent<MutantPlant>();
-                            if(mutant!=null && mutant.MutationIDs!=null)entry.Mutations=mutant.MutationIDs.ToArray();
+                            SampleLifeRow(entry,obj);
                         }
                         else
                         {
@@ -428,7 +448,6 @@ namespace GalaxyCoop.Native
                 }
                 result.RemoveAll(e=>e.Kind=="item" && riding.Contains(e.Local));
                 if(!world.IsModuleInterior && (layers&Structures)!=0)CaptureDigs(world,result,cells);
-                return result;
             }
 
             private static byte[] EncodeScene(WorldContainer world,bool preview=false)
@@ -489,12 +508,19 @@ namespace GalaxyCoop.Native
                         }
                     }
                 }
+                foreach(var unused in ValidateEntries(world,result,dx,dy,transferring,countRows,null)){}
+                return result;
+            }
+
+            private static IEnumerable<int> ValidateEntries(WorldContainer world,List<SceneEntry> result,int dx,int dy,bool transferring,System.Action<int> countRows,PreviewWork work)
+            {
                 if(result==null || result.Count>(world.IsModuleInterior?16:1)*world.WorldSize.x*world.WorldSize.y)
                     throw new InvalidDataException("星球场景对象数量错误");
                 if(countRows!=null)countRows(result.Count(x=>x!=null && x.Kind=="building"));
                 HashSet<SceneEntry> omitted=null;
                 foreach(var e in result)
                 {
+                    if(work!=null && work.Pause())yield return 0;
                     if(e!=null && (dx!=0 || dy!=0)){
                         e.X+=dx;e.Y+=dy;
                         if(e.Cabin!=null && e.Cabin.Planter>=0)e.Cabin.Planter=checked(e.Cabin.Planter+dx+dy*Grid.WidthInCells);
@@ -508,6 +534,12 @@ namespace GalaxyCoop.Native
                     if(e==null || !InWorld(world,e.Cell) || !(e.X>=0 && e.X<Grid.WidthInCells && e.Y>=0 && e.Y<Grid.HeightInCells) ||
                         Grid.PosToCell(new Vector3(e.X,e.Y,0))!=e.Cell)
                         throw new InvalidDataException("场景位置越界 W"+world.id+(e==null?"":(" "+e.Tag+" cell="+e.Cell+" xy="+e.X+","+e.Y)));
+                    if(IsViewSite(e)){
+                        var source=Prefab(e.Tag);
+                        if(world.IsModuleInterior || transferring || source==null || SiteViewKind(source)!=e.Kind || e.Pose==null)
+                            throw new InvalidDataException("Unknown site display");
+                        ValidatePose(e.Pose);continue;
+                    }
                     if(!world.IsModuleInterior && !transferring && e.Cabin!=null && !IsSite(e))throw new InvalidDataException("非舱内对象");
                     if(!transferring && !world.IsModuleInterior && !VisibleRow(e)){
                         if(omitted==null)omitted=new HashSet<SceneEntry>();
@@ -579,7 +611,6 @@ namespace GalaxyCoop.Native
                     }
                 }
                 if(omitted!=null)result.RemoveAll(omitted.Contains);
-                return result;
             }
 
             // Do not allocate a concatenated string for every object on both sides of the lookup.
@@ -602,12 +633,16 @@ namespace GalaxyCoop.Native
                     a.Vine.Depth!=b.Vine.Depth || a.Vine.Left!=b.Vine.Left))return false;
                 if(IsSite(a) || IsSite(b))return IsSite(a) && IsSite(b) && SameSite(a,b);
                 if(a.Kind=="plant")return (a.Mutations??new string[0]).SequenceEqual(b.Mutations??new string[0]);
-                return a.Kind!="building" || (a.Rotation==b.Rotation && a.Materials.SequenceEqual(b.Materials));
+                return a.Kind!="building" || (a.Rotation==b.Rotation && (a.Materials.Length==1 && b.Materials.Length==1?a.Materials[0]==b.Materials[0]:a.Materials.SequenceEqual(b.Materials)));
             }
 
             private int stagedLayers=Everything;
             private void StageScene(List<SceneEntry> rows){StageLayers(rows,Everything);}
             private void StageLayers(List<SceneEntry> rows,int layers,HashSet<int> cells=null)
+            {
+                foreach(int unused in PrepareLayers(rows,layers,cells,null)){}
+            }
+            private IEnumerable<int> PrepareLayers(List<SceneEntry> rows,int layers,HashSet<int> cells,PreviewWork work)
             {
                 if(staged!=null)throw new InvalidOperationException("上次星球更新仍未完成");
                 if(!animalsByWorld.TryGetValue(destination.id,out animals))
@@ -615,8 +650,27 @@ namespace GalaxyCoop.Native
                 stagedLayers=layers;
                 bool removing=false;
                 patching=cells!=null;
-                var old=ReadLayers(destination,false,true,patching?null:captureIndex,false,layers,cells).Where(e=>(LayerOf(e)&layers)!=0).ToLookup(Key);
-                var retained=new HashSet<int>();
+                // Never keep a live SaveManager list enumerator across frames.
+                if(work!=null && captureIndex==null)captureIndex=new CaptureIndex(SaveLoader.Instance.saveManager);
+                var existing=new List<SceneEntry>(rows.Count);
+                foreach(int pause in ScanLayers(destination,false,true,patching?null:captureIndex,false,layers,cells,existing,work))yield return pause;
+                bool reuse=work!=null && existing.Count<=8192;
+                var old=reuse && spareIndex!=null?spareIndex:new Dictionary<SceneKey,MatchBucket>(existing.Count);
+                var retained=reuse && spareIds!=null?spareIds:new HashSet<int>();
+                if(reuse){spareIndex=null;spareIds=null;}
+                foreach(var candidate in existing){
+                    if(work!=null && work.Pause())yield return 0;
+                    if(candidate.Local==null || (LayerOf(candidate)&layers)==0)continue;
+                    var key=Key(candidate);
+                    MatchBucket bucket;
+                    if(!old.TryGetValue(key,out bucket))bucket.First=candidate;
+                    else{
+                        if(bucket.Extra==null)bucket.Extra=new List<SceneEntry>();
+                        bucket.Extra.Add(candidate);
+                    }
+                    old[key]=bucket;
+                }
+
                 if(rows.Any(x=>x.Tag==VineBranchConfig.ID)){
                     var plants=rows.Where(x=>x.Kind=="plant").ToLookup(x=>x.Cell);
                     rows=rows.OrderBy(x=>x.Vine==null?0:x.Vine.Depth).ToList();
@@ -639,6 +693,7 @@ namespace GalaxyCoop.Native
                 if((layers&Life)!=0)animals.Clear();
                 foreach(var entry in rows)
                 {
+                    if(work!=null && work.Pause())yield return 0;
                     if(entry.Local!=null)continue;
                     SceneEntry best=null;
                     float nearest=float.MaxValue;
@@ -646,12 +701,13 @@ namespace GalaxyCoop.Native
                     // the automation endpoint in Door/LogicPorts.OnCleanUp.
                     // Let both finish cleanup, then use the normal stage-1
                     // Build path once, before stage 2 applies permissions.
-                    var candidates=old[Key(entry)];
-                    if(entry.Kind=="building" && !IsSite(entry) && candidates.Count()>1 &&
-                        candidates.Count(c=>!IsSite(c) && c.Local.GetComponent<Door>()!=null)>1)continue;
-                    foreach(var candidate in candidates)
-                    {
-                        if(retained.Contains(candidate.Local.GetInstanceID()) || !Compatible(entry,candidate))continue;
+                    MatchBucket candidates;
+                    if(!old.TryGetValue(Key(entry),out candidates))continue;
+                    if(entry.Kind=="building" && !IsSite(entry) && candidates.Count>1 &&
+                        candidates.TwinDoors())continue;
+                    for(int i=0;i<candidates.Count;i++){
+                        var candidate=candidates.At(i);
+                        if(candidate.Local==null || retained.Contains(candidate.Local.GetInstanceID()) || !Compatible(entry,candidate))continue;
                         float dist=(entry.X-candidate.X)*(entry.X-candidate.X)+(entry.Y-candidate.Y)*(entry.Y-candidate.Y);
                         if(dist<nearest){nearest=dist;best=candidate;}
                     }
@@ -659,9 +715,12 @@ namespace GalaxyCoop.Native
                     entry.Local=best.Local;
                     retained.Add(entry.Local.GetInstanceID());
                 }
-                foreach(var entry in old.SelectMany(g=>g))
-                {
-                    if(retained.Contains(entry.Local.GetInstanceID()))continue;
+                foreach(var group in old.Values)
+                for(int b=0;b<group.Count;b++){
+                    var entry=group.At(b);
+                    if(work!=null && work.Pause())yield return 0;
+                    if(entry.Local==null || retained.Contains(entry.Local.GetInstanceID()))continue;
+                    if(work!=null && !InWorld(destination,Grid.PosToCell(entry.Local)))continue;
                     bool preview=!destination.IsModuleInterior && (move==null || !move.Importing);
                     if(entry.Kind=="building" && entry.Local.GetComponent<SolidConduit>()!=null){
                         try{ApplyRail(entry.Cell,null);}
@@ -676,9 +735,13 @@ namespace GalaxyCoop.Native
                     try{Util.KDestroyGameObject(entry.Local);}
                     catch(Exception ex){if(!preview || entry.Kind!="item" || !ViewFault(ex))throw;WarnItem(entry.Tag,ex);}
                 }
+                if(reuse && retained.Count<=8192){
+                    old.Clear();retained.Clear();spareIndex=old;spareIds=retained;
+                }
                 staged=rows;
                 stage=1;stageCursor=0;
-                stageAt=Time.realtimeSinceStartup+(patching?(removing?.035f:0):.25f);
+                slicedPreview=work!=null;createdPreview=false;
+                stageAt=Time.realtimeSinceStartup+(patching?(removing?.035f:0):slicedPreview && !removing?0:.25f);
             }
 
             private static GameObject SpawnItem(int cell,StackView stack)
@@ -838,29 +901,32 @@ namespace GalaxyCoop.Native
                     var name=obj.GetComponent<UserNameable>();
                     if(!string.IsNullOrEmpty(data.StationName) && name.savedName!=data.StationName)name.SetName(data.StationName);
                 }
-                var stores=obj.GetComponents<Storage>();
-                var battery=obj.GetComponent<Battery>();
+                // Missing optional fields never require a component lookup. Keep the live
+                // checks for health, rails and empty pipes (an empty update clears them).
+                if(readOnly && inventory && data.Stores!=null && data.Stores.Length==0 && obj.GetComponent<Storage>()==null)inventory=false;
+                var stores=inventory?obj.GetComponents<Storage>():null;
+                var battery=data.Charge.HasValue?obj.GetComponent<Battery>():null;
                 if(battery!=null && data.Charge>=0 && data.Charge<=battery.Capacity){
                     float delta=data.Charge.Value-battery.JoulesAvailable;
                     if(delta>0)battery.AddEnergy(delta);
                     else if(delta<0)battery.ConsumeEnergy(-delta,false);
                 }
-                var sensor=obj.GetComponent<IThresholdSwitch>();
+                var sensor=data.Threshold.HasValue?obj.GetComponent<IThresholdSwitch>():null;
                 if(sensor!=null && data.Threshold>=sensor.RangeMin && data.Threshold<=sensor.RangeMax){
                     if(sensor.Threshold!=data.Threshold.Value)sensor.Threshold=data.Threshold.Value;
                     if(sensor.ActivateAboveThreshold!=data.Above)sensor.ActivateAboveThreshold=data.Above;
                 }
-                var valve=obj.GetComponent<ValveBase>();
+                var valve=data.Flow.HasValue?obj.GetComponent<ValveBase>():null;
                 if(valve!=null && data.Flow>=0 && data.Flow<=valve.MaxFlow)valve.CurrentFlow=data.Flow.Value;
-                var toggle=obj.GetComponent<LogicSwitch>();
+                var toggle=data.SwitchOn.HasValue?obj.GetComponent<LogicSwitch>():null;
                 if(toggle!=null && data.SwitchOn.HasValue && toggle.IsSwitchedOn!=data.SwitchOn.Value)toggle.ToggledByPlayer();
                 if(inventory && stores.Length!=data.Stores.Length)throw new InvalidDataException("库存组件不匹配 "+row.Tag);
                 var hp=obj.GetComponent<BuildingHP>();
                 RestoreHealth(data,hp);
                 var button=obj.GetComponent<BuildingEnabledButton>();
                 if(button!=null && data.Enabled.HasValue && button.IsEnabled!=data.Enabled.Value)button.IsEnabled=data.Enabled.Value;
-                var machine=obj.GetComponent<ComplexFabricator>();
-                if(machine!=null && data.Orders!=null){
+                var machine=data.Orders!=null?obj.GetComponent<ComplexFabricator>():null;
+                if(machine!=null){
                     foreach(var recipe in machine.GetRecipes()){
                         int n;
                         if(data.Orders.TryGetValue(recipe.id,out n) && n>=-1 && n<=100000 && n!=machine.GetRecipeQueueCount(recipe))
@@ -890,7 +956,7 @@ namespace GalaxyCoop.Native
                         flow.SetContents(row.Cell,c==null?ConduitFlow.ConduitContents.Empty:
                             new ConduitFlow.ConduitContents(c.Element,c.Mass,c.Temp,c.Disease,c.Count));
                 }
-                var ports=obj.GetComponent<LogicPorts>();
+                var ports=data.Signals!=null?obj.GetComponent<LogicPorts>():null;
                 if(ports!=null && data.Signals!=null && ports.outputPortInfo!=null && ports.outputPortInfo.Length==data.Signals.Length)
                     for(int i=0;i<data.Signals.Length;i++)
                         if(ports.GetOutputValue(ports.outputPortInfo[i].id)!=data.Signals[i])
@@ -982,6 +1048,22 @@ namespace GalaxyCoop.Native
                 }
             }
 
+            private static void SampleLifeRow(SceneEntry entry,GameObject obj){
+                entry.Value=-1;entry.Mutations=null;entry.EggWeights=null;
+                var amount = (entry.Kind=="animal" ? Db.Get().Amounts.Age : Db.Get().Amounts.Maturity).Lookup(obj);
+                if (amount != null) entry.Value = amount.value;
+                entry.Life=LifeValues(obj,null);
+                if(entry.Kind=="animal"){
+                    entry.AnimalId=obj.GetInstanceID();
+                    var fertility=obj.GetSMI<FertilityMonitor.Instance>();
+                    if(fertility!=null && fertility.breedingChances!=null){
+                        entry.EggWeights=new Dictionary<string,float>();
+                        foreach(var chance in fertility.breedingChances)entry.EggWeights[chance.egg.Name]=chance.weight;
+                    }
+                }
+                var mutant=obj.GetComponent<MutantPlant>();
+                if(mutant!=null && mutant.MutationIDs!=null)entry.Mutations=mutant.MutationIDs.ToArray();
+            }
             private static float?[] LifeValues(GameObject obj,float?[] values)
             {
                 var a=Db.Get().Amounts;
@@ -1029,7 +1111,7 @@ namespace GalaxyCoop.Native
                 if(!binding.IsCrewless(destination.id) ||
                     (Components.LiveMinionIdentities.GetWorldItems(destination.id).Count!=0 && !(move!=null && move.Importing)))
                     throw new InvalidOperationException("订阅场景归属改变");
-                long deadline=System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency/125;
+                long deadline=slicedPreview?PreviewDeadline():System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency/125;
                 int start=stageCursor;
                 while(stageCursor<staged.Count)
                 {
@@ -1062,7 +1144,8 @@ namespace GalaxyCoop.Native
                             if(obj==null)obj=SpawnItem(e.Cell,e.Items[0]);
                             else{
                                 var p=obj.GetComponent<PrimaryElement>();
-                                p.Mass=e.Items[0].Mass;p.Temperature=e.Items[0].Temp;
+                                if(!slicedPreview || p.Mass!=e.Items[0].Mass)p.Mass=e.Items[0].Mass;
+                                if(!slicedPreview || p.Temperature!=e.Items[0].Temp)p.Temperature=e.Items[0].Temp;
                             }
                         }
                         else if(e.Kind=="animal" || e.Kind=="plant")
@@ -1084,6 +1167,7 @@ namespace GalaxyCoop.Native
                             else if(e.Kind=="animal")obj.transform.SetPosition(new Vector3(e.X,e.Y,obj.transform.position.z));
                             if(e.Tag==VineBranchConfig.ID)AttachVine(e,obj);
                         }
+                        if(slicedPreview && e.Local==null && obj!=null)createdPreview=true;
                         e.Local=obj;
                     }
                     else if(obj!=null && InWorld(destination,Grid.PosToCell(obj)))
@@ -1121,7 +1205,16 @@ namespace GalaxyCoop.Native
                     }
                 }
                 stageCursor=0;
-                if(stage++==1)stageAt=Time.realtimeSinceStartup+(patching?0:.45f);
+                if(stage++==1){
+                    stageAt=Time.realtimeSinceStartup+(patching || slicedPreview && !createdPreview?0:.45f);
+                    // With all objects already present we can start restoring their state
+                    // immediately. The second pass inherits the very same deadline.
+                    if(slicedPreview && !createdPreview && !patching && System.Diagnostics.Stopwatch.GetTimestamp()<deadline){
+                        long previous=previewUntil;
+                        previewUntil=deadline;
+                        try{ApplySceneRows();}finally{previewUntil=previous;}
+                    }
+                }
                 else if(patching){
                     patching=false;staged=null;
                 }else{

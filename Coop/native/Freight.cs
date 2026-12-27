@@ -290,14 +290,27 @@ namespace GalaxyCoop.Native
                 try{StateFields(obj,null,false,true);return true;}catch(InvalidDataException){return false;}
             }
             // Keep the v74 framing, but never gate cargo on a peer inventory.
-            private static void WriteCatalogue(BinaryWriter w){
-                w.Write(true);w.Write((byte)0);
+            // Protocol 74 readers already skip each eight-byte optional catalogue record.
+            // Send display-only time from this seat, never another seat's local replica.
+            private const int CycleRecord=0x39435947;
+            private float nextCycleReport;
+            private int sentCycle;
+            private void WriteCatalogue(BinaryWriter w){
+                w.Write(true);
+                int cycle=LocalCycle();
+                if(cycle<=0 || (sentCycle==cycle && Time.realtimeSinceStartup<nextCycleReport)){
+                    w.Write((byte)0);return;
+                }
+                w.Write((byte)1);w.Write(CycleRecord);w.Write(cycle);
+                sentCycle=cycle;nextCycleReport=Time.realtimeSinceStartup+5;
             }
-            private static void ReadCatalogue(BinaryReader r){
+            private void ReadCatalogue(BinaryReader r){
                 r.ReadBoolean();
                 int n=r.ReadByte()-1;
                 if(n<0)return;
-                r.ReadInt32();r.ReadInt32();
+                int kind=r.ReadInt32(),number=r.ReadInt32();
+                if(kind==CycleRecord && n==0 && number>0 && four!=null && peerSeat>=0 && peerSeat<four.peerCycle.Length)
+                    four.peerCycle[peerSeat]=number;
                 for(int i=0;i<n;i++)r.ReadUInt64();
             }
             private void PrepareParcel(GameObject obj,StackView item){
@@ -489,10 +502,13 @@ namespace GalaxyCoop.Native
                         throw new InvalidDataException("对接事务编号不一致");
                 }
                 ReceiveKnowledge(packet,other,ack);
-                if(other.Sent!=durable.Received)waiting=other;
+                if(other.Sent!=durable.Received){
+                    if(waiting==null || waiting.Id!=other.Id)TrackTransfer(other,true,"接收核对中");
+                    waiting=other;
+                }
                 if(savedOffer!=null)ack=false;
                 if(writing==null || writing.Sent==durable.Sent){
-                    if(ack && !delivered && durable.Sent>0)Show("到站交割已保存 "+durable.Id);
+                    if(ack && !delivered && durable.Sent>0){TrackTransfer(durable,false,"对方已签收");Show("到站交割已保存 "+durable.Id);}
                     delivered=ack;
                 }
                 freightReady=true;
@@ -727,6 +743,8 @@ namespace GalaxyCoop.Native
                     savedClaims=replica.Claims;savedGrants=replica.Grants;
                     ownershipDirty=false;forcePublication=true;
                 }
+                if(inbound)TrackTransfer(waiting,true,discarding?"已丢弃货物":queueShipment?"已搁置货物":(onlyDeferred || deferredRows!=null && deferredRows.Count>0)?"已暂存货物":"到站已保存");
+                else if(writing.Sent!=durable.Sent)TrackTransfer(writing,false,"待对方签收");
                 durable=writing;
                 savedOffer=OutgoingOffer;savedReply=ReturnOffer;
                 committing=null;
@@ -741,6 +759,7 @@ namespace GalaxyCoop.Native
                 if(skyWrite!=null){CommitSky(path);return;}
                 if(mineWrite!=null){CommitMining(path);return;}
                 if(savingKnowledge){
+                    if(!delivered && durable.Sent>0)TrackTransfer(durable,false,"对方已签收");
                     pendingReply=null;savingKnowledge=false;delivered=true;
                     NotifyKnowledge();
                     return;

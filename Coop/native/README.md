@@ -1,4 +1,122 @@
-# Galaxy Together · 0.3.57
+# Galaxy Together · 0.3.69
+
+## V0.3.69 协作邀请、聊天与房主回归 / Invitations, chat and returning hosts
+
+- 需要帮忙时，切到自己经营的星球，打开聊天并点「请求协作」。在线队友各自接受或拒绝，未回应的邀请 2 分钟后失效。接受后请切到邀请中的星球，使用当地科技、材料和复制人施工。双方都需更新。
+- 授权只对受邀的星球有效，持续 30 分钟。星球所有者可在聊天中取消请求或结束协作，帮忙的人可退出协作。已下达的工单保留。换线重新配对后需重新邀请。
+- 左下联机栏缩短四分之一。房主不在时，已直连的队友可用回车聊天。切换连接时保留本局已显示的消息和未发送的草稿，未送达的消息不会自动重发。
+- 三至四人档中，原房主回归时优先接回仍由同局队友保留的 Steam 房间。原房间失效时会另建房间，房间号可能改变。TCP 通过原有配对信息重新核对房主。
+- On your own planet, open chat and choose **Request assist**. Online teammates have two minutes to respond individually. After accepting, visit the named planet and use the owner's research, materials and local crew. Both players need this update.
+- Access lasts 30 minutes on that planet only. The owner can cancel the request or end assistance. Helpers can leave through chat. Existing orders remain. A new connection requires a fresh invitation.
+- The in-game dock is 25% shorter. Connected peers can chat with Enter while the host is away. Messages already shown and unsent drafts stay visible during route changes within this session. Unconfirmed messages are not resent.
+- In three- and four-player saves the host first tries to reclaim the Steam lobby retained by verified teammates. A replacement lobby may have a different number. TCP rechecks the original host using the existing pairing.
+
+
+## V0.3.68 协作建造与成就 / Cooperative construction and achievements
+
+- 双方更新后，切到好友星球，在聊天栏请求协作。获准后用原版建造菜单逐项选材，用原版旋转快捷键调整朝向，按住鼠标拖动铺设管线。使用拆除工具时请检查右下角的图层筛选。
+- 建造按目标星球所有者的解锁项目和可用材料核对，由当地复制人施工。访问者不会因此解锁科技。旧版协作仅支持原有基础蓝图。
+- 联机面板 → 更多 → 成就。默认互通游戏内已达成的成就。切换到独立后，本席停止收发并隐藏团队结果，恢复互通可再次查看。个人进度、Steam 成就、奖励和剧情触发仍按各自游戏规则处理。
+- 房主离线时，左下角的状态也会参考正在通信的好友。过往的交割提醒不会持续覆盖当前核对状态。
+- 在游戏内加载存档时，等待正在执行的保存完成，重新绑定新档的联机和传送器。修复已发送货物的存档重新加载时可能出现的空引用。若读档后仍有真实结算差异，请在存档页核对。
+- Update both clients. Visit another player’s planet and request assistance in chat. Once approved, select each material in the original build menu, rotate with the usual controls, or drag to lay utilities. Check the layer filter before dismantling.
+- The owner checks local research and materials. Local duplicants carry out accepted orders. Visiting a planet grants no research. Older clients retain basic plans only.
+- In Multiplayer → More, team achievements are on by default. Solo mode stops sending and receiving and hides team results until re-enabled. Personal progress, Steam achievements, rewards and story triggers remain separate.
+- The connection indicator accounts for active peers while the host is away. Past transfer notices no longer mask the current check.
+- Loading from a running game waits for pending saves, then rebinds the room and teleporters to the selected save. Fixed a possible null reference when loading a save after sending goods. Review genuine settlement discrepancies in Saves.
+
+## V0.3.67 跨星球协作 / Planet assistance
+
+- 双方更新后，在好友星球的聊天栏点「请求协作」。所有者可在弹窗允许或拒绝，授权最长 30 分钟，随时可用聊天栏撤销。掉线或改派后需重新请求。
+- 使用原版工具连续挖掘、批量放置下列七种基础蓝图、取消挖掘与施工、标记拆除或撤销拆除。所有者的复制人负责实际工作。取消也能影响所有者已有的工单。
+- 授权只提供目标方的基础建造选项和建材用量。所有者逐格复核位置、科技与用料。协作不会赠送科技或科研进度。
+- Update both clients. On a friend's planet, request assistance in chat. The owner can allow or decline in a dialog, and revoke in chat. Access expires after 30 minutes or on disconnect or reassignment.
+- Use native tools to drag dig orders, place batches of the seven basic blueprints below, cancel construction or digging, mark buildings for demolition or undo those marks. This includes the owner's existing orders. Local workers do the work.
+- The owner checks placement, research and materials per cell. Assistance never grants research points or unlocks.
+
+## V0.3.66 订阅与授权协作试用 / Subscription and assistance preview
+
+- 建材修订版需双方更新。授权后，原版建造菜单显示目标星球可用的基础建材，约每 5 秒更新。只供选材，提交时由所有者复查，不转移库存或解锁材料。
+- Both players need the materials fix. After approval, the build menu shows available basic materials on the target planet, refreshed about every five seconds. The owner checks each order again. This does not transfer inventory or unlock resources.
+
+- 接收端按帧处理只读场景。普通物体共用匹配索引，只有同位置同类型重叠时额外分组。缓存只保留清空后的常规容量。
+- TCP 换址后，在联机存档的 TCP 连接页输入可信房主的新内网或虚拟局域网 IPv4，点「用原席位码连接此 IP」。未配对或房主重发了席位码时请改用新码。
+- 双方使用本版并在线。查看好友星球，打开聊天，点「请求协作」或输入 /assist。所有者核对请求人和世界编号，输入 /allow 编号 或 /deny 编号。单次授权 30 分钟，同一对玩家同一方向只保留一个目标。/revoke 撤销全部授权，回自己星球也可以在聊天框点「撤销全部协作」。掉线、换房或改派需要重新请求。
+- 开放原版挖掘和基础蓝图（梯子、塑料梯子、砖块、隔热砖、网格砖、透气砖、储存箱）。采用默认朝向、单材料、优先级 5。所有者检查位置、科技和材料后放置，完成时间取决于当地复制人。沙盒仍只放工单。队列满时请分小批重试。
+- Read-only updates are sliced across frames and reuse cleared matching buffers. After a TCP address change, enter the trusted host’s new private IPv4 and select “Use saved seat at this IP”. Use a fresh code if the host replaced the previous seat.
+- Both players need this version. View a teammate’s planet and choose Request assist in chat or type /assist. The owner checks the sender and world, then can also type /allow NUMBER or /deny NUMBER. Access lasts up to 30 minutes for one world per direction. Use /revoke to revoke all. Reapply after disconnect, room changes or reassignment.
+- Only dig orders, ladders, plastic ladders, standard, insulated, mesh and airflow tiles and storage bins are supported. The owner checks research, location and materials. Orders use a single material, default orientation and priority 5, even in sandbox. Wait for local workers. Retry smaller batches if busy. Other tools remain read-only.
+
+## V0.3.65 订阅接收端分帧处理 / Frame-budgeted subscription updates
+
+- 大型只读星球的场景数据在后台解包，原版对象校验、查找和更新仍在游戏线程分帧执行。没有移除或创建对象时跳过对应等待。
+- 每次继续应用前复核订阅归属。可恢复异常仅重试对应星球，不提前确认刷新。手动刷新、存档格式和交割凭据保持不变。
+- Large read-only world previews unpack in the background. Validation, matching and updates of game objects run in slices on the game thread. Updates skip unnecessary waits when no objects are removed or created.
+- Each slice rechecks ownership. Recoverable failures request a fresh preview for the affected world without acknowledging an incomplete update. Manual refresh, save formats and transfer receipts are unchanged.
+
+## V0.3.64 分区域采集 / Regional capture
+
+- 多人只读订阅按星球、32×32 格区域和图层记录变化。复用符合条件的基础建筑、散落原料和动植物的采集结果。仍检查位置、管网连接和流量等动态数据，复杂设备和扩展物品沿用原有处理。
+- 首次订阅和无基准请求重新核对对象。连续复用最多 11 次，超过 60 秒的缓存下次采集时重新核对。交割、存档、订阅选项和网络格式保持不变。
+- Multiplayer previews track changes per world, 32×32 region and layer. Eligible structures, loose materials, plants and critters reuse cached data. Position, utility links and flow remain live. Complex equipment and extended items retain the existing capture path.
+- Initial and baseline-free requests recheck objects. Cached entries are rechecked after 11 consecutive reuses or 60 seconds, whichever comes first at capture time. Transfers, saves, subscription controls and wire formats are unchanged.
+
+## V0.3.63 分区更新与交割记录 / Regional updates and transfers
+
+- 多人只读订阅按 32×32 格跳过未变化的地形。立即刷新、图层变更、基准丢失和定期核对仍走完整解析。相同请求和基准可共用压缩任务。
+- 「存档 → 交割记录」查看最近 256 条本地动态、收发玩家、编号和状态。异常沿用原处理入口。记录仅供查阅，不用于重放货物或替代存档。
+- Multiplayer previews skip unchanged 32×32 terrain regions. Manual refreshes, layer changes, missing baselines and periodic checks retain full parsing. Identical requests can share compression.
+- Saves → Transfers shows up to 256 local events with participants, IDs and status. Review pending issues through existing controls. The log is informational and cannot recreate cargo or replace a save.
+
+## V0.3.62 Steam 动态切换 / Live Steam failover
+
+- 联机中请求超时会尝试其他可用通道。新版和旧版 P2P 都不通时使用 Lobby。更优通道连续探测成功后，在请求完成时切回。切换沿用原请求编号，重复请求复用响应。
+- Stalled requests can move between modern P2P, legacy P2P and Lobby. After repeated successful probes, the client returns to a preferred path between requests. Retries reuse the original sequence and cached response.
+
+## V0.3.61 联机异常隔离 / Multiplayer fault isolation
+
+- 争议星球暂停跨星交割、传送与只读更新。无关玩家可以聊天和使用其他已核实的路线。房主及当事人保留归属裁决、回档和放弃入口。共同保存、改派等需要稳定归属的操作仍需等待。
+- 改派或共同保存准备期间超时、解除暂停时，取消本次准备并保留原归属。房主可以暂停后重试。写入已经开始时保留交割记录，等待保存，无法安全完成时请核对安全档。建议所有人同时更新以支持取消回执。
+- 好友直连时后台探测房主。TCP 核对房间探测响应，Steam 等待房间身份和通信握手，安全切换前保留好友连接。
+- 单个直连、传送器扫描或订阅对象异常优先局部处理。核对提醒支持重试、继续、搁置和删除，继续和删除需再次确认。删除普通提醒不删除人员和载具，也不代替保存确认。
+
+- Disputed worlds suspend transfers, teleportation and read-only updates. Chat and verified routes elsewhere stay available. Ownership decisions remain with the host and claimants. Shared saves and new assignments still require settled ownership.
+- A timeout or unpause during preparation cancels that attempt without changing ownership. The host can pause and retry. Once writes begin, keep the transfer record and wait for a durable save. Check safety saves if recovery is needed. Update all players together for cancellation acknowledgements.
+- Peer sessions stay available during host discovery. TCP checks the paired probe reply. Steam checks lobby identity and a transport handshake before switching when safe.
+- Individual route, teleporter scan and subscription errors are handled locally where possible. Review notices offer Retry, Continue, Defer and Delete. Continue and Delete require confirmation. Removing a notice never removes crew or vehicles or confirms an unsaved transfer.
+
+## V0.3.60 房主离线自动联机 / Automatic peer reconnect
+
+- 好友直连时聊天和连接指示以好友的有效消息计时。只接收请求的玩家显示已连接，主动轮询的玩家显示实际往返时间。
+- 三、四人存档中曾经一起联机并保存过有效直连信息的好友，读入各自分档后优先找房主。房主不在线时自动尝试连接同档好友，不用再点好友直连。第一位上线的玩家可以边经营边等待。
+- 这是同档玩家间的直连组，不会另设房主。仍按原有席位、分支、星球归属和交割凭据核对。公共资源等原房主回来再结算。选择离线游玩可停止自动连接，一键重连可恢复。
+- TCP 需要彼此地址可达，房主返回时使用原地址和席位码。Steam 需要原账号和可用的好友通信，房主上线后根据配对信息及 Steam 好友状态寻找并核对当前房间，等本地保存完成后切换。隐身、好友状态不可见或缺少直连记录时可能仍需邀请。手动切换直连时保留手动返回入口。
+- Chat availability follows verified peer traffic while the host is away. Polling players see measured round-trip latency. Responders without a latency sample see Connected.
+- In three- and four-player saves, load your own seat as usual. If the original host is away, previously paired guests automatically try to reconnect to each other. The first guest can play while waiting.
+- Guests form a peer group without electing a new host. Ownership, branch and delivery checks still apply. Shared settlement waits for the host. Choose offline play to opt out and Reconnect to resume.
+- TCP needs reachable peer addresses and the original host address and seat codes. Steam uses the paired account, friend presence and lobby metadata. The automatic group returns after local saves finish. Hidden presence or missing routes may require a new invitation. Manual direct mode still offers manual return.
+
+
+## V0.3.59 标记、输入法与特殊设施 / Pins, input and world sites
+
+- 在聊天右侧点击“标记”，单击地图标点，长按拖动框选，右键取消。输入法按聊天光标位置定位，窗口缩放后重新计算。更多页显示当前语言模式。网络忙时降频会让复制人动画降低刷新频率，并优先更新当前看的星球，保留手动请求和游戏倍速。
+- 本地诊断的“导出提示词”将只读排查步骤复制到剪贴板，并保存到 GalaxyDiagnostics 目录。粘贴给本机智能体，补充故障时间和现象即可。不会自动上传日志。
+- 订阅页直接显示各玩家的周期、分档设置和立即刷新按钮。右侧星球列表的玩家名后显示经营、订阅或离线状态。「房间与改派」的在线房间列表也包含自己。好友离线后在本次会话中标明离线，保留最后收到的周期。没有样本时等待同步。周期只用于显示，游戏倍速仍各自独立。
+- 按预期负载从左到右选择。暂停订阅保留通信，停止远端画面更新。仅地形更新固体。低负载增加气液、建筑、工单和喷泉。标准增加管线、自动化、剧情设施、物品库存和遗迹。动态增加动植物与 2 Hz 的复制人动画。完整再加温度、病菌，人物动画上限调至 8 Hz。网络忙时可能自动降频。
+- 新配置默认使用标准档。原有设置按原开关、频率保留，组合不对应新预设时显示自定义。未请求的普通图层可能保留上次画面。特殊设施仅显示已揭露对象的外观和动画，不运行任务、奖励或物理。建议双方同版。
+- Click Pin beside Chat, then click a tile or hold and drag for an area. Right-click cancels. The IME follows the caret. More shows the language setting. Slow link assist prioritizes the current world and reduces remote animation updates without changing local speed or manual requests.
+- Diagnostics → Export prompt copies read-only instructions and saves them under GalaxyDiagnostics. Paste them into your local assistant with the incident time and symptoms. No logs are uploaded automatically.
+- The subscription tab shows cycles, presets and refresh controls. The asteroid list shows each player’s management, subscription or offline status. The room roster includes you. Offline seats retain the last known cycle for this session. This display never controls anyone's clock.
+- Presets run from lower to higher expected load. Paused keeps communication active. Terrain updates solids. Light adds fluids, buildings, errands and geysers. Standard adds networks, machines, goods and relics. Motion adds wildlife, plants and 2 Hz Duplicants. Full adds temperature and germs and raises the animation cap to 8 Hz.
+- New profiles default to Standard. Existing layers and timers stay intact, with unmatched combinations shown as Custom. Unrequested layers may retain their previous view. Revealed sites use display-only animations without running quests or rewards. Use matching versions.
+- Mod API · Call GalaxyCoop.Native.GalaxyContent.RegisterSiteView(prefabId) on both clients before loading a colony for standalone saved POIs with a native animation controller. This does not register transfer data or scripts.
+
+## V0.3.58 公共结算恢复与水泉显示 / Settlement recovery and geyser views
+
+- 在线搁置公共结算约 15 秒后，双方自动重新核对。临时差异消失时恢复正常，仍有冲突则再次提醒房主。重新核对不会自动批准覆盖。
+- 新占领的星球优先请求完整订阅，首次成功接收后可在星球列表中查看，不额外解锁星图。多人模式的建筑订阅可显示已揭露的水泉等喷泉动画，观看端不生成真实喷泉。双方建议使用同版。
+- Deferred settlements are checked again after about 15 seconds online. Transient differences can clear automatically. Remaining conflicts return to the host for review. A retry never approves an overwrite.
+- Newly claimed worlds request a fresh view and appear in the world list after receipt without revealing extra chart tiles. Multiplayer structure subscriptions display revealed geysers using native animations without running another emitter. Use the same mod version on both ends for these features.
 
 ## V0.3.57 游戏版本兼容 / Game build compatibility
 
@@ -241,7 +359,7 @@ Items such as metal ore power banks retain the material used to make them. Inval
 
 ## V0.3.17 观看好友星球时的实时变化
 
-进入统一大厅的多人档，打开「联机 → 订阅 → 订阅设置」。在默认设置或单颗星球中切换「实时事件」，保存后用原版切星界面观看好友星球。所有玩家需要相同版本。V0.3.16 已保存的设置继续生效，新的实时事件开关默认打开。
+进入统一大厅的多人档，打开「联机 → 订阅」。在默认设置或单颗星球中切换「实时事件」，保存后用原版切星界面观看好友星球。所有玩家需要相同版本。V0.3.16 已保存的设置继续生效，新的实时事件开关默认打开。
 
 - 「随间隔」即之前的「跟随」，采用下方填写的刷新间隔。选择 30 现实秒时，随间隔的建筑每 30 秒校正一次。物品单独选 5 秒时每 5 秒校正一次。「手动」及跟随「仅手动」的项目不收自动变化。人物动画另按 Hz 更新。
 - 实时事件只作用于正在查看的已发现好友星球。按对应的已启用图层接收挖通地形、施工蓝图、建成及拆除、散落物、取走和入库变化。查看库存需同时订阅建筑和物品。看地形变化建议同时开启固体、气体与液体。
@@ -250,7 +368,7 @@ Items such as metal ore power banks retain the material used to make them. Inval
 
 ## V0.3.16 自定义分级订阅
 
-请全员更新为同一版本，照常读取各自的分档。在统一大厅的多人游戏里打开「联机 → 订阅 → 订阅设置」。
+请全员更新为同一版本，照常读取各自的分档。在统一大厅的多人游戏里打开「联机 → 订阅」。
 
 1. 左右箭头可切换「默认设置」和具体星球。默认项适用于没有单独设置的远端星球。选中单颗星球保存后可随时点「跟随默认」。设置按本机、联机档和席位保存，原版存档不含这些偏好。
 2. 四个预设只调整内容与动画频率。极简停止地表刷新，仍同步必要的联机信息。低负载保留地形、气液、建筑与工单。标准增加管线、物品、动植物和复制人画面。完整再增加地格温度与病菌。仅切换预设不会清空已有副本。

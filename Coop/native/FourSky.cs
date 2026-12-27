@@ -143,7 +143,7 @@ namespace GalaxyCoop.Native {
         }
         internal void ReadPublic(BinaryReader r){
             if(!publicLane)throw new InvalidDataException("公共事件来源不符");
-            bool consistent=ReadWarnings(r);
+            bool consistent=ReadWarnings(r,true);
             if(!binding.Host){
                 Total=r.ReadInt32();
                 if(Total<0 || Total>16384)throw new InvalidDataException("打印舱计数异常");

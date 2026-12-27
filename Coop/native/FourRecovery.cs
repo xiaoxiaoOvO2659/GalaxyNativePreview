@@ -95,7 +95,6 @@ namespace GalaxyCoop.Native {
         internal string CheckNote {
             get{
                 if(blocked)return reason;
-                if(lastAlert!=null)return lastAlert;
                 if(instance==Guid.Empty)return null;
                 for(int i=0;i<Size;i++)if(i!=me && Online(i)){
                     var stage=!confirmed[i]?"核对归属与只读订阅":lanes[i].CheckStage;
@@ -105,25 +104,33 @@ namespace GalaxyCoop.Native {
             }
         }
         private string checkNote;
-        // Advisory gossip only. A relayed notice cannot change another pair's ledger.
-        private int alerts;
-        private string lastAlert;
-        internal int Alerts {get{return alerts;}}
+
+        // Transmit only our own unresolved pairs. A peer cannot echo an old
+        // notice back into a repaired session or overwrite live CheckStage.
+        private readonly float[] warnedUntil=new float[16];
+        internal int Alerts {get{
+            int mask=0;
+            for(int i=0;i<Size;i++)if(i!=me && lanes[i]!=null && lanes[i].Diverged)
+                mask|=1<<(4*Math.Min(i,me)+Math.Max(i,me));
+            return mask;
+        }}
         private void ResetWarnings(){
-            alerts=0;lastAlert=null;
+            Array.Clear(warnedUntil,0,warnedUntil.Length);
             for(int i=0;i<Size;i++)if(i!=me && lanes[i].Diverged)WarnLane(i);
         }
-        internal void Announce(int mask){
+        internal void Announce(int mask,int source){
+
             for(int i=0;i<Size;i++)for(int j=i+1;j<Size;j++){
-                int bit=1<<(4*i+j);
-                if((mask&bit)==0 || (alerts&bit)!=0)continue;
-                alerts|=bit;
-                lastAlert=SeatLabel(Mark,i,8)+" 与 "+SeatLabel(Mark,j,8)+" 交割记录不同。保留各自进度，人员、载具或物资可能重复或缺失。";
-                Show(lastAlert);
+                if(i!=source && j!=source || source!=me && (i==me || j==me))continue;
+                int index=4*i+j;
+                if((mask&(1<<index))==0){warnedUntil[index]=0;continue;}
+                if(warnedUntil[index]>Time.realtimeSinceStartup)continue;
+                warnedUntil[index]=Time.realtimeSinceStartup+60;
+                Show(SeatLabel(Mark,i,8)+" 与 "+SeatLabel(Mark,j,8)+" 交割记录不同。保留各自进度，人员、载具或物资可能重复或缺失。");
             }
         }
         internal void WarnLane(int other){
-            Announce(1<<(4*Math.Min(me,other)+Math.Max(me,other)));
+            Announce(Alerts,me);
         }
         private void Block(string why){
             blocked=true;reason=why;

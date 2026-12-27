@@ -190,7 +190,7 @@ namespace GalaxyCoop.Native {
             roomPing=0;pipe.ConfirmByResponse();replyCount++;
             if(!roomSelected)TraceNet("lobby selected ms="+(int)((now-roomPingAt)*1000));
             roomSelected=true;classicTrying=false;MarkConnected();
-        }else if(roomSelected && p.Kind==SteamPacketKind.Reply && pending!=null && p.Sequence==requestSequence){
+        }else if(p.Kind==SteamPacketKind.Reply && pending!=null && p.Sequence==requestSequence){
             pipe.ConfirmByResponse();lastContact=now;roomNext=now+12;Route(p);
         }
     }

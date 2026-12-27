@@ -12,7 +12,7 @@ namespace GalaxyCoop.Native
 
             // All callbacks and Unity reads live on the game thread. The background
             // encoder receives only the serialized buffer, never these references.
-            private sealed class CaptureIndex : IDisposable
+            private sealed partial class CaptureIndex : IDisposable
             {
                 internal sealed class Source
                 {
@@ -22,7 +22,11 @@ namespace GalaxyCoop.Native
                     internal Tag Tag;
                     internal HotRow Hot;
                     internal BuildingComplete Fixed;
-                    internal SceneEntry Key;
+                    internal SceneEntry Key,Living;
+                    internal Region Area;
+                    internal int Stamp,World,Layer,Checks;
+                    internal float SeenAt;
+                    internal double Tick;
                 }
                 private readonly SaveManager manager;
                 private readonly ConduitFlow liquid,gas;
@@ -33,6 +37,8 @@ namespace GalaxyCoop.Native
                 // immediately, without retaining old game objects until another request.
                 private readonly Stack<int> available=new Stack<int>();
                 private int topology;
+                internal readonly HashSet<GameObject> Sites=new HashSet<GameObject>();
+                private readonly Dictionary<Tag,bool> siteTags=new Dictionary<Tag,bool>();
                 internal long Hits,Reads,IndexHits,Registered,Removed,Signals,Inventories,OreEvents,PipeChanges;
                 internal CaptureIndex(SaveManager manager)
                 {
@@ -51,6 +57,15 @@ namespace GalaxyCoop.Native
                     if(known.ContainsKey(root))return;
                     var s=new Source{Root=root,Object=root.gameObject,Tag=tag};
                     known.Add(root,s);
+                    try{
+                        var id=s.Object.GetComponent<KPrefabID>().PrefabTag;
+                        bool site;
+                        if(!siteTags.TryGetValue(id,out site)){
+                            var prefab=Assets.TryGetPrefab(id);
+                            siteTags[id]=site=prefab!=null && SiteViewKind(prefab)!=null;
+                        }
+                        if(site)Sites.Add(s.Object);
+                    }catch(Exception ex){if(!ViewFault(ex))throw;ViewWarning("site index",ex);}
                     if(available.Count==0){s.Slot=sources.Count;sources.Add(s);}
                     else{s.Slot=available.Pop();sources[s.Slot]=s;}
                 }
@@ -58,15 +73,18 @@ namespace GalaxyCoop.Native
                 {
                     if(root==null)return;
                     Add(root,root.GetComponent<KPrefabID>().GetSaveLoadTag());
+                    if(areas.Count!=0)try{Invalidate(Grid.PosToCell(root.gameObject),SceneBits);}catch(Exception ex){if(!ViewFault(ex))throw;ViewWarning("region registration",ex);}
                     Registered++;
                 }
                 private void Unregister(SaveLoadRoot root)
                 {
                     Source s;
                     if(ReferenceEquals(root,null) || !known.TryGetValue(root,out s))return;
-                    known.Remove(root);
+                    known.Remove(root);Sites.Remove(s.Object);
                     if(s.Hot!=null)s.Hot.Detach();
                     available.Push(s.Slot);
+                    if(s.Area!=null)s.Area.Dirty(s.Layer);
+                    s.Area=null;s.Living=null;
                     s.Root=null;s.Object=null;s.Hot=null;s.Key=null;s.Fixed=null;Removed++;
                 }
                 public void Dispose()
@@ -78,13 +96,15 @@ namespace GalaxyCoop.Native
                     liquid.onConduitsRebuilt-=Rebuilt;
                     gas.onConduitsRebuilt-=Rebuilt;
                     foreach(var s in sources)if(s.Hot!=null)s.Hot.Detach();
-                    known.Clear();sources.Clear();available.Clear();Archive.Clear();
+                    areas.Clear();Sites.Clear();siteTags.Clear();known.Clear();sources.Clear();available.Clear();Archive.Clear();
                 }
-                internal IEnumerable<SaveLoadRoot> Collect(WorldContainer world,List<SceneEntry> output,bool lookup,int layers)
+                internal IEnumerable<SaveLoadRoot> Collect(WorldContainer world,List<SceneEntry> output,bool lookup,int layers,PreviewWork work)
                 {
                     Archive.Clear();
                     int end=sources.Count;
                     for(int i=0;i<end;i++){
+                        // Budget cached and non-world roots too, even when none reach the caller.
+                        if(work!=null && work.Pause())yield return null;
                         var s=sources[i];
                         if(s.Root==null)continue;
                         var obj=s.Object;
@@ -98,10 +118,25 @@ namespace GalaxyCoop.Native
                             }
                             s.Key=null;s.Fixed=null;
                         }
+                        if(!lookup && publishing && s.Living!=null){
+                            try{if(UseLife(s,world,output,layers))continue;}
+                            catch(Exception ex){if(!ViewFault(ex))throw;ViewWarning("life cache W"+world.id,ex);}
+                            s.Living=null;s.Area=null;
+                        }
                         if(!lookup && s.Hot!=null){
-                            if((layers&s.Hot.Layer)==0)continue;
+                            if((layers&(s.Area==null?s.Hot.Layer:s.Layer))==0)continue;
                             bool appended=false;
-                            try{appended=s.Hot.TryAppend(world,output);}
+                            try{
+                                if(publishing && s.Area!=null){
+                                    if(world.id!=s.World && obj.GetMyWorldId()!=world.id)continue;
+                                    if(s.World==world.id && InWorld(world,s.Hot.Entry.Cell) && Fresh(s) && s.Hot.TryRegion(world,output)){
+                                        Hits++;continue;
+                                    }
+                                }
+                                int before=output.Count;
+                                appended=s.Hot.TryAppend(world,output);
+                                if(publishing && appended && output.Count>before)Track(s,s.Hot.Entry,s.Hot.Layer);
+                            }
                             catch(Exception ex){ViewWarning("cache W"+world.id,ex);}
                             if(appended){
                                 // An item that moved onto a rail is later folded into its
@@ -109,7 +144,7 @@ namespace GalaxyCoop.Native
                                 if(s.Hot.IsLoose)Archive.Add(s);
                                 Hits++;continue;
                             }
-                            s.Hot.Detach();s.Hot=null;
+                            s.Hot.Detach();s.Hot=null;s.Area=null;
                         }
                         if(!BelongsTo(s.Root,world))continue;
                         if(!lookup)Archive.Add(s);
@@ -120,6 +155,11 @@ namespace GalaxyCoop.Native
                 }
                 internal void Remember(SaveLoadRoot root,SceneEntry entry,BuildingComplete building,bool lookup)
                 {
+                    if(publishing && !lookup && (entry.Kind=="plant" || entry.Kind=="animal") && entry.Vine==null){
+                        Source life;
+                        if(known.TryGetValue(root,out life)){Track(life,entry,Life);life.Living=entry;}
+                        return;
+                    }
                     if(entry.Kind=="building"){
                         if(building==null || (!PassiveStructure(building.Def) &&
                             entry.Tag!=StorageLockerConfig.ID && entry.Tag!=LogicSwitchConfig.ID))return;
@@ -132,10 +172,13 @@ namespace GalaxyCoop.Native
                     if(!known.TryGetValue(root,out s))return;
                     if(lookup){
                         if(building!=null){s.Key=entry;s.Fixed=building;}
-                    }else s.Hot=new HotRow(this,s,entry,building);
+                    }else{
+                        s.Hot=new HotRow(this,s,entry,building);
+                        if(publishing){s.Hot.BindRegion();Track(s,entry,s.Hot.Layer);}
+                    }
                 }
 
-                internal sealed class HotRow
+                internal sealed partial class HotRow
                 {
                     private readonly CaptureIndex index;
                     private readonly Source source;

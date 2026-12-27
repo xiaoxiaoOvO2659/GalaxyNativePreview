@@ -28,6 +28,9 @@ namespace GalaxyCoop.Native
         internal bool ImpactPlaying;
         internal int StoryPlaying;
         [KSerialization.Serialize] public int FilmLocal;
+        [KSerialization.Serialize] public bool IndividualAchievements;
+        [KSerialization.Serialize] public List<string> SharedAchievements=new List<string>();
+        internal int TeamRevision;
         [KSerialization.Serialize] public int FilmSent;
         [KSerialization.Serialize] public int FilmReceived;
         [KSerialization.Serialize] public int FilmHandled;
@@ -354,6 +357,7 @@ namespace GalaxyCoop.Native
                 if(fourCodec){
                     replica.RootsByWorld[destination.id]=stagedRoots;
                     replica.ReceivedByWorld[destination.id]=stagedVersion;
+                    ShowCommittedWorld(replica,destination,fourSource);
                     if(fourQueue.Count==0 && four.rejectedViews.Count==0)replica.FourSeen[fourSource]=fourHead;
                     stagedBytes=null;
                     return;
@@ -433,10 +437,16 @@ namespace GalaxyCoop.Native
                         writer.Write(0);return;
                     }
                     if(captureIndex==null)captureIndex=new CaptureIndex(SaveLoader.Instance.saveManager);
-                    var rows=(layers!=0 && (layers&SceneBits)==0)?new List<SceneEntry>():
-                        ReadLayers(world,false,false,captureIndex,false,layers==0?Everything:layers);
+                    List<SceneEntry> rows;
+                    if(layers!=0 && (layers&SceneBits)==0)rows=new List<SceneEntry>();
+                    else{
+                        if(fourCodec && layers!=0 && !world.IsModuleInterior)captureIndex.StartRegions(auditPublication);
+                        try{rows=ReadLayers(world,false,false,captureIndex,false,layers==0?Everything:layers);}
+                        finally{captureIndex.EndRegions();}
+                    }
                     if(layers!=0 && (layers&Goods)==0)
                         for(int i=0;i<rows.Count;i++)rows[i]=rows[i].WithoutStock();
+                    if(fourCodec && !world.IsModuleInterior && (layers&SiteLayers)!=0)CaptureSiteViews(world,rows,layers);
                     var sceneStart=stream.Position;
                     writer.Write(0);
                     WriteRows(writer,rows);
@@ -515,7 +525,14 @@ namespace GalaxyCoop.Native
                 internal byte Disease;
             }
 
-            private int ApplyPlanet(WorldContainer world, byte[] bytes,bool transferring=false,int layers=0)
+            private int ApplyPlanet(WorldContainer world, byte[] bytes,bool transferring=false,int layers=0,RegionView regions=null)
+            {
+                // Handoffs and the legacy pair codec run through the same checks synchronously.
+                int count=0;
+                foreach(int value in PlanetSteps(world,bytes,transferring,layers,regions,null))count=value;
+                return count;
+            }
+            private IEnumerable<int> PlanetSteps(WorldContainer world,byte[] bytes,bool transferring,int layers,RegionView regions,PreviewWork work)
             {
                 var changes = new List<UpdateCell>();
                 var reveals = new List<KeyValuePair<int,byte>>();
@@ -534,6 +551,11 @@ namespace GalaxyCoop.Native
                     for (int y = 0; y < height; y++)
                     for (int x = 0; x < width; x++)
                     {
+                        if(work!=null && (x&31)==0 && work.Expired)yield return 0;
+                        if(regions!=null && x%RegionView.Edge==0){
+                            int skip=regions.Skip(x,y);
+                            if(skip>0){stream.Position+=skip;x+=RegionView.Edge-1;continue;}
+                        }
                         int cell = Grid.XYToCell(world.WorldOffset.x + x, world.WorldOffset.y + y);
                         byte value=reader.ReadByte();
                         if(value==2 && layers!=0)continue;
@@ -573,7 +595,17 @@ namespace GalaxyCoop.Native
                         }
                     }
                     int buildingCount=0;
-                    var scene=DecodeScene(world,reader,0,0,transferring,n=>buildingCount=n);
+                    List<SceneEntry> scene;
+                    if(work!=null && !world.IsModuleInterior && stream.Length-stream.Position>=32768){
+                        int length=reader.ReadInt32();
+                        if(length<2 || length>SceneLimit || length>stream.Length-stream.Position-4)
+                            throw new InvalidDataException("星球场景包长度错误");
+                        var parse=UnpackPreview(bytes,(int)stream.Position,length,width*height);
+                        stream.Position+=length;
+                        while(!parse.IsCompleted)yield return 0;
+                        scene=parse.GetAwaiter().GetResult();
+                        foreach(int pause in ValidateEntries(world,scene,0,0,false,n=>buildingCount=n,work))yield return pause;
+                    }else scene=DecodeScene(world,reader,0,0,transferring,n=>buildingCount=n);
                     // Keep the raw archive opaque, separate from validated scene updates.
                     byte[] original;
                     int count=ReadBuildings(reader,scene,transferring,out original,buildingCount);
@@ -589,17 +621,25 @@ namespace GalaxyCoop.Native
                     if(original!=null)replica.OwnerBuildings[world.id]=original;
                     if(layers!=0 && (count!=0 || stream.Position!=stream.Length || scene.Any(e=>(LayerOf(e)&layers)==0)))
                         throw new InvalidDataException("订阅图层与星球场景不符");
+                    if(!transferring && fourCodec && (layers&SiteLayers)!=0)RememberSites(world,scene,layers);
                     if(replica.Crewless){
                         if(layers==0)StageScene(scene);
-                        else if((layers&SceneBits)!=0)StageLayers(scene,layers);
+                        else if((layers&SceneBits)!=0){
+                            foreach(int pause in PrepareLayers(scene,layers,null,work))yield return pause;
+                        }
                     }
                     // Update fog without invoking Grid.OnReveal and spawning a second set of objects.
-                    foreach(var reveal in reveals)Grid.Visible[reveal.Key]=reveal.Value;
+                    foreach(var reveal in reveals){
+                        if(work!=null && work.Pause())yield return 0;
+                        Grid.Visible[reveal.Key]=reveal.Value;
+                    }
                     replacedCells+=changes.Count;
-                    foreach (var change in changes)
+                    foreach (var change in changes){
+                        if(work!=null && work.Pause())yield return 0;
                         SimMessages.ReplaceElement(change.Cell, change.Element, null, change.Mass, change.Temperature,
                             change.Disease, change.DiseaseCount);
-                    return checked(count+scene.Count);
+                    }
+                    yield return checked(count+scene.Count);
                 }
             }
         }

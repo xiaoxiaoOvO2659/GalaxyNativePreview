@@ -56,15 +56,27 @@ namespace GalaxyCoop.Native {
                 routeError=true;
             }
         }
+        internal bool coldTcp;
+        internal bool AutoFriends(SteamLobby ui){
+            if(me==0 || Size<3 || manualOffline || ui==null || !SafeSwitch || !ui.FreeToReconnect ||
+               Codec.FourStaged || restoring || recovering || waitingMatch || blocked || ClosingRoom)return false;
+            try{return RestoreFriends(ui,false);}
+            catch(Exception e){
+                Debug.LogWarning("[Galaxy Peers] automatic restore deferred "+e.GetType().Name);
+                if(!FourActive && retryAt==0)Later();
+                return false;
+            }
+        }
         internal bool RestoreFriends(SteamLobby ui,bool manual){
             if(me==0 || Size<3 || !PlainPath(PeerFile))return false;
-            if(!SafeSwitch || enrollPath!=null || ClosingRoom || !ui.FreeToReconnect || FourActive)
+            bool reuse=!manual && coldTcp && FourGuest && joiningCode!=null && !linkSaved && !peersOnly && !switching;
+            if(!SafeSwitch || enrollPath!=null || ClosingRoom || !ui.FreeToReconnect || (FourActive && !reuse))
                 throw new IOException("请先完成存档、归属或交割恢复，再尝试直连");
             if(new FileInfo(PeerFile).Length>4096 || !PlainPath(LastPath))throw new InvalidDataException("本席重连记录不可用，请重新配对");
             var rows=File.ReadAllLines(PeerFile);var last=File.ReadAllLines(LastPath);
             if(rows.Length!=10 || rows[0]!="GTF311" || rows[9]!=Seal(rows) || (rows[4]!="D" && rows[4]!="H"))
                 throw new InvalidDataException("好友直连记录不完整，请使用原房间重新配对");
-            if(!manual && rows[4]!="D")return false;
+            if(reuse && (last.Length!=4 || last[1]!="TCP" || last[2]!=joiningAddress || last[3]!=joiningCode))return false;
             if(last.Length!=4 || last[0]!=LinkScope || rows[1]!=ScopeForPeers(last)){
                 if(!manual)return false; // A newer primary pairing supersedes the local shortcut.
                 throw new InvalidDataException("房间、版本或归属已变化，请先连接房主");
@@ -92,11 +104,14 @@ namespace GalaxyCoop.Native {
             }
             if(!restored.Any(x=>x!=null))return false;
             try{
-                if(!steam)JoinFour(last[2],last[3],null);
+                if(!steam){if(!reuse)JoinFour(last[2],last[3],null);}
                 else{RequireSetup();FourGuest=fourPlaying=true;fourIssue=null;}
                 hub=prior;meshSteam=steam;steamSelf=self;steamScope=BitConverter.ToUInt64(prior.ToByteArray(),0)|1UL;
                 Array.Copy(restored,cards,4);
-                BeginPeers();
+                coldTcp=false;BeginPeers();
+                // A cold guest has no live meshRoom. A retained lobby can still
+                // be verified even if the paired host does not advertise presence.
+                if(steam)ulong.TryParse(last[3],out cachedHostRoom);
                 Debug.Log("[Galaxy Peers] restored routes P"+(me+1));
                 return true;
             }catch{EndFour();throw;}

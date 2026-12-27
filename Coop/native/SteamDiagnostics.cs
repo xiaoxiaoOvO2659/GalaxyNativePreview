@@ -93,7 +93,7 @@ namespace GalaxyCoop.Native {
                 SendClassic(sender,new SteamPacket(SteamPacketKind.ProbeReply,LobbyId,p.Sequence,Empty));
             }else if(p.Kind==SteamPacketKind.Request && classicReady.Contains(sender))RouteFour(sender,p,true);
         }else if(p.Kind==SteamPacketKind.ProbeReply && SelectClassic(p.Sequence,Time.realtimeSinceStartup))MarkConnected();
-        else if(classicSelected && connected && p.Kind==SteamPacketKind.Reply)Route(p);
+        else if(sender==peer && connected && p.Kind==SteamPacketKind.Reply)Route(p);
     }
     private Callback<LobbyInvite_t> offers;
     private Callback<LobbyChatMsg_t> roomMessages;
@@ -121,7 +121,8 @@ namespace GalaxyCoop.Native {
         TraceNet("room "+(reply?"ack":"hello")+" queued="+ok);
     }
     private void LobbyMessage(LobbyChatMsg_t msg){
-        if(NativeMod.PeerMode){MeshMessage(msg);return;}
+        if(NativeMod.PeerMode && msg.m_ulSteamIDLobby==meshRoom.m_SteamID &&
+           !(testingReturn && meshRoom==lobby && msg.m_ulSteamIDUser==owner.m_SteamID)){MeshMessage(msg);return;}
         if(!steamFour || lobby==CSteamID.Nil || msg.m_ulSteamIDLobby!=LobbyId || NativeMod.ClosingRoom)return;
         try{
             var data=new byte[4096];CSteamID sender;EChatEntryType kind;
@@ -140,7 +141,9 @@ namespace GalaxyCoop.Native {
                 answered[sender]=Time.realtimeSinceStartup+2;
                 TraceNet("room hello received "+Token(sender.m_SteamID));
                 SendBeacon(sender,nonce,true);Nudge(sender);
-            }else if(Checking && sender==owner && nonce==roomChallenge && !roomConfirmed){
+            }else if(Checking && sender==owner && nonce==roomChallenge){
+                NoteHostResponse(Time.realtimeSinceStartup);
+                if(roomConfirmed)return;
                 roomConfirmed=true;probeAt=0;Allow(sender);TraceNet("room ack verified");
             }
         }catch(Exception ex){TraceNet("room chat "+ex.GetType().Name);}

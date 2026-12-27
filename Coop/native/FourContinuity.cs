@@ -23,7 +23,7 @@ namespace GalaxyCoop.Native {
         if(steam)ui.DetachLobby();
     }
     internal static bool LeaveForInvite(){
-        if(!PeerMode || !four.SafeSwitch)return false;
+        if(!PeerMode || !four.SafeReturn)return false;
         EndFour();return true;
     }
 
@@ -49,15 +49,20 @@ namespace GalaxyCoop.Native {
         internal ulong steamScope;
         private Task<byte[]> primaryProbe;
         private float primaryProbeAt;
-        private bool returning;
         private const int PeerMagic=0x31445047;
         private static int PeerPort(int lo,int hi){return 39778+lo*2+hi-1;}
-        internal bool SafeSwitch {get{return !Frozen && !damaged && change==null && !ownershipPending &&
+        private bool SwitchReady {get{return !Frozen && !damaged && change==null &&
             retiring<0 && clashes.Count==0 && committing==null && !Applying && activeSave==null && Game.Instance.CanSave();}}
+        internal bool SafeSwitch {get{return !ownershipPending && SwitchReady;}}
+        // A provisional colony can only be registered by the original host.
+        // Do not deadlock that return on its own pending report. The normal
+        // ownership and freight gates still apply after the handshake.
+        internal bool SafeReturn {get{return SwitchReady && (!ownershipPending ||
+            peersOnly && me>0 && proposals.Count==0 && Mine().Any(id=>!Mark.FourOwners.ContainsKey(id)));}}
         internal string PeerSummary(){
             var seats=Enumerable.Range(1,Size-1).Where(i=>i!=me && lanes[i].TradeReady).Select(i=>Player(i)).ToArray();
             return (seats.Length==0?"正在连接原房间好友":"可交割   "+string.Join("、",seats))+
-                "\n公共资源记在本席，房主回来后结算。\n"+(meshSteam?"房主重新开房后，请接受新邀请。":"等待房主一键重连，原地址和席位码可自动恢复。");
+                "\n公共资源记在本席，房主回来后结算。\n"+(meshSteam?"正在自动查找房主的 Steam 房间。":"房主上线后将自动恢复原连接。");
         }
         private void NoteEndpoint(int i,int channel,bool steam){
             if(!steam && fourServers==null)return;
@@ -122,13 +127,19 @@ namespace GalaxyCoop.Native {
             for(int i=1;i<Size;i++)if(cards[i]!=null && !cards[i].Admitted)cards[i]=null;
             if(!cards.Any(c=>c!=null))return false;
             retryPrimaryAt=0;priorPrimary=instance;meshSteam=steam;switching=true;
+            LastOwnerForMesh=steam?SteamLobby.Instance.CurrentHost:0;
             for(int i=0;i<Size;i++)links[i].Contact=-100;
             Show("正在切换至好友直连，等待本机保存完成");return true;
         }
         private void BeginPeers(){
             var saved=(RouteCard[])cards.Clone();
             bool steam=meshSteam,manual=manualPeers;var prior=hub;
+            ulong original=switching?LastOwnerForMesh:0,self=steamSelf,scope=steamScope;
             Connect();hub=prior;CancelAuto();linkSaved=true;
+            if(steam){
+                steamSelf=self;steamScope=scope;
+                LastOwnerForMesh=original!=0?original:LastOwner;
+            }
             Array.Copy(saved,cards,4);meshSteam=steam;peersOnly=true;manualPeers=manual;
             if(!steam)for(int i=me+1;i<Size;i++)if(cards[i]!=null){
                 try{cards[i].Listener=new RoomServer(IPAddress.Any,cards[i].Secret,PairProtocol.MaxPacket,PeerPort(me,i),15000){ReplyWaitMs=45000};}
@@ -144,7 +155,8 @@ namespace GalaxyCoop.Native {
                 if(c.Flight!=null)ObservePeer(c.Flight);
             }
             if(primaryProbe!=null)ObservePeer(primaryProbe);
-            manualPeers=false;primaryProbe=null;primaryProbeAt=0;peersOnly=switching=meshSteam=returning=false;
+            manualPeers=false;primaryProbe=null;primaryProbeAt=0;peersOnly=switching=meshSteam=false;
+            LastOwnerForMesh=cachedHostRoom=steamSelf=steamScope=0;
             Array.Clear(cards,0,4);Array.Clear(secrets,0,16);
             hub=Guid.Empty;writtenRoutes=null;saveRoutesAt=0;
         }
@@ -152,16 +164,20 @@ namespace GalaxyCoop.Native {
             t.ContinueWith(x=>{var ignored=x.Exception;},TaskContinuationOptions.OnlyOnFaulted);
         }
         private byte[] ReturnProbe(){return BitConverter.GetBytes(PeerMagic).Concat(room.ToByteArray()).Concat(BitConverter.GetBytes(PairProtocol.Profile)).ToArray();}
-        internal bool IsReturnProbe(byte[] data){return me==0 && instance!=Guid.Empty && data.Length==28 && data.SequenceEqual(ReturnProbe());}
+        internal static bool ProbeEnvelope(byte[] data){return data.Length==28 && BitConverter.ToInt32(data,0)==PeerMagic;}
+        internal bool IsReturnProbe(byte[] data){return me==0 && instance!=Guid.Empty && !damaged && change==null && !Frozen && ProbeEnvelope(data) && data.SequenceEqual(ReturnProbe());}
         private void CheckReturn(float now){
+            bool returning=false;
             if(primaryProbe!=null && primaryProbe.IsCompleted){
-                var t=primaryProbe;primaryProbe=null;primaryProbeAt=now+4;
-                if(t.Status==TaskStatus.RanToCompletion)returning=t.Result.SequenceEqual(ReturnProbe());
+                var t=primaryProbe;primaryProbe=null;
+                if(t.Status==TaskStatus.RanToCompletion)returning=now-primaryProbeAt<=8 && t.Result!=null && t.Result.SequenceEqual(ReturnProbe());
                 else {var ignored=t.Exception;}
+                primaryProbeAt=now+(returning?1:4);
             }
-            if(!returning && primaryProbe==null && now>=primaryProbeAt)primaryProbe=fourExchange(ReturnProbe());
-            if(returning && SafeSwitch){
-                Connect();fourIssue=null;
+            if(!returning && primaryProbe==null && now>=primaryProbeAt)try{primaryProbeAt=now;primaryProbe=fourExchange(ReturnProbe());}
+            catch(Exception e){primaryProbeAt=now+4;Debug.LogWarning("[Galaxy return] "+e.Message);}
+            if(returning && SafeReturn){
+                Connect();coldTcp=true;fourIssue=null;
                 Show("房主已返回，正在核对交割并合并公共数据");
                 Debug.Log("[Galaxy Peers] returning to primary");
             }
@@ -182,7 +198,7 @@ namespace GalaxyCoop.Native {
                 w.Write(Mark.FourOwners.Count);
                 foreach(var row in Mark.FourOwners.OrderBy(x=>x.Key)){w.Write(row.Key);w.Write(row.Value);}
                 w.Write(p.Instance.ToByteArray());w.Write(serial);
-                WriteNickname(w);WritePlan(w,i);w.Write(confirmed[i]);
+                WriteNickname(w);WritePlan(w,i);w.Write(PeerReady(confirmed[i]));
                 WriteMail(w,lanes[i].SendLane());
                 WriteFrame(w,p);PeerOut+=s.Length;return s.ToArray();
             }
@@ -211,11 +227,18 @@ namespace GalaxyCoop.Native {
                 if(request && p.Sequence>0 && !Online(i))throw new TimeoutException();
                 if(idCall==Guid.Empty || idCall!=p.Instance || serial<1 || serial!=p.Sequence+1)
                     throw new InvalidDataException("好友直连次序异常");
-                ReadNickname(r,i);ReadPlan(r,i);bool readyOnPeer=r.ReadBoolean();
+                ReadNickname(r,i);ReadPlan(r,i);byte readyFlags=r.ReadByte();
                 var msg=ReadMail(r);
                 if(msg==null)throw new InvalidDataException("缺少好友交割账本");
                 p.Contact=Time.realtimeSinceStartup;p.Sequence=serial;
-                lanes[i].ReadLane(msg);ReadFrame(r,p,i);cards[i].RemoteReady=readyOnPeer;
+                lanes[i].ReadLane(msg);ReadFrame(r,p,i);cards[i].RemoteReady=ReadPeerReady(i,readyFlags);
+                // Direct lanes carry group chat without a host community heartbeat.
+                Group.Last=p.Contact;
+                Group.DirectResponse(p.Contact);
+                if(!request){
+                    int ms=Math.Max(1,Math.Min(15000,(int)((p.Contact-cards[i].Started)*1000)));
+                    Group.Sample(ms);ObserveDelay(i,ms);
+                }
             }
         }
         private void RetryPeerLater(int i,string reason){
@@ -225,7 +248,7 @@ namespace GalaxyCoop.Native {
             Show(Player(i)+" · "+LocaleGT.T("直连核对失败，10 秒后自动重试")+" · "+reason);
         }
         private byte[] PeerAnswer(int i,byte[] data){
-            if(!peersOnly || i<=me || cards[i]==null || returning || Time.realtimeSinceStartup<cards[i].Next)return new byte[]{0};
+            if(!peersOnly || i<=me || cards[i]==null || Time.realtimeSinceStartup<cards[i].Next)return new byte[]{0};
             if(data.Length>=4 && BitConverter.ToInt32(data,0)==HostedMagic)return new byte[]{0};
             try{ReadDirect(i,data,true);return PeerPacket(i,links[i].Sequence);}
             catch(TimeoutException){return new byte[]{0};}
@@ -235,6 +258,7 @@ namespace GalaxyCoop.Native {
                 return new byte[]{2};
             }
         }
+        private ulong LastOwnerForMesh,cachedHostRoom;
         private void PeerTick(){
             float now=Time.realtimeSinceStartup;
             if(meshSteam){
@@ -242,14 +266,22 @@ namespace GalaxyCoop.Native {
                 if(SteamLobby.Instance.SelfId!=steamSelf)
                     throw new IOException("好友直连中断，请核对 Steam 登录状态");
                 SteamLobby.Instance.ReceiveDirect();
+                bool ready=!manualPeers && SafeReturn;
+                string scope=PairScope;
+                if(SteamLobby.Instance.MaintainRetained(now,LastOwnerForMesh,scope,me,ready))return;
+                if(ready && SteamLobby.Instance.ReturnToHost(now,LastOwnerForMesh,scope,cachedHostRoom))return;
             }else if(!manualPeers)CheckReturn(now);
-            if(!peersOnly || returning)return;
+            if(!peersOnly)return;
             for(int i=1;i<Size;i++){
                 var c=cards[i];if(i==me || c==null || float.IsPositiveInfinity(c.Next))continue;
                 if(!Online(i))c.RemoteReady=false;
                 if(i>me){
                     int seat=i;
-                    if(c.Listener!=null)c.Listener.Tick(data=>PeerAnswer(seat,data));
+                    if(c.Listener!=null && now>=c.Next)try{c.Listener.Tick(data=>PeerAnswer(seat,data));}
+                    catch(Exception e){
+                        if(!PairRoom.ViewFault(e) || committing!=null && committing==lanes[i])throw;
+                        RetryPeerLater(i,e.GetBaseException().Message);
+                    }
                     continue;
                 }
                 if(c.Flight!=null){
@@ -268,14 +300,16 @@ namespace GalaxyCoop.Native {
                         if(!PairRoom.ViewFault(bad) || committing==lanes[i] && committing!=null)throw;
                         RetryPeerLater(i,bad.Message);continue;
                     }
-                    ObserveDelay(i,(int)((now-c.Started)*1000));
+
                     c.Next=now+(links[i].Send==null && links[i].Receive==null?PortraitDelay(i,.32f):0);
                 }
                 if(now<c.Next || Applying || committing!=null || (meshSteam && !SteamLobby.Instance.MeshReady(c.Steam,now)))continue;
                 if(c.Call==Guid.Empty || (links[i].Sequence>0 && !Online(i))){
                     c.Call=Guid.NewGuid();NewPipe(i,c.Call);
                 }
-                c.Started=now;byte[] packet=PeerPacket(i,checked(links[i].Sequence+1));
+                c.Started=now;byte[] packet;
+                try{packet=PeerPacket(i,checked(links[i].Sequence+1));}
+                catch(Exception e){if(!PairRoom.ViewFault(e))throw;RetryPeerLater(i,e.GetBaseException().Message);continue;}
                 if(meshSteam){
                     c.SteamWait=new TaskCompletionSource<byte[]>();c.Flight=c.SteamWait.Task;c.Deadline=now+45;
                     try{c.Serial=SteamLobby.Instance.PeerRequest(c.Steam,packet);}
@@ -292,8 +326,8 @@ namespace GalaxyCoop.Native {
             var c=session.cards[i];
             if(c==null || float.IsPositiveInfinity(c.Next))return;
             if(i>session.me && packet.Kind==SteamPacketKind.Request)
-                try{ui.PeerReply(c.Steam,packet.Sequence,session.PeerAnswer(i,packet.Body));}
-                catch(IOException){session.links[i].Contact=-100;session.confirmed[i]=false;}
+                try{ui.AnswerMesh(c.Steam,packet,data=>session.PeerAnswer(i,data));}
+                catch(IOException ex){Debug.LogWarning("[Galaxy peer reply] "+ex.Message);}
             if(i<session.me && packet.Kind==SteamPacketKind.Reply && c.SteamWait!=null && packet.Sequence==c.Serial)
                 c.SteamWait.TrySetResult(packet.Body);
         }
@@ -310,38 +344,50 @@ namespace GalaxyCoop.Native {
     private CSteamID meshRoom;
     private readonly Dictionary<ulong,int> meshPaths=new Dictionary<ulong,int>();
     private readonly Dictionary<ulong,RoomPipe> meshPipes=new Dictionary<ulong,RoomPipe>();
-    private sealed class MeshHealth {
-        internal uint Probe;
-        internal float Next,Last,Until;
-        internal int Wins;
-    }
-    private readonly Dictionary<ulong,MeshHealth> meshHealth=new Dictionary<ulong,MeshHealth>();
+    private readonly Dictionary<ulong,SteamPath> meshHealth=new Dictionary<ulong,SteamPath>();
+    private readonly SteamReplies meshReplies=new SteamReplies();
     private int incomingPath;
     internal void DetachLobby(){
+        waitingHost=0;
+        keepNonce=null;keepNext=0;
         if(directScope==0 && HasLobby)meshRoom=lobby;
         ResetRoom("原房主离线，转入好友直连",true,true);
     }
     private void ReleaseMesh(){
+        waitingHost=0;
+        keepNonce=null;keepNext=0;
+        watchReady=false;watchRoom=0;watchNext=watchUntil=0;
         foreach(var pipe in meshPipes.Values)pipe.Close();
-        meshPipes.Clear();meshPaths.Clear();meshHealth.Clear();
+        meshPipes.Clear();meshPaths.Clear();meshHealth.Clear();meshReplies.Clear();
         var old=meshRoom;meshRoom=CSteamID.Nil;
         if(old!=CSteamID.Nil && old!=lobby)SteamMatchmaking.LeaveLobby(old);
     }
     internal bool MeshReady(ulong to,float now){
-        int path;if(!meshPaths.TryGetValue(to,out path) || path!=2)return true;
-        RoomPipe pipe;
-        if(meshPipes.TryGetValue(to,out pipe) && pipe.Ready)return true;
-        if(now>=meshHealth[to].Until)RotatePeer(to);
-        return false;
+        SteamPath state;RoomPipe pipe;
+        return !meshHealth.TryGetValue(to,out state) || state.Active!=2 ||
+            (meshPipes.TryGetValue(to,out pipe) && pipe.Ready && !pipe.Busy);
     }
     internal void RotatePeer(ulong to){
-        int path;meshPaths.TryGetValue(to,out path);
-        int next=(path+1)%(meshRoom==CSteamID.Nil?2:3);
-        meshPaths[to]=next;meshHealth[to]=new MeshHealth{Until=Time.realtimeSinceStartup+25};
+        meshHealth.Remove(to);meshPaths.Remove(to);
         RoomPipe pipe;
         if(meshPipes.TryGetValue(to,out pipe)){pipe.Close();meshPipes.Remove(to);}
-        if(next==2)meshPipes[to]=new RoomPipe(meshRoom.m_SteamID,to,false);
-        TraceNet("peer retry path="+next);
+    }
+    private void TickMeshPath(ulong to,SteamPath state,float now){
+        ProbePaths(state,now,PeerScope,(packet,k)=>MeshSend(to,packet,k));
+        RoomPipe pipe;
+        bool ready=meshPipes.TryGetValue(to,out pipe) && pipe.Ready && !pipe.Busy;
+        if(state.Stalled(now) && pipe==null && meshRoom!=CSteamID.Nil)
+            meshPipes[to]=new RoomPipe(meshRoom.m_SteamID,to,false);
+        int target=state.Choose(now,ready);
+        if(target==state.Active)return;
+        if(state.Active==2 && pipe!=null)pipe.ConfirmByResponse();
+        TraceNet("peer route "+state.Active+" -> "+target+" retry="+(state.Flight!=null));
+        meshPaths[to]=target;state.Select(target,now);
+        if(state.Flight!=null)MeshSend(to,state.Flight,target);
+    }
+    internal void AnswerMesh(ulong to,SteamPacket request,Func<byte[],byte[]> dispatch){
+        var reply=meshReplies.Answer(to,request,dispatch);
+        if(reply!=null)MeshSend(to,reply,incomingPath);
     }
     private void MeshSend(ulong to,SteamPacket p,int path){
         if(path==2){
@@ -356,15 +402,17 @@ namespace GalaxyCoop.Native {
         if(!NativeMod.PeerMode || !NativeMod.AllowSteamPeer(from) || from.m_SteamID==SelfId)return;
         var p=SteamPacket.Decode(bytes);
         if(p.Lobby!=PeerScope || PeerScope==0)return;
-        if(path==0 && p.Kind==SteamPacketKind.Probe){
-            MeshSend(from.m_SteamID,new SteamPacket(SteamPacketKind.ProbeReply,PeerScope,p.Sequence,Empty),0);return;
+        if(path<2 && p.Kind==SteamPacketKind.Probe){
+            MeshSend(from.m_SteamID,new SteamPacket(SteamPacketKind.ProbeReply,PeerScope,p.Sequence,Empty),path);return;
         }
-        if(path==0 && p.Kind==SteamPacketKind.ProbeReply){
-            MeshHealth h;
-            if(meshHealth.TryGetValue(from.m_SteamID,out h) && p.Sequence==h.Probe){
-                h.Probe=0;h.Wins++;h.Last=Time.realtimeSinceStartup;
-            }
+        SteamPath state;
+        if(p.Kind==SteamPacketKind.ProbeReply){
+            if(meshHealth.TryGetValue(from.m_SteamID,out state))state.Echo(path,p.Sequence,Time.realtimeSinceStartup);
             return;
+        }
+        if(p.Kind==SteamPacketKind.Reply){
+            if(!meshHealth.TryGetValue(from.m_SteamID,out state) || !state.Done(p,Time.realtimeSinceStartup))return;
+            RoomPipe pipe;if(meshPipes.TryGetValue(from.m_SteamID,out pipe))pipe.ConfirmByResponse();
         }
         incomingPath=path;
         try{NativeMod.DirectPacket(from,p,this);}finally{incomingPath=0;}
@@ -375,6 +423,9 @@ namespace GalaxyCoop.Native {
             CSteamID from;EChatEntryType kind;var b=new byte[4096];
             int n=SteamMatchmaking.GetLobbyChatEntry(meshRoom,(int)msg.m_iChatID,out from,b,b.Length,out kind);
             ulong id=from.m_SteamID;
+            if(n==37 && waitingHost!=0 && id==waitingHost && id==msg.m_ulSteamIDUser && kind==EChatEntryType.k_EChatEntryTypeChatMsg){
+                Array.Resize(ref b,n);ReturnAck(Time.realtimeSinceStartup,id,b);return;
+            }
             if(n<43 || n>b.Length || id!=msg.m_ulSteamIDUser || id==SelfId || !NativeMod.AllowSteamPeer(from) ||
                kind!=EChatEntryType.k_EChatEntryTypeChatMsg || BitConverter.ToInt32(b,0)!=RoomPipe.Magic ||
                BitConverter.ToUInt64(b,4)!=meshRoom.m_SteamID || BitConverter.ToUInt64(b,12)!=SelfId)return;
@@ -392,18 +443,16 @@ namespace GalaxyCoop.Native {
     private static ulong PeerScope {get{return NativeMod.PeerScopeId;}}
     internal uint PeerRequest(ulong to,byte[] data){
         uint serial=NextSequence();
-        int path=0;
-        if(NativeMod.PeerMode && meshPaths.TryGetValue(to,out path) && path!=0){
-            var h=meshHealth[to];float now=Time.realtimeSinceStartup;
-            if(h.Wins>=3 && now-h.Last<6){meshPaths[to]=path=0;TraceNet("peer upgraded to P2P");}
-            else if(now>=h.Next){
-                if(h.Probe!=0)h.Wins=0;
-                h.Probe=NextSequence();h.Next=now+5;
-                try{MeshSend(to,new SteamPacket(SteamPacketKind.Probe,PeerScope,h.Probe,Empty),0);}
-                catch(IOException){h.Wins=0;}
-            }
+        var packet=new SteamPacket(SteamPacketKind.Request,PeerScope,serial,data);
+        if(!NativeMod.PeerMode){MeshSend(to,packet,0);return serial;}
+        SteamPath state;float now=Time.realtimeSinceStartup;
+        if(!meshHealth.TryGetValue(to,out state)){
+            meshHealth[to]=state=new SteamPath(0,now);meshPaths[to]=0;
         }
-        MeshSend(to,new SteamPacket(SteamPacketKind.Request,PeerScope,serial,data),path);return serial;
+        state.Begin(packet,now);
+        try{MeshSend(to,packet,state.Active);}
+        catch(IOException ex){state.Failed(now);TraceNet("peer send "+ex.Message);}
+        return serial;
     }
     internal void PeerReply(ulong to,uint serial,byte[] data){
         MeshSend(to,new SteamPacket(SteamPacketKind.Reply,PeerScope,serial,data),incomingPath);
@@ -420,6 +469,8 @@ namespace GalaxyCoop.Native {
                 var b=new byte[size];Buffer.BlockCopy(classicBuffer,0,b,0,b.Length);MeshInput(from,b,1);
             }
         }catch(Exception ex){TraceNet("peer legacy "+ex.GetType().Name);}
+        foreach(var row in meshHealth)try{TickMeshPath(row.Key,row.Value,Time.realtimeSinceStartup);}
+        catch(Exception ex){TraceNet("peer path "+ex.Message);}
         foreach(var pipe in meshPipes.Values)try{
             var b=pipe.Poll(Time.realtimeSinceStartup);
             if(b!=null)SteamMatchmaking.SendLobbyChatMsg(meshRoom,b,b.Length);

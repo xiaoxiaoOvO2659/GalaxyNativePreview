@@ -15,8 +15,18 @@ namespace GalaxyCoop.Native
             return entity!=null && ClusterGrid.Instance!=null && ClusterGrid.Instance.IsCellVisible(entity.Location);
         }
 
-        // A subscribed world may already have a terrain replica without a local observation.
-        // Do not make it a discovered world on load just because it has a peer owner.
+        // Allow a native selector row only after a valid owner snapshot is committed.
+        // Do not expose other worlds or reveal neighboring star chart cells.
+        private static WorldContainer committedView;
+        private static void ShowCommittedWorld(SubscribedPlanet mark,WorldContainer world,int publisher){
+            int owner;
+            if(world==null || world.IsDiscovered || world.IsModuleInterior || publisher==mark.FourSeat ||
+                mark.FourOwners==null || !mark.FourOwners.TryGetValue(world.id,out owner) || owner!=publisher ||
+                !PeerPlanet(mark,world.id))return;
+            try{committedView=world;world.SetDiscovered(false);}
+            catch(Exception e){if(!PairRoom.ViewFault(e))throw;PairRoom.ViewWarning("selector W"+world.id,e);}
+            finally{committedView=null;}
+        }
         [HarmonyPatch(typeof(WorldContainer),"SetDiscovered")]
         private static class LocalSight
         {
@@ -24,7 +34,7 @@ namespace GalaxyCoop.Native
             {
                 if(SaveGame.Instance==null || __instance.IsModuleInterior)return true;
                 var mark=SaveGame.Instance.GetComponent<SubscribedPlanet>();
-                return !PeerPlanet(mark,__instance.id) || mark.Planet==__instance.id || ChartVisible(__instance);
+                return __instance==committedView || !PeerPlanet(mark,__instance.id) || mark.Planet==__instance.id || ChartVisible(__instance);
             }
         }
 

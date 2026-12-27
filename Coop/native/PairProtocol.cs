@@ -62,7 +62,7 @@ namespace GalaxyCoop.Native
     {
         private const int Signature = 0x3150474f;
         internal const int Version = 74;
-        internal const string Release = "0.3.57";
+        internal const string Release = "0.3.69";
         private const int PadLimit=1024;
         internal const int FleetCount=64, GroundCrew=2048, RouteLimit=3*1024;
         internal const int TransferSlice=112*1024;
@@ -95,7 +95,7 @@ namespace GalaxyCoop.Native
         private static void CheckChat(PairPacket p)
         {
             if(p.Latency<0 || p.Latency>15000 || p.ChatId<0 || p.ChatAck<0 ||
-                (p.ChatId==0?p.Message!=null:!ValidMessage(p.Message)))
+                (p.ChatId==0?p.Message!=null:!ValidMessage(p.Message) && !(p.Message!=null && p.Message.Length<=ChatLimit && p.Message.StartsWith("\u001fGTA368|",StringComparison.Ordinal) && ValidMessage(p.Message.Substring(1)))))
                 throw new InvalidDataException("无效的聊天或延迟数据");
         }
 

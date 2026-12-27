@@ -135,8 +135,11 @@ namespace GalaxyCoop.Native {
         string code=HiddenCode(new Rect(222,y+28,299,35),"GTfourKey",fourCode,50);
         if(code!=fourCode){fourCode=code;fourError="";}
         EditMode(GUI.GetNameOfFocusedControl()=="GTnickname" || GUI.GetNameOfFocusedControl()=="GTfourIP" || GUI.GetNameOfFocusedControl()=="GTfourKey");
-        if(Hit(new Rect(21,y+70,500,37),resume?"连接 TCP 房主":"加入 TCP 房间",mint,ink)){
+        if(Hit(new Rect(21,y+70,resume?225:500,37),resume?"连接 TCP 房主":"加入 TCP 房间",mint,ink)){
             LeaveField();NativeMod.JoinFour(fourIp,fourCode,null);fourError="";
+        }
+        if(resume && Hit(new Rect(252,y+70,269,37),"用原席位码连接此 IP",tile,light,14)){
+            LeaveField();NativeMod.ResumeTcpAddress(fourIp);fourError="";
         }
     }
  }

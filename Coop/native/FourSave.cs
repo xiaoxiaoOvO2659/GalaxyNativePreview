@@ -19,6 +19,20 @@ namespace GalaxyCoop.Native
         private static FourSession four;
         internal static SubscribedPlanet FourMarker {get{return four==null?null:four.Mark;}}
         internal static string FourIssue {get{return fourIssue;}}
+        private static int LocalCycle(){
+            var clock=GameClock.Instance;
+            return clock==null?0:1+(int)clock.GetTimeInCycles();
+        }
+        private sealed partial class FourSession {
+            internal readonly int[] peerCycle=new int[4];
+        }
+        internal static string SeatCycle(int seat){
+            if(four==null || seat<0 || seat>=four.peerCycle.Length)return "";
+            int cycle=seat==four.me?LocalCycle():four.peerCycle[seat];
+            bool online=four.Online(seat);
+            if(cycle<=0)return LocaleGT.T(online?"待同步":"离线");
+            return (online?"":LocaleGT.T("离线")+" · ")+LocaleGT.T("周期")+" "+cycle;
+        }
         internal static bool FourOnline(int i){return four!=null && four.Online(i);}
         internal static void RefreshFour(){if(four!=null)four.Refresh();}
         internal static bool FourSave { get {
@@ -191,7 +205,48 @@ namespace GalaxyCoop.Native
                     throw new InvalidDataException("订阅星球 W"+world+" 存在本地复制人，请核对归属");
             }
         }
+        // LoadScreen.DoLoad can swap scenes without Game.OnCleanUp. Disconnect
+        // before ForceStopGame tears down the grid; never retain the old codec.
+        private static WeakReference retiringScene;
+        private sealed partial class FourSession {
+            private static string reloadScope;
+            private static Guid reloadNonce;
+            internal void RememberSeat(){
+                reloadNonce=Guid.Empty;reloadScope=LinkScope;
+                reloadNonce=me>0 && !peersOnly && sequence>0 ? instance : Guid.Empty;
+            }
+            internal void ResumeSeat(){
+                if(reloadNonce!=Guid.Empty && reloadScope==LinkScope)priorPrimary=reloadNonce;
+                reloadNonce=Guid.Empty;reloadScope=null;
+            }
+        }
+        [HarmonyPatch(typeof(LoadScreen),"ForceStopGame")]
+        private static class BeforeNativeReload {
+            private static void Prefix(){
+                if(four==null || loadingFour || ClosingRoom)return;
+                retiringScene=new WeakReference(four.Mark);
+                try{four.RememberSeat();}
+                catch(Exception ex){Debug.LogWarning("[GT Reload] seat "+ex);}
+                Debug.Log("[GT Reload] unbinding previous multiplayer scene");
+                try{if(SteamLobby.Instance!=null)SteamLobby.Instance.EndSession();}
+                catch(Exception ex){Debug.LogWarning("[GT Reload] lobby "+ex);}
+                try{if(FourActive)EndFour();}
+                catch(Exception ex){Debug.LogWarning("[GT Reload] disconnect "+ex);}
+                try{GameCleanup.Prefix();}
+                catch(Exception ex){Debug.LogWarning("[GT Reload] cleanup "+ex);}
+                finally{
+                    // Never run a writer against the next scene. Durable intents
+                    // on disk remain available to the normal recovery path.
+                    four=null;localCheck=null;committing=null;finishingScene=null;
+                    ResetSaveQueue();
+                }
+            }
+        }
         private static void CheckLocalFour(Game game){
+            if(retiringScene!=null){
+                if(ReferenceEquals(retiringScene.Target,SaveGame.Instance.GetComponent<SubscribedPlanet>()))return;
+                retiringScene=null;
+            }
             var c=CurrentCheck();
             if(c==null || c.Error!=null || Time.realtimeSinceStartup<c.Next)return;
             c.Requested=false;
@@ -218,7 +273,7 @@ namespace GalaxyCoop.Native
                     cm.SetActiveWorld(cm.GetStartWorld().id);CameraController.Instance.CameraGoHome();
                     loadingFour=false;guest=null;seatFiles=null;
                 }
-                four=new FourSession(m);
+                four=new FourSession(m);four.ResumeSeat();
                 localCheck=null;fourIssue=null;
                 four.FinishRestore();
                 if(fromMenu)ContinueInRoom(m);
@@ -246,6 +301,7 @@ namespace GalaxyCoop.Native
             four.Tick();
         }
         private static void CleanupFour(){
+            LoadAfterWrite.Clear();
             localCheck=null;
             if(four!=null){four.Dispose();four=null;}
             if(!loadingFour && FourActive)EndFour();

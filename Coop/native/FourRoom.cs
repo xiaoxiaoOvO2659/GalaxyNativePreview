@@ -261,6 +261,11 @@ namespace GalaxyCoop.Native
             if(old!=null)foreach(var unused in old.Except(kept))unused.Dispose();
             Debug.Log("[Galaxy Four] locked "+RoomSize+" players, DLC "+Opening.Common);
         }
+        internal static void ResumeTcpAddress(string address){
+            var code=four==null?null:four.PreviousTcpCode();
+            if(code==null)throw new InvalidDataException("请重新输入 TCP 地址和席位码");
+            JoinFour(address,code,null);
+        }
         internal static void JoinFour(string address,string invitation,SteamLobby steam){
             RequireSetup();
             bool resume=FourSave && four!=null && four.Mark.FourSeat>0;
@@ -276,7 +281,7 @@ namespace GalaxyCoop.Native
                 // A mismatched TCP seat can only use the visitor channel.
                 joiningAddress=address.Trim();joiningCode=code;
                 fourExchange=bytes=>Task.Run(()=>{
-                    try{return Wire.Exchange(ip,port,key,bytes,90000);}
+                    try{return Wire.Exchange(ip,port,key,bytes,FourSession.ProbeEnvelope(bytes)?6000:90000);}
                     catch(EndOfStreamException ex){
                         throw new IOException("房主连接已关闭，跨星交割暂停。请保留本席最新存档，等房主重建房间后再连接。",ex);
                     }
@@ -294,7 +299,7 @@ namespace GalaxyCoop.Native
             ClearRoomHint();
             if(fourServers!=null)foreach(var listener in fourServers)if(listener!=null)listener.Dispose();
             fourServers=null;FourCodes=null;joiningCode=joiningAddress=null;
-            if(four!=null)four.Disconnect();
+            if(four!=null){four.coldTcp=false;four.Disconnect();}
             InitialCounts=null;initialWorld=null;initialId=Guid.Empty;initialSeat=0;initialPath=null;seatFiles=null;fourExchange=null;loadingFour=false;
             if(FourHost)ResetOpening();
             if(FourGuest){
@@ -412,7 +417,7 @@ namespace GalaxyCoop.Native
                 if(user==CSteamID.Nil || MemberIndex(user)>=0)continue;
                 var id=new SteamNetworkingIdentity();id.SetSteamID(user);
                 SteamNetworkingMessages.CloseChannelWithUser(ref id,Channel);
-                DropPipe(user);DropClassic(user);nudged.Remove(user);answered.Remove(user);fourPeers[i]=CSteamID.Nil;
+                hostReplies.Forget(user.m_SteamID);DropPipe(user);DropClassic(user);nudged.Remove(user);answered.Remove(user);fourPeers[i]=CSteamID.Nil;
                 if(NativeMod.FourHost && NativeMod.Opening!=null)NativeMod.Opening.Lost(i);
             }
             int count=SteamMatchmaking.GetNumLobbyMembers(lobby);
@@ -433,9 +438,10 @@ namespace GalaxyCoop.Native
             }
             else if(packet.Kind==SteamPacketKind.Request)
                 {
+                    var response=hostReplies.Answer(sender.m_SteamID,packet,data=>NativeMod.FourRequest(i,data));
+                    if(response==null)return;
                     if(viaRoom)lobbyRoutes.Add(sender);else lobbyRoutes.Remove(sender);
                     if(legacy)legacyRoutes.Add(sender);else legacyRoutes.Remove(sender);
-                    var response=new SteamPacket(SteamPacketKind.Reply,LobbyId,packet.Sequence,NativeMod.FourRequest(i,packet.Body));
                     if(viaRoom)pipes[sender].Queue(response.Encode(),Time.realtimeSinceStartup);
                     else if(legacy)SendClassic(sender,response);else SendTo(sender,response);
                 }

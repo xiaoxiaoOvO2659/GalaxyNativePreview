@@ -109,6 +109,7 @@ namespace GalaxyCoop.Native
             private RouteIds CheckedRoute(int from,int to,bool inbound)
             {
                 var route=new RouteIds(from,to);
+                if(fourLane && (laneSession==null || laneSession.Disputed(from) || laneSession.Disputed(to)))throw new InvalidDataException("跨星交割归属无效 "+route);
                 if(from==to || !LocalPlanet(inbound?to:from) || !PeerDestination(inbound?from:to))
                     throw new InvalidDataException("跨星交割归属无效 "+route);
                 return route;

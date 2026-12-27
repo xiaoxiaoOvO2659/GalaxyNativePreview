@@ -9,7 +9,10 @@ namespace GalaxyCoop.Native {
     // A profile is local to the reader. No preview preference is part of the save or ledger.
     internal const int SolidLayer=1,Fluid=2,Detail=4,Structures=8,Networks=16,Goods=32,Life=64,SceneBits=120,Everything=127;
     internal sealed class ViewRule {
-        internal static readonly string[] Names={"极简","低负载","标准","完整","自定义"};
+        internal static readonly string[] Names={"暂停订阅","仅地形","低负载","标准","动态","完整","自定义"};
+        internal const int CustomTier=6;
+        private static readonly int[] Masks={0,SolidLayer,SolidLayer|Fluid|Structures,59,Everything&~Detail,Everything};
+        private static readonly int[] Speeds={0,0,0,0,2,8};
         internal static readonly int[] Rates={0,2,5,8,15};
         internal static readonly int[] Gaps={0,5,10,30,60,120,300,-1};
         internal bool RealTime=true;
@@ -21,17 +24,17 @@ namespace GalaxyCoop.Native {
                 return (layers&3)==0?layers&~Detail:layers;
             }
         }
-        internal int Mask=123,Hz=8,Mode,Every=10,Away=1;
+        internal int Mask=SolidLayer|Fluid|Structures|Networks|Goods,Hz=0,Mode,Every=10,Away=1;
         internal int[] Gap=new int[7];
         internal ViewRule Copy(){var r=(ViewRule)MemberwiseClone();r.Gap=(int[])Gap.Clone();return r;}
         internal void Preset(int i){
-            Mask=new[]{0,11,123,127}[i];Hz=i<2?0:8;Array.Clear(Gap,0,7);
+            Mask=Masks[i];Hz=Speeds[i];Array.Clear(Gap,0,7);
         }
         internal int Tier {
             get{
-                if(Gap.Any(v=>v!=0))return 4;
-                if(Hz==0)return Mask==0?0:Mask==11?1:4;
-                return Hz!=8?4:Mask==123?2:Mask==127?3:4;
+                if(Gap.Any(v=>v!=0))return CustomTier;
+                for(int i=0;i<CustomTier;i++)if(Mask==Masks[i] && Hz==Speeds[i])return i;
+                return CustomTier;
             }
         }
         internal void Validate(){
@@ -75,6 +78,7 @@ namespace GalaxyCoop.Native {
         }
     }
     private sealed class ViewRequest {
+        internal bool AuditObjects;
         internal readonly Dictionary<int,int> Layers=new Dictionary<int,int>();
         internal int For(int id){int mask;return Layers.TryGetValue(id,out mask)?mask:0;}
     }
