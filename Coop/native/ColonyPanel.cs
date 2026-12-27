@@ -44,8 +44,8 @@ namespace GalaxyCoop.Native {
     }
     internal void SeatTag(int i,float x,float y,float width=122){
         Block(new Rect(x,y,width,27),well);
-        Block(new Rect(x,y,3,27),playerTints[i]);
-        Text(new Rect(x+4,y,width-6,27),NativeMod.Player(i,8),playerTints[i],14,TextAnchor.MiddleCenter,true);
+        Block(new Rect(x,y,3,27),playerTints[i%playerTints.Length]);
+        Text(new Rect(x+4,y,width-6,27),NativeMod.Player(i,8),playerTints[i%playerTints.Length],14,TextAnchor.MiddleCenter,true);
     }
     private sealed class PlanetArt {
         internal Sprite Icon;
@@ -84,11 +84,14 @@ namespace GalaxyCoop.Native {
         if(Hit(new Rect(273,y,120,36),CopyText("复制 IP"),tile,light,14))CopyValue(ip,"复制 IP");
         if(KeyButton(new Rect(398,y,126,36),"切换网卡",ips.Length>1))fourAddress=(fourAddress+1)%ips.Length;
     }
+    private Vector2 codesScroll;
     private void SeatsList(float y,bool opening){
         var codes=NativeMod.FourCodes;
+        codesScroll=GUI.BeginScrollView(new Rect(0,y,542,145),codesScroll,new Rect(0,y,523,48*codes.Length));
         for(int i=0;i<codes.Length;i++){
+            if(i*48+48<codesScroll.y || i*48>codesScroll.y+145)continue;
             float top=y+48*i;
-            Block(new Rect(16,top,510,45),tile);
+            Block(new Rect(16,top,506,45),tile);
             SeatTag(i+1,25,top+9);
             bool online=NativeMod.FourOnline(i+1);
             string state=opening?NativeMod.Opening.SeatStatus(i):online?"已连接":"等待连接";
@@ -96,8 +99,12 @@ namespace GalaxyCoop.Native {
                 state+="   "+(NativeMod.LobbyPing[i]>0?NativeMod.LobbyPing[i]+" ms":"测量中");
             Text(new Rect(160,top,174,45),state,online || state.StartsWith("已连接")?mint:light,15);
             string action="复制席位码",key=action+i;
-            if(Hit(new Rect(340,top+5,178,35),CopyText(key)==key?action:"已复制",ink,light,14))CopyValue(codes[i],key);
+            if(Hit(new Rect(340,top+5,178,35),CopyText(key)==key?action:"已复制",ink,light,14)){
+                try{NativeMod.ListenSeat(i);CopyValue(codes[i],key);}
+                catch(Exception ex){fourError=ex.Message;}
+            }
         }
+        GUI.EndScrollView();
     }
     // Some player builds omit the IMGUI password overloads. Keep the same
     // text editor/control ID for all events. Only a keyboard edit can change
@@ -132,7 +139,7 @@ namespace GalaxyCoop.Native {
         }
         GUI.SetNextControlName("GTfourIP");
         fourIp=GUI.TextField(new Rect(21,y+28,194,35),fourIp,15,field);
-        string code=HiddenCode(new Rect(222,y+28,299,35),"GTfourKey",fourCode,50);
+        string code=HiddenCode(new Rect(222,y+28,299,35),"GTfourKey",fourCode,54);
         if(code!=fourCode){fourCode=code;fourError="";}
         EditMode(GUI.GetNameOfFocusedControl()=="GTnickname" || GUI.GetNameOfFocusedControl()=="GTfourIP" || GUI.GetNameOfFocusedControl()=="GTfourKey");
         if(Hit(new Rect(21,y+70,resume?225:500,37),resume?"连接 TCP 房主":"加入 TCP 房间",mint,ink)){

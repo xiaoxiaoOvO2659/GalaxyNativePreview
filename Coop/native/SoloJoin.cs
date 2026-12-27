@@ -39,7 +39,7 @@ namespace GalaxyCoop.Native
             if(EnrollChooser(ui,worlds))return true;
             ui.Caption(new Rect(20,219,330,36),"转双人   ·   选择交给好友的星球",1,16);
             if(worlds.Length<2){
-                ui.Caption(new Rect(20,270,500,100),"好友可以暂不分配星球。点右上方「多人分档 2–4 人」，添加暂不分配的席位。",2,16);return true;
+                ui.Caption(new Rect(20,270,500,100),"好友可以暂不分配星球。点右上方「多人分档」，添加暂不分配的席位。",2,16);return true;
             }
             int pages=(worlds.Length+2)/3;soloPage=Math.Max(0,Math.Min(soloPage,pages-1));
             int i=0;

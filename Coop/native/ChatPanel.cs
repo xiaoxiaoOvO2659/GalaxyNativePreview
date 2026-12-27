@@ -458,6 +458,7 @@ namespace GalaxyCoop.Native
                     case "刷新":fullText="重新检查本机存档和交割记录，隐藏损坏或不匹配的档案。";break;
                     case "改派归属":fullText="星球和火箭改派只需房主及交接双方在线并暂停。";break;
                     case "一键重连":fullText="按当前存档和上次的联机方式恢复连接，无需重新分配星球。";break;
+                    case "重建交割关系":fullText=LocaleGT.T("只重建你和一名队友的交割记录。双方同意后，旧的在途交割不再发送。");break;
                     case "导出连接诊断":fullText="将本次连接记录保存到桌面。不会自动发送。";break;
                     case "请求协作":fullText="邀请在线队友来本星球建设。各自接受后获得 30 分钟权限。";break;
                     case "结束协作":fullText="收回本星球所有协作权限。已放置的工单保留。";break;
@@ -583,7 +584,7 @@ namespace GalaxyCoop.Native
             return line.Mine?LocaleGT.T("我"):line.PlayerIndex>=0?NativeMod.Player(line.PlayerIndex,max):line.Seat??(room.Host?"好友":"房主");
         }
         private Color SpeakerColor(RoomChat.Line line){
-            return line.Mine?mint:line.PlayerIndex>=0?playerTints[line.PlayerIndex]:amber;
+            return line.Mine?mint:line.PlayerIndex>=0?playerTints[line.PlayerIndex%playerTints.Length]:amber;
         }
         private void Dash(RoomChat room,float w,float h){
             if(!quickChat)noticeHistory=false;
@@ -626,7 +627,7 @@ namespace GalaxyCoop.Native
             if(Hit(launch,"",tile,light)){
                 quickChat=false;expanded=!expanded;LeaveField();
             }
-            if(NativeMod.SafetyReason!=null)state="待处理";
+            if(NativeMod.SafetyReason!=null || IncomingRebuild372(false)>=0)state="待处理";
             DockStatus(launch,room,readOnly,state);
             if(reconnectWidth>0 && Hit(new Rect(launch.xMax,launch.y,reconnectWidth,40),"一键重连",mint,ink))ReconnectButton();
             if(room!=null && Hit(new Rect(launch.xMax,launch.y,chatWidth,40),unread>0?"聊天 "+unread:"聊天",unread>0?mint:tile,unread>0?ink:light)){
@@ -651,7 +652,7 @@ namespace GalaxyCoop.Native
                 toast=new Rect(launcher.x,ChatTop(room)-40,launcher.width,36);
                 if(Hit(toast,NativeMod.UpgradeInvitation?"保留双人档   ·   同意升级多人":"房主请求共同保存   ·   同意并保存",mint,ink,14))NativeMod.QueuePoint();
             }
-            if(!expanded){hiddenSafety=confirmGoods=hiddenReview=confirmReview=null;deferredReviews370.Clear();safetyScroll=Vector2.zero;diagnosticOpen=false;LeaveField();ClearTcp();return;}
+            if(!expanded){CloseRebuild372();hiddenSafety=confirmGoods=hiddenReview=confirmReview=null;deferredReviews370.Clear();safetyScroll=Vector2.zero;diagnosticOpen=false;LeaveField();ClearTcp();return;}
             if(room==null)quickChat=authorityTab=false;
             GUI.BeginGroup(pane);
             try{
@@ -659,6 +660,7 @@ namespace GalaxyCoop.Native
                     !NativeMod.HasOpeningTcp && !NativeMod.PairConfigured && !HasLobby && !working && !recover;
                 WindowTitle(front?"联机游戏":NativeMod.IsLocalPair || NativeMod.FourActive || NativeMod.FourSave || steamFour?"多人联机":"联机游戏");
                 if(diagnosticOpen){DiagnosticPanel();return;}
+                if(RebuildPanel372())return;
                 if(SafetyPanel())return;
                 if(Checking && !steamFour){
                     Text(new Rect(21,100,496,50),status,light,16);CheckPanel();ExportButton();
@@ -984,6 +986,7 @@ namespace GalaxyCoop.Native
                 if(KeyButton(new Rect(403,337,123,45),"删除",ready)){confirmGoods=token;rememberGoods=false;dropGoods=true;}
             }
             Text(new Rect(20,395,505,45),confirm && rememberGoods?"可在「更多」中清除自动处理规则。断开后自动清除。":ready?"搁置将整批保存到「更多」，签收后可继续下一笔。":"正在核对。此时搁置只隐藏提醒，货物不会签收。",muted,14);
+            if(!confirm && NativeMod.SafetyLane && KeyButton(new Rect(16,449,224,36),"重建交割关系"))OpenRebuild372(NativeMod.ReviewSeat372);
             ExportButton();
         }
         private string hiddenSafety;
@@ -1085,7 +1088,9 @@ namespace GalaxyCoop.Native
             Text(new Rect(6,0,459,height),detail,amber,16,TextAnchor.UpperLeft);
             GUI.EndScrollView();
             ReviewActions(issue,lane);
-            if(KeyButton(new Rect(16,395,510,42),"查看存档与恢复",NativeMod.FourSave || (!NativeMod.FourActive && !HasLobby && !working))){
+            bool rebuild=lane && confirmReview==null && NativeMod.ReviewSeat372>=0;
+            if(rebuild && KeyButton(new Rect(275,395,251,42),"重建交割关系"))OpenRebuild372(NativeMod.ReviewSeat372);
+            if(KeyButton(new Rect(16,395,rebuild?251:510,42),"查看存档与恢复",NativeMod.FourSave || (!NativeMod.FourActive && !HasLobby && !working))){
                 hiddenReview=lane?NativeMod.FrameToken:"notice:"+issue;ClearTcp();showFriends=false;fourHistoryPage=records=true;fourLink=showFourStories=showAssignment=false;
                 choice=historyError=null;safeList=null;
             }

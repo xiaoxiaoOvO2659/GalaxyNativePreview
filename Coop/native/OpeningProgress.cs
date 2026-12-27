@@ -8,9 +8,9 @@ namespace GalaxyCoop.Native {
         private float refreshProgress;
         private OpeningPhase boardPhase;
         private OpeningRow[] board;
-        private int boardWarp;
+        private System.Numerics.BigInteger boardWarp;
         private string approvedCrew;
-        private int warpAtLaunch;
+        private System.Numerics.BigInteger warpAtLaunch;
 
         // This is a display-only readiness indicator. Vanilla launch still validates the roster.
         private string HostCards(){
@@ -29,7 +29,7 @@ namespace GalaxyCoop.Native {
             if(cached && (phase!=OpeningPhase.Map || board==null))return board;
             try{
                 bool mapPhase=phase==OpeningPhase.Map;
-                int warp=mapPhase?StartMap.WarpMask():warpAtLaunch;
+                var warp=mapPhase?StartMap.WarpMask():warpAtLaunch;
                 // A new map revision must not arrive with the previous pairings.
                 if(cached && boardWarp==warp)return board;
                 boardPhase=phase;boardWarp=warp;refreshProgress=Time.realtimeSinceStartup+.25f;
@@ -45,8 +45,8 @@ namespace GalaxyCoop.Native {
                     int pair=StartMap.WarpGroup(rows.Length,warp,i);
                     // Keep the readiness prefix and the old teleporter suffix for
                     // older clients. Only the additional pair carries the B tag.
-                    rows[i]=new OpeningRow{Key="@progress/"+i,Slot=-10,Label=NativeMod.Player(i,rows.Length==4?7:12),
-                        Detail=world==null?"":world.Label,Summary=(!online?"0":ready?"2":"1")+(pair==1?"T":pair==2?"BT":"")};
+                    rows[i]=new OpeningRow{Key="@progress/"+i,Slot=-10,Label=NativeMod.Player(i,rows.Length>=4?7:12),
+                        Detail=world==null?"":world.Label,Summary=(!online?"0":ready?"2":"1")+(pair==1?"T":pair>1?((char)(64+pair))+"T":"")};
                 }
                 board=rows;
             }catch(Exception e){board=null;boardPhase=phase;refreshProgress=Time.realtimeSinceStartup+2;Debug.LogWarning("[Galaxy Setup] progress "+e.Message);}
@@ -64,19 +64,21 @@ namespace GalaxyCoop.Native {
     }
 
     internal static partial class StartMap {
-        internal static int WarpMask(){
+        internal static System.Numerics.BigInteger WarpMask(){
             NormalizeWarp(NativeMod.RoomSize);
             return CustomGameSettings.Instance.GetCurrentQualitySetting(Klei.CustomSettings.CustomGameSettingConfigs.Teleporters).id=="Enabled"
-                ? (1<<warpOne)|(1<<warpTwo):0;
+                ? (System.Numerics.BigInteger.One<<warpOne)|(System.Numerics.BigInteger.One<<warpTwo):0;
         }
         internal static bool ReadyRow(OpeningRow r){return r.Summary.StartsWith("2");}
         private static int ProgressPair(OpeningRow row){
-            return row.Summary.EndsWith("BT",StringComparison.Ordinal)?2:row.Summary.EndsWith("T",StringComparison.Ordinal)?1:0;
+            if(row.Summary.Length==3 && row.Summary[2]=='T')return row.Summary[1]-64;
+            return row.Summary.EndsWith("T",StringComparison.Ordinal)?1:0;
         }
         private static void PanelFill(Rect area,Color color){
             var old=GUI.color;GUI.color=color;
             GUI.DrawTexture(area,Texture2D.whiteTexture);GUI.color=old;
         }
+        private static Vector2 progressScroll;
         private static void DrawProgress(Rect area,OpeningRow[] rows){
             var style=new GUIStyle(GUI.skin.label){fontSize=13,richText=false,wordWrap=false,
                 clipping=TextClipping.Clip,padding=new RectOffset(0,0,0,0),alignment=TextAnchor.MiddleLeft};
@@ -85,6 +87,10 @@ namespace GalaxyCoop.Native {
             style.normal.textColor=Color.white;
             GUI.Label(new Rect(x+3,y,w-3,25),LocaleGT.T("确认进度")+"   "+count+" / "+rows.Length,style);
             y+=26;
+            if(rows.Length>4){
+                progressScroll=GUI.BeginScrollView(new Rect(x,y,w,232),progressScroll,new Rect(0,0,w-18,58*rows.Length));
+                x=y=0;w-=18;
+            }
             foreach(var row in rows){
                 bool off=row.Summary.StartsWith("0",StringComparison.Ordinal);
                 int pair=ProgressPair(row);
@@ -101,10 +107,11 @@ namespace GalaxyCoop.Native {
                 GUI.Label(new Rect(x+10,y+(partner==null?24:18),w-15,18),row.Detail==""?LocaleGT.T("待选星"):row.Detail,style);
                 if(partner!=null){
                     style.normal.textColor=accent;
-                    GUI.Label(new Rect(x+10,y+35,w-15,18),(rows.Length==4?WarpPairName(pair):LocaleGT.T("搭档"))+"  ↔  "+partner.Label,style);
+                    GUI.Label(new Rect(x+10,y+35,w-15,18),(rows.Length>=4?WarpPairName(pair):LocaleGT.T("搭档"))+"  ↔  "+partner.Label,style);
                 }
                 y+=58;
             }
+            if(rows.Length>4)GUI.EndScrollView();
         }
     }
 }

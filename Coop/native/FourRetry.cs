@@ -74,7 +74,7 @@ namespace GalaxyCoop.Native {
             if(me<=0 || !File.Exists(LastPath))return null;
             var v=File.ReadAllLines(LastPath);
             if(v.Length!=4 || v[1]!="TCP" || !v[0].StartsWith(Identity+"|"+me+"|",StringComparison.Ordinal) ||
-                !ValidSeatCode(v[3]) || v[3][0]-'1'!=me)return null;
+                !ValidSeatCode(v[3]) || SeatNumber(v[3])-1!=me)return null;
             return v[3];
         }
         private string LastPath {get{return Path.Combine(FreightRoot,"Reconnect","four-"+LocalId+".txt");}}
@@ -135,7 +135,7 @@ namespace GalaxyCoop.Native {
             if(v[1]!="TCP")throw new InvalidDataException("无法识别连接方式");
             if(me==0){
                 var codes=v.Skip(2).ToArray();
-                if(codes.Length!=Size-1 || codes.Where((c,i)=>c.Length<45 || c[0]-'2'!=i).Any())
+                if(codes.Length!=Size-1 || codes.Where((c,i)=>!ValidSeatCode(c) || SeatNumber(c)-2!=i).Any())
                     throw new InvalidDataException("席位记录不完整，请新建房间");
                 try{reuseCodes=codes;BeginFour(true);}finally{reuseCodes=null;}
             }else{

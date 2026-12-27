@@ -28,7 +28,7 @@ namespace GalaxyCoop.Native {
         return true;
     }
     private static bool EnrollChooser(SteamLobby ui,WorldContainer[] worlds){
-        if(ui.KeyButton(new Rect(356,219,168,35),selecting?"返回双人邀请":"多人分档 2–4 人")){
+        if(ui.KeyButton(new Rect(356,219,168,35),selecting?"返回双人邀请":"多人分档")){
             selecting=!selecting;picks.Clear();soloPage=0;enrollNote=null;
             if(selecting && !SpeedControlScreen.Instance.IsPaused)SpeedControlScreen.Instance.Pause(false);
         }
@@ -40,16 +40,16 @@ namespace GalaxyCoop.Native {
         int y=261;
         foreach(var w in worlds.Skip(soloPage*2).Take(2)){
             int i=picks.IndexOf(w.id);
-            if(ui.KeyButton(new Rect(18,y,506,35),(i<0?"房主":"好友"+"甲乙丙"[i])+"   W"+w.id+"   "+w.GetProperName()+"  ·  "+GroundCrew(w)+" 人",i>=0 || (picks.Count<3 && picks.Count(v=>v>=0)<worlds.Length-1),i>=0)){
+            if(ui.KeyButton(new Rect(18,y,506,35),(i<0?"房主":"好友"+(i+1).ToString())+"   W"+w.id+"   "+w.GetProperName()+"  ·  "+GroundCrew(w)+" 人",i>=0 || (picks.Count<OpeningProtocol.SeatCapacity-1 && picks.Count(v=>v>=0)<worlds.Length-1),i>=0)){
                 if(i>=0)picks.RemoveAt(i);else picks.Add(w.id);
                 enrollNote=null;
             }
             y+=39;
         }
-        if(ui.KeyButton(new Rect(18,340,183,34),"+ 暂不分配",picks.Count<3 && worlds.Length>0)){
+        if(ui.KeyButton(new Rect(18,340,183,34),"+ 暂不分配",picks.Count<OpeningProtocol.SeatCapacity-1 && worlds.Length>0)){
             picks.Add(-1);enrollNote=null;
         }
-        string empty=string.Concat(picks.Select((v,k)=>v<0?"甲乙丙"[k].ToString():"").ToArray());
+        string empty=string.Concat(picks.Select((v,k)=>v<0?(k+1).ToString()+" ":"").ToArray());
         ui.Caption(new Rect(206,340,189,34),empty.Length==0?"可稍后改派":"暂无星球 · 好友"+empty,0,14);
         if(ui.KeyButton(new Rect(399,340,126,34),"移除空席",empty.Length>0)){
             picks.RemoveAt(picks.LastIndexOf(-1));enrollNote=null;
@@ -70,7 +70,7 @@ namespace GalaxyCoop.Native {
         var worlds=SettledWorlds();
         var assigned=targets.Where(id=>id>=0).ToArray();
         if(!SoloGame || host!=null || FourSave || !Game.Instance.CanSave() || !SpeedControlScreen.Instance.IsPaused ||
-           targets.Length<1 || targets.Length>3 || targets.Any(id=>id< -1) || assigned.Distinct().Count()!=assigned.Length || worlds.Length<=assigned.Length ||
+           targets.Length<1 || targets.Length>=OpeningProtocol.SeatCapacity || targets.Any(id=>id< -1) || assigned.Distinct().Count()!=assigned.Length || worlds.Length<=assigned.Length ||
            assigned.Any(id=>!worlds.Any(w=>w.id==id)))throw new IOException("请先暂停并关闭原房间。房主须保留一颗有人的星球，已分配的星球不能重复。");
         var homes=new[]{worlds.First(w=>!targets.Contains(w.id)).id}.Concat(targets).ToArray();
         var owners=ClusterManager.Instance.WorldContainers.Where(w=>!w.IsModuleInterior && w.IsDiscovered && !homes.Contains(w.id)).ToDictionary(w=>w.id,w=>0);
@@ -110,8 +110,13 @@ namespace GalaxyCoop.Native {
                 m.OfflineClaims=owners.Where(p=>p.Value==seat).Select(p=>p.Key).ToArray();
                 m.PeerClaims=owners.Where(p=>p.Value!=seat).Select(p=>p.Key).ToArray();
                 if(!solo)m.Authority=epoch.ToString();
+                if(!fresh){
+                    Array.Resize(ref m.FourClosed,Math.Max(4,homes.Length));
+                    Array.Resize(ref m.FourSeen,Math.Max(4,homes.Length));
+                    if(m.ParkedBooks370!=null)Array.Resize(ref m.ParkedBooks370,Math.Max(4,homes.Length));
+                }
                 if(fresh){
-                    m.FourBooks=new Dictionary<int,byte[]>();m.FourSeen=new string[4];m.FourClosed=new string[4];
+                    m.FourBooks=new Dictionary<int,byte[]>();m.FourSeen=new string[Math.Max(4,homes.Length)];m.FourClosed=new string[Math.Max(4,homes.Length)];
                     m.FourHistory=FourColony(Room,seat).ToString("N");
                     m.Mining=m.PendingMine=m.OfflineOre=m.HeldPickup=m.SkyPending=null;
                     m.MineWindows=new List<long>();m.MineDebt=new Dictionary<int,float>();m.HostDug=new Dictionary<int,float>();
@@ -184,7 +189,7 @@ namespace GalaxyCoop.Native {
     private sealed partial class FourSession {
         private bool CanEnroll(Assignment a){
             int id=-3-a.World;
-            return Size<4 && a.Ship==Guid.Empty && a.From==0 && a.To==1 && Mark.FourOwners.ContainsKey(id) &&
+            return Size<OpeningProtocol.SeatCapacity && a.Ship==Guid.Empty && a.From==0 && a.To==1 && Mark.FourOwners.ContainsKey(id) &&
                 Mark.FourOwners[id]==0 && (me!=0 || GroundCrew(ClusterManager.Instance.GetWorld(id))>0);
         }
         private string StageEnroll(Assignment a){

@@ -33,22 +33,22 @@ namespace GalaxyCoop.Native {
         }
     }
     private sealed partial class FourSession {
-        private readonly byte[][] decks=new byte[4][];
-        private readonly int[][] reports=new int[4][];
-        private readonly int[] life=new int[4];
-        private readonly int[] votes=new int[4];
-        private readonly Queue<string>[] inbox=new Queue<string>[4];
-        private readonly Queue<string>[] chatOut=new Queue<string>[4];
-        private readonly Guid[] chatHello=new Guid[4],chatPeer=new Guid[4];
-        private readonly bool[] chatTurn=new bool[4],packedChat=new bool[4];
+        private readonly byte[][] decks=new byte[OpeningProtocol.SeatCapacity][];
+        private readonly int[][] reports=new int[OpeningProtocol.SeatCapacity][];
+        private readonly int[] life=new int[OpeningProtocol.SeatCapacity];
+        private readonly int[] votes=new int[OpeningProtocol.SeatCapacity];
+        private readonly Queue<string>[] inbox=new Queue<string>[OpeningProtocol.SeatCapacity];
+        private readonly Queue<string>[] chatOut=new Queue<string>[OpeningProtocol.SeatCapacity];
+        private readonly Guid[] chatHello=new Guid[OpeningProtocol.SeatCapacity],chatPeer=new Guid[OpeningProtocol.SeatCapacity];
+        private readonly bool[] chatTurn=new bool[OpeningProtocol.SeatCapacity],packedChat=new bool[OpeningProtocol.SeatCapacity];
         private const string ChatHello=AssistPrefix+"chat369";
         // Reserved control character. Older peers skip this field via ValidMessage.
         private const string NoticePrefix="\u001fGTN370|";
-        private readonly Queue<string>[] noticeOut=new Queue<string>[4];
-        private readonly Guid[] noticeEpoch=new Guid[4];
-        private readonly bool[] packedNotice=new bool[4];
+        private readonly Queue<string>[] noticeOut=new Queue<string>[OpeningProtocol.SeatCapacity];
+        private readonly Guid[] noticeEpoch=new Guid[OpeningProtocol.SeatCapacity];
+        private readonly bool[] packedNotice=new bool[OpeningProtocol.SeatCapacity];
         private readonly Dictionary<int,int> proposals=new Dictionary<int,int>();
-        private readonly Dictionary<int,int> clashes=new Dictionary<int,int>();
+        private readonly Dictionary<int,System.Numerics.BigInteger> clashes=new Dictionary<int,System.Numerics.BigInteger>();
         private readonly Dictionary<int,int> decisions=new Dictionary<int,int>();
         private int pollRound,challenge,ending;
         private float pollTime,claimDeadline;
@@ -80,8 +80,8 @@ namespace GalaxyCoop.Native {
         }
         private void PrepareCommunity(){
             if(Mark.FourRulers==null)Mark.FourRulers=Enumerable.Range(0,Size).ToArray();
-            if(Mark.FourClosed==null)Mark.FourClosed=new string[4];
-            if(Mark.FourRulers.Length!=Size || Mark.FourRulers.Any(i=>i<0 || i>=Size) || Mark.FourClosed.Length!=4)
+            if(Mark.FourClosed==null)Mark.FourClosed=new string[Math.Max(4,Size)];
+            if(Mark.FourRulers.Length!=Size || Mark.FourRulers.Any(i=>i<0 || i>=Size) || Mark.FourClosed.Length!=Math.Max(4,Size))
                 throw new IOException("改派记录损坏");
             Mark.MapGuest=me!=0;
             if(Mark.FourPending==null)Mark.FourPending=new Dictionary<int,byte[]>();
@@ -106,10 +106,10 @@ namespace GalaxyCoop.Native {
             if(Group==null || manualOffline || ClosingRoom)Group=new RoomChat{Host=me==0,Link="多人",Broadcast=Broadcast};
             else Group.ResetRoute();
             foreach(var q in chatOut.Take(Size))q.Clear();
-            Array.Clear(noticeOut,0,4);Array.Clear(packedNotice,0,4);
-            Array.Clear(chatPeer,0,4);Array.Clear(chatHello,0,4);Array.Clear(chatTurn,0,4);
+            Array.Clear(noticeOut,0,OpeningProtocol.SeatCapacity);Array.Clear(packedNotice,0,OpeningProtocol.SeatCapacity);
+            Array.Clear(chatPeer,0,OpeningProtocol.SeatCapacity);Array.Clear(chatHello,0,OpeningProtocol.SeatCapacity);Array.Clear(chatTurn,0,OpeningProtocol.SeatCapacity);
             foreach(var q in inbox.Take(Size))q.Clear();
-            Array.Clear(life,0,4);Array.Clear(votes,0,4);Array.Clear(reports,0,4);
+            Array.Clear(life,0,OpeningProtocol.SeatCapacity);Array.Clear(votes,0,OpeningProtocol.SeatCapacity);Array.Clear(reports,0,OpeningProtocol.SeatCapacity);
             challenge=ending=0;
             proposals.Clear();clashes.Clear();decisions.Clear();
             rollback=surrender=armed=-1;claimDeadline=0;
@@ -174,8 +174,8 @@ namespace GalaxyCoop.Native {
         private int surrender=-1,retiring=-1,armed=-1,rollback=-1;
         internal bool ConflictDialog(SteamLobby ui,Rect area){
             if(instance==Guid.Empty || clashes.Count==0)return false;
-            int id=clashes.Keys.Min(),mask=clashes[id],winner;
-            if(me!=0 && (mask&(1<<me))==0)return false;
+            int id=clashes.Keys.Min(),winner;var mask=clashes[id];
+            if(me!=0 && (mask&(System.Numerics.BigInteger.One<<me))==0)return false;
             bool decided=decisions.TryGetValue(id,out winner);
             ui.Card(area);
             float x=area.x+20,y=area.y+16,w=area.width-40;
@@ -185,7 +185,7 @@ namespace GalaxyCoop.Native {
                 bool fixedOwner=Mark.FourOwners.TryGetValue(id,out old);
                 ui.Caption(new Rect(x,y+39,w,75),me!=0?"等待房主核对双方的存档和归属。":fixedOwner?
                     "该星已经登记并可能产生交割。只能保留登记所有者，避免其他交割记录失效。":"请选择保留哪位玩家的星球。其余玩家各自选择回档或放弃。",2,15);
-                if(me==0)for(int i=0;i<Size;i++)if((mask&(1<<i))!=0 && (!fixedOwner || i==old) &&
+                if(me==0)for(int i=0;i<Size;i++)if((mask&(System.Numerics.BigInteger.One<<i))!=0 && (!fixedOwner || i==old) &&
                     ui.KeyButton(new Rect(x+i*120,y+145,114,42),"保留 "+Player(i,6),fixedOwner || Online(i),true))decisions[id]=i;
             }else if(winner!=me && Mine().Contains(id)){
                 ui.Caption(new Rect(x,y+37,w,90),"归属 "+Player(winner)+"。放弃将清退这里的人员、停靠火箭及库存，其他星球保留。回档将重读本机占领前进度。",2,15);
@@ -220,7 +220,7 @@ namespace GalaxyCoop.Native {
             }
             if(me!=0)return;
             for(int i=0;i<Size;i++){
-                if((clashes[id]&(1<<i))==0)continue;
+                if((clashes[id]&(System.Numerics.BigInteger.One<<i))==0)continue;
                 // A registered winner is already durable. Only the challenger must
                 // be present to give up its local copy. Never evict an absent owner.
                 int registered;
@@ -234,7 +234,7 @@ namespace GalaxyCoop.Native {
         }
         private int[] Mine(){return Mark.OfflineClaims??new int[0];}
         private void Plan(int seat,int[] ids){
-            if(ids.Length>64 || ids.Distinct().Count()!=ids.Length)throw new InvalidDataException("星球数量或编号异常");
+            if(ids.Length>byte.MaxValue || ids.Distinct().Count()!=ids.Length)throw new InvalidDataException("星球数量或编号异常");
             foreach(int id in ids){
                 ValidateClaim(id);
                 int owner;
@@ -243,7 +243,7 @@ namespace GalaxyCoop.Native {
                     proposals[id]=seat;ownershipPending=true;continue;
                 }
                 if(owner!=seat){
-                    clashes[id]=(1<<owner)|(1<<seat)|(clashes.ContainsKey(id)?clashes[id]:0);
+                    clashes[id]=(System.Numerics.BigInteger.One<<owner)|(System.Numerics.BigInteger.One<<seat)|(clashes.ContainsKey(id)?clashes[id]:0);
                     ownershipPending=true;
                 }
             }
@@ -311,7 +311,7 @@ namespace GalaxyCoop.Native {
                 w.Write(Mark.FourOwners.Count);
                 foreach(var e in Mark.FourOwners){w.Write(e.Key);w.Write(e.Value);}
                 w.Write(clashes.Count);
-                foreach(var e in clashes){w.Write(e.Key);w.Write(e.Value);w.Write(decisions.ContainsKey(e.Key)?decisions[e.Key]:-1);}
+                foreach(var e in clashes){w.Write(e.Key);if(Size<=30)w.Write((int)e.Value);else w.Write(e.Value.ToString());w.Write(decisions.ContainsKey(e.Key)?decisions[e.Key]:-1);}
             }else{
                 int local=LocalLife();w.Write(local);w.Write(local==2?challenge:0);
                 w.Write(Group.Current);
@@ -326,7 +326,7 @@ namespace GalaxyCoop.Native {
                 if(life[from]<0 || life[from]>2)throw new InvalidDataException("席位状态异常");
                 if(latency<0 || latency>15000)RoomChat.WarnInvalid();
                 else if(latency>0){Group.Sample(latency);ObserveDelay(from,latency);}
-                int count=r.ReadInt32();if(count<0 || count>64)throw new InvalidDataException("占领记录过多");
+                int count=r.ReadInt32();if(count<0 || count>byte.MaxValue)throw new InvalidDataException("占领记录过多");
                 var ids=new int[count];for(int i=0;i<count;i++)ids[i]=r.ReadInt32();
                 Plan(from,ids);
             }else{
@@ -338,8 +338,8 @@ namespace GalaxyCoop.Native {
                 for(int i=0;i<n;i++)next.Add(r.ReadInt32(),r.ReadInt32());
                 n=r.ReadInt32();if(n<0 || n>255)throw new InvalidDataException("占领冲突记录异常");
                 clashes.Clear();decisions.Clear();for(int i=0;i<n;i++){
-                    int id=r.ReadInt32(),mask=r.ReadInt32(),winner=r.ReadInt32();ValidateClaim(id);
-                    if(mask<1 || mask>=(1<<Size) || winner>=Size || winner< -1 || (winner>=0 && (mask&(1<<winner))==0))throw new InvalidDataException("无效的占领裁决");
+                    int id=r.ReadInt32();var mask=Size<=30?r.ReadInt32():System.Numerics.BigInteger.Parse(r.ReadString());int winner=r.ReadInt32();ValidateClaim(id);
+                    if(mask<1 || mask>=(System.Numerics.BigInteger.One<<Size) || winner>=Size || winner< -1 || (winner>=0 && (mask&(System.Numerics.BigInteger.One<<winner))==0))throw new InvalidDataException("无效的占领裁决");
                     clashes.Add(id,mask);if(winner>=0)decisions.Add(id,winner);
                 }
                 ownershipPending=n>0 || Mine().Any(id=>!next.ContainsKey(id));

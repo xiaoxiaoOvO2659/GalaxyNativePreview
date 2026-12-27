@@ -89,7 +89,7 @@ namespace GalaxyCoop.Native {
                 try{
                     if(!PlainPath(ready) || new FileInfo(ready).Length>4096)continue;
                     string[] a=File.ReadAllLines(ready);int peer;Guid tx;
-                    if(a.Length!=10 || a[0]!="GT349" || a[1]!=local || !int.TryParse(a[2],out peer) || peer<0 || peer>3 ||
+                    if(a.Length!=10 || a[0]!="GT349" || a[1]!=local || !int.TryParse(a[2],out peer) || peer<0 || peer>=OpeningProtocol.SeatCapacity ||
                        !Guid.TryParseExact(a[3],"N",out tx) || tx==Guid.Empty || a[9]!=Seal(a) ||
                        !TicketName.IsMatch(a[6]) || !a[6].StartsWith("Galaxy-Four-P"+(peer+1)+"-"))continue;
                     string head=Path.Combine(dir,local+"-"+peer+".head"),intent=head+"."+a[3]+".pending";
@@ -125,13 +125,13 @@ namespace GalaxyCoop.Native {
                a[3]!=Digest(input) || b[3]!=Digest(next) || CheckFile(id,next)==null)return null;
             return next;
         }
-        private static readonly Regex TicketName=new Regex(@"^Galaxy-Four-P[1-4]-\d{8}-\d{9}-[0-9a-f]{8}\.sav$");
+        private static readonly Regex TicketName=new Regex(@"^Galaxy-Four-P[1-9][0-9]{0,2}-\d{8}-\d{9}-[0-9a-f]{8}\.sav$");
         private static readonly Regex LocalName=new Regex(@"^\d{8}-\d{9}-[0-9a-f]{8}\.sav$");
         private static string Shelf(string section,string local){return Path.Combine(FreightRoot,"Four",section,local);}
         private string Transfers {get{return Shelf("Transit",LocalId);}}
         private string Contract {get{return Token("","本席续传");}}
         private string Vector(){
-            return string.Join("|",Enumerable.Range(0,4).Select(i=>{
+            return string.Join("|",Enumerable.Range(0,Math.Max(4,Size)).Select(i=>{
                 byte[] data;
                 return i==me?Mark.FourId:Mark.FourBooks.TryGetValue(i,out data)?
                     BitConverter.ToString(PairRoom.OwnerHash(data)).Replace("-",""):"";
@@ -159,11 +159,11 @@ namespace GalaxyCoop.Native {
         }
         private static string[] ReadPoint(string copy,string local){
             var file=copy+".point";
-            if(!PlainPath(file) || new FileInfo(file).Length>16384)throw new IOException("缺少本席存档凭据");
+            if(!PlainPath(file) || new FileInfo(file).Length>65536)throw new IOException("缺少本席存档凭据");
             var a=File.ReadAllLines(file);
             if(a.Length!=13 || a[0]!="GT37" || a[1]!=local || a[12]!=Seal(a) ||
-               a[5].Split('|').Length!=4 || a[6].Length!=64 || a[7].Length<32 || a[7].Length%32!=0 ||
-               !Regex.IsMatch(a[9],@"^(-1|[0-3])$") || Path.IsPathRooted(a[11]) || a[11].Contains("..") ||
+               a[5].Split('|').Length<4 || a[5].Split('|').Length>OpeningProtocol.SeatCapacity || a[6].Length!=64 || a[7].Length<32 || a[7].Length%32!=0 ||
+               !Regex.IsMatch(a[9],@"^(-1|[0-9]{1,3})$") || int.Parse(a[9])>=a[5].Split('|').Length || Path.IsPathRooted(a[11]) || a[11].Contains("..") ||
                a[11].Contains(":") || (a[9]=="-1"?!LocalName.IsMatch(Path.GetFileName(copy)):
                 !TicketName.IsMatch(Path.GetFileName(copy)) || Path.GetFileName(copy)!=Path.GetFileName(a[11])))
                 throw new IOException("本席存档凭据无效");
@@ -246,7 +246,7 @@ namespace GalaxyCoop.Native {
         }
         private static bool Current(string[] a){
             var stamps=a[5].Split('|');string local=a[1];int self=-1;
-            for(int i=0;i<4;i++){
+            for(int i=0;i<stamps.Length;i++){
                 if(stamps[i].Length==32){
                     if(self!=-1 || FourColony(Guid.ParseExact(stamps[i],"N"),i).ToString("N")!=local)return false;
                     self=i;continue;
@@ -286,7 +286,7 @@ namespace GalaxyCoop.Native {
         // No name-only cleanup in the user's save_files folder. Only files written by
         // this seat, with a matching manifest and intact commits, can be retired.
         private void Collect(){
-            var counts=new int[4];int histories=0;
+            var counts=new int[OpeningProtocol.SeatCapacity];int histories=0;
             var retiringFiles=new List<string>();
             foreach(var file in Points(LocalId)){
                 try{

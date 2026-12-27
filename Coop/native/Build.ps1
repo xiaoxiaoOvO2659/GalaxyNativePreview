@@ -8,7 +8,7 @@ $destination = [IO.Path]::GetFullPath("$nativeSource/../../build/native-coop/Gal
 if($PartyLab){$destination=[IO.Path]::GetFullPath("$nativeSource/../../build/party-lab/GalaxyNativePreview")}
 [void][IO.Directory]::CreateDirectory($destination)
 $compiler = "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
-$references = 'mscorlib','System','System.Core','netstandard','Unity.TextMeshPro','UnityEngine','UnityEngine.CoreModule',
+$references = 'mscorlib','System','System.Core','System.Numerics','netstandard','Unity.TextMeshPro','UnityEngine','UnityEngine.CoreModule',
     'Newtonsoft.Json','FMODUnity','UnityEngine.VideoModule','UnityEngine.TextRenderingModule','UnityEngine.IMGUIModule','UnityEngine.InputLegacyModule','UnityEngine.UI','UnityEngine.UIModule','Assembly-CSharp',
     'Assembly-CSharp-firstpass','0Harmony','com.rlabrecque.steamworks.net' | ForEach-Object { "/reference:$managed/$_.dll" }
 $sources = Resolve-Path -LiteralPath "$nativeSource/NativeMod.cs","$nativeSource/FourMap.cs","$nativeSource/OpeningProgress.cs","$nativeSource/VersionCompatibility.cs","$nativeSource/FourRoom.cs","$nativeSource/FourSave.cs","$nativeSource/FourSync.cs","$nativeSource/ViewPlan.cs","$nativeSource/ViewPanel.cs","$nativeSource/ViewPipe.cs","$nativeSource/LiveChanges.cs","$nativeSource/ChangeScene.cs","$nativeSource/FourHistoryPanel.cs","$nativeSource/FourStore.cs","$nativeSource/FourSky.cs","$nativeSource/FourCommunity.cs","$nativeSource/FourAuthority.cs","$nativeSource/FourRecovery.cs","$nativeSource/FourRetry.cs","$nativeSource/FourReclaim.cs","$nativeSource/FourUpgrade.cs","$nativeSource/FourWarp.cs","$nativeSource/FourEnroll.cs","$nativeSource/FourFreight.cs","$nativeSource/FourRelay.cs","$nativeSource/FourContinuity.cs","$nativeSource/FourDirect.cs","$nativeSource/FourPeerResume.cs","$nativeSource/FourPanel.cs","$nativeSource/MapContent.cs","$nativeSource/StartMap.cs","$nativeSource/OpeningCompatibility.cs","$nativeSource/PrintCycle.cs","$nativeSource/StoryDistribution.cs","$nativeSource/StoryLottery.cs","$nativeSource/StartingCrew.cs","$nativeSource/ExtraColony.cs","$nativeSource/OwnerList.cs","$nativeSource/SpecialTransit.cs","$nativeSource/Trial.cs","$nativeSource/SaveVault.cs","$nativeSource/Session.cs","$nativeSource/SteamLobby.cs","$nativeSource/SteamDiagnostics.cs","$nativeSource/RoomPipe.cs","$nativeSource/Adaptive.cs","$nativeSource/Locale.cs","$nativeSource/ModState.cs","$nativeSource/LocalDiagnostics.cs",
@@ -19,6 +19,7 @@ $sources = Resolve-Path -LiteralPath "$nativeSource/NativeMod.cs","$nativeSource
     Select-Object -ExpandProperty Path
 $sources+=Resolve-Path -LiteralPath "$nativeSource/Assignment370.cs","$nativeSource/Ledger370.cs","$nativeSource/Commit370.cs"
 $sources+=Resolve-Path -LiteralPath "$nativeSource/WarpPairs.cs"
+$sources+=Resolve-Path -LiteralPath "$nativeSource/Rebuild372.cs","$nativeSource/RebuildPanel372.cs"
 if($PartyLab){
     $sources+=@(Get-ChildItem "$nativeSource/../multiplayer" -Filter '*.cs'|Select-Object -ExpandProperty FullName)
     $references+='/define:PARTY_LAB'

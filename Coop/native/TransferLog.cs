@@ -123,7 +123,8 @@ namespace GalaxyCoop.Native {
                 if(Hit(new Rect(376,y+4,143,36),v[5],tile,mint,13))transferDetail=row;
             }
         }
-        Text(new Rect(21,427,496,55),log.Failed?"记录读写失败，交割照常运行。":reason??"待签收会自动续传。异常可重试、继续、搁置或删除。",reason!=null || log.Failed?amber:muted,14);
+        Text(new Rect(21,427,323,60),log.Failed?"记录读写失败，交割照常运行。":reason??"待签收会自动续传。异常可重试、继续、搁置或删除。",reason!=null || log.Failed?amber:muted,14);
+        if(KeyButton(new Rect(352,438,174,41),"重建交割关系"))OpenRebuild372(-1);
     }
  }
 }

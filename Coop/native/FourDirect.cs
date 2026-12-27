@@ -34,7 +34,7 @@ namespace GalaxyCoop.Native {
                 Listener=null;Flight=null;SteamWait=null;
             }
         }
-        private readonly HostedLink[] routes=new HostedLink[4];
+        private readonly HostedLink[] routes=new HostedLink[OpeningProtocol.SeatCapacity];
         internal bool SteamHosted {get{return FourGuest && me>0 && !peersOnly && !switching &&
             joiningCode==null && steamScope!=0 && hub!=Guid.Empty && instance!=Guid.Empty;}}
         private bool CanRoute(int i){

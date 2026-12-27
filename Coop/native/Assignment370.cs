@@ -59,11 +59,11 @@ namespace GalaxyCoop.Native {
             if(d.Length!=15 || (d[0]!="GT370" && d[0]!="GT371W") || d[1]!=AssignmentScope || d[2]!=id.ToString("N") || id==Guid.Empty ||
                d[14]!=Seal(d) || d[13]!=Digest(Path.Combine(Groups,d[2]+".sav.ok")))throw new IOException("改派校验不符");
             var a=new Assignment{Id=id,Before=Guid.ParseExact(d[3],"N"),Ship=Guid.ParseExact(d[4],"N"),
-                World=int.Parse(d[5]),From=int.Parse(d[6]),To=int.Parse(d[7]),Members=int.Parse(d[8]),Phase=int.Parse(d[9]),
+                World=int.Parse(d[5]),From=int.Parse(d[6]),To=int.Parse(d[7]),Members=System.Numerics.BigInteger.Parse(d[8]),Phase=int.Parse(d[9]),
                 SourceOffer=SavedOffer(d[10],id),TargetOffer=SavedOffer(d[11],id),WarpSites=d[0]=="GT371W"};
             if(a.Before==id || a.From==a.To || a.From<0 || a.To<0 || a.From>=Size || a.To>=Size ||
                a.World< -1 || a.World>=byte.MaxValue || (a.World==-1)!=(a.Ship!=Guid.Empty) || a.Phase<1 || a.Phase>3 ||
-               a.Members!=(1|(1<<a.From)|(1<<a.To)) || (a.Members&(1<<me))==0)
+               a.Members!=(1|(System.Numerics.BigInteger.One<<a.From)|(System.Numerics.BigInteger.One<<a.To)) || (a.Members&(System.Numerics.BigInteger.One<<me))==0)
                 throw new IOException("归属不符或改派目标无效");
             hash=d[12];return a;
         }
@@ -73,8 +73,8 @@ namespace GalaxyCoop.Native {
             if(!PlainPath(path) || !PlainPath(path+".ok"))throw new IOException("改派保存不完整");
             var info=Inspect(key);
             string kind=(a.World<0?"火箭":"星球")+(after?"改派后":"改派前");
-            if(a.Members!=(1<<Size)-1)kind+="@"+a.Members;
-            string receipts=string.Join("|",lanes.Select((l,i)=>l==null?"":(a.Members&(1<<i))==0?l.SnapshotStamp():l.SafeStamp()).ToArray());
+            if(a.Members!=(System.Numerics.BigInteger.One<<Size)-1)kind+="@"+a.Members;
+            string receipts=string.Join("|",lanes.Select((l,i)=>l==null?"":(a.Members&(System.Numerics.BigInteger.One<<i))==0?l.SnapshotStamp():l.SafeStamp()).ToArray());
             var active=suspendedFile??SaveLoader.GetActiveSaveFilePath();
             if(info[4]!=kind || info[5]!=Epoch.ToString("N") || info[6]!=Branch || info[2]!=Token(key,kind) ||
                 info[7]!=receipts || info[8].Length!=32 || !Mark.FourHistory.EndsWith(info[8],StringComparison.Ordinal) ||
@@ -149,7 +149,7 @@ namespace GalaxyCoop.Native {
             var g=File.ReadAllLines(Guard);
             if(g.Length!=3 || g[0]!="A" || g[1]!=Branch || g[2]!=id.ToString("N"))return false;
             string hash;var a=AssignmentRecord(id,out hash);
-            if((a.Members&(1<<seat))==0 || (local!=4 && local!=(seat==a.To?3:2)))return false;
+            if((a.Members&(System.Numerics.BigInteger.One<<seat))==0 || (local!=4 && local!=(seat==a.To?3:2)))return false;
             var info=Inspect(After(id).ToString("N"));
             if(info[5]!=id.ToString("N") || info[6]!=Branch)return false;
             AddOffer(r,a,seat);

@@ -10,19 +10,21 @@ namespace GalaxyCoop.Native
     internal static partial class StartMap
     {
         private static int warpOne,warpTwo=1;
-        private static readonly string[] picks=new string[3];
+        private static readonly string[] picks=new string[OpeningProtocol.SeatCapacity-1];
         internal static void NormalizeWarp(int seats){
-            if(seats<=2 || seats>4){warpOne=0;warpTwo=1;return;}
+            if(seats<=2){warpOne=0;warpTwo=1;return;}
             if(warpOne<0 || warpOne>=seats)warpOne=warpTwo==0?1:0;
             if(warpTwo<0 || warpTwo>=seats || warpTwo==warpOne)warpTwo=warpOne==1?0:1;
         }
-        // Only the selected pair is configurable. A full four-seat game has one
-        // unambiguous complementary pair. A disconnected seat does not change it.
-        internal static int WarpGroup(int seats,int primary,int seat){
+        // Keep the chosen pair first, then pair the remaining seats in locked order.
+        internal static int WarpGroup(int seats,System.Numerics.BigInteger primary,int seat){
             if(primary==0 || seat<0 || seat>=seats)return 0;
-            return (primary&(1<<seat))!=0?1:seats==4?2:0;
+            if((primary&(System.Numerics.BigInteger.One<<seat))!=0)return 1;
+            int prior=Enumerable.Range(0,seat).Count(i=>(primary&(System.Numerics.BigInteger.One<<i))==0);
+            return prior+2>=seats/2*2?0:2+prior/2;
         }
         private static string WarpPairName(int group){
+            if(group>2)return "#"+group;
             return LocaleGT.T(group==1?"第一组":"第二组");
         }
         internal static IEnumerable<WorldGen> Extras(Cluster c){
@@ -30,6 +32,15 @@ namespace GalaxyCoop.Native
         }
         private static AxialI[] PickCells(List<AxialI> cells,Plan p){
             if(cells.Count==0)return null;
+            if(p.More.Length>3){
+                var result=new AxialI[p.More.Length];
+                int budget=250000;
+                if(FitHomes(cells,result,0,p,ref budget))return result;
+                if(budget>=0)return null;
+                // The first traversal can get stuck trying edge positions on large modded maps.
+                budget=250000;
+                return FitHomes(cells.OrderBy(x=>AxialUtil.GetDistance(x,default(AxialI))).ToList(),result,0,p,ref budget)?result:null;
+            }
             if(p.More.Length==2){
                 for(int i=0;i<cells.Count;i++)for(int j=i+1;j<cells.Count;j++){
                     int d=AxialUtil.GetDistance(cells[i],cells[j]);
@@ -46,6 +57,21 @@ namespace GalaxyCoop.Native
                         if(ok(cells[i],cells[k]) && ok(cells[j],cells[k]))return new[]{cells[i],cells[j],cells[k]};
                 }
             return null;
+        }
+        // Search only mutually compatible candidates. Bound work on dense, impossible maps.
+        private static bool FitHomes(List<AxialI> cells,AxialI[] result,int at,Plan p,ref int budget){
+            int need=result.Length-at;
+            for(int i=0;i<=cells.Count-need && --budget>=0;i++){
+                result[at]=cells[i];
+                if(need==1)return true;
+                var next=new List<AxialI>();
+                for(int j=i+1;j<cells.Count;j++){
+                    int d=AxialUtil.GetDistance(cells[i],cells[j]);
+                    if(d>=p.Min && d<=p.Max)next.Add(cells[j]);
+                }
+                if(FitHomes(next,result,at+1,p,ref budget))return true;
+            }
+            return false;
         }
         internal static string Assigned(int i){return picks[i-1];}
         internal static bool Complete(OpeningSnapshot view){
@@ -74,12 +100,13 @@ namespace GalaxyCoop.Native
             int count=NativeMod.RoomSize;
             if(on){
                 float bw=(w-66)*.5f;
-                GUI.Label(new Rect(x,y+32,51,26),count==4?WarpPairName(1):LocaleGT.T("搭档"));
+                GUI.Label(new Rect(x,y+32,51,26),count>=4?WarpPairName(1):LocaleGT.T("搭档"));
                 if(GUI.Button(new Rect(x+49,y+31,bw,26),NativeMod.Player(warpOne,5)) && count>2)
                     do{warpOne=(warpOne+1)%count;}while(warpOne==warpTwo);
                 GUI.Label(new Rect(x+49+bw,y+32,21,26),"↔");
                 if(GUI.Button(new Rect(area.xMax-bw,y+31,bw,26),NativeMod.Player(warpTwo,5)) && count>2)
                     do{warpTwo=(warpTwo+1)%count;}while(warpOne==warpTwo);
+                if(count>4)GUI.Label(new Rect(x,y+60,w,26),LocaleGT.T("传送器")+" × "+(count/2));
                 if(count==4){
                     int first=-1,last=-1;
                     for(int i=0;i<4;i++)if(i!=warpOne && i!=warpTwo){if(first<0)first=i;else last=i;}
@@ -102,7 +129,7 @@ namespace GalaxyCoop.Native
         private int index=1;
         private byte packs;
         internal void Four(){
-            group=new[]{this,new OpeningHost(),new OpeningHost()}.Take(NativeMod.RoomSize-1).ToArray();
+            group=Enumerable.Range(0,NativeMod.RoomSize-1).Select(i=>i==0?this:new OpeningHost()).ToArray();
             for(int i=1;i<group.Length;i++){group[i].index=i+1;group[i].group=group;}
         }
         internal bool AllOnline(){return group.All(g=>g.HasGuest);}
@@ -161,7 +188,7 @@ namespace GalaxyCoop.Native
         }
         internal void Lost(int index){if(index<group.Length)group[index].ForgetGuest();}
         internal string GroupStatus(){
-            if(phase==OpeningPhase.Waiting)return  "多人房间   "+(1+group.Count(g=>g.HasGuest))+" / "+(group.Length+1)+"    "+(Common!=0 && AllOnline()?"已确定开局名单":"等待房主开始");
+            if(phase==OpeningPhase.Waiting)return  "多人房间   "+(1+group.Count(g=>g.HasGuest))+(Common==0?"":" / "+(group.Length+1))+"    "+(Common!=0 && AllOnline()?"已确定开局名单":"等待房主开始");
             if(phase==OpeningPhase.Map || phase==OpeningPhase.Crew)
                 return (phase==OpeningPhase.Map?"共同选星":"独立选人")+"    "+string.Join("    ",Enumerable.Range(0,group.Length).Select(i=>NativeMod.Player(i+1,6)+" "+SeatStatus(i)).ToArray());
             return phase==OpeningPhase.Generating?"正在生成各初始星":"正在建立共同开局";

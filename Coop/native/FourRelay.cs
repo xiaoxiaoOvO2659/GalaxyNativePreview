@@ -11,9 +11,9 @@ namespace GalaxyCoop.Native
             // the previous message has been picked up. This is not a delivery
             // receipt: only the destination's saved ledger can acknowledge cargo.
             internal const int LaneLimit=28*1024;
-            private readonly Guid[] epochs=new Guid[4];
-            private readonly bool[] writable=new bool[4];
-            private readonly byte[,][] mail=new byte[4,4][];
+            private readonly Guid[] epochs=new Guid[OpeningProtocol.SeatCapacity];
+            private readonly bool[] writable=new bool[OpeningProtocol.SeatCapacity];
+            private readonly byte[,][] mail;
             private void OpenTrade(){epochs[me]=instance;}
             private void CloseTrade(){
                 for(int i=0;i<Size;i++)ResetTrade(i,Guid.Empty);
@@ -36,11 +36,32 @@ namespace GalaxyCoop.Native
                 if(n<0 || n>LaneLimit+128 || r.BaseStream.Length-r.BaseStream.Position<n)throw new InvalidDataException("交割分片截断");
                 return n==0?null:r.ReadBytes(n);
             }
+            // Reserve the subscription slice and every peer header before taking relay credit.
+            // Stage in round-robin order but keep the wire in canonical seat order.
+            private readonly int[] nextRelay=new int[OpeningProtocol.SeatCapacity];
+            private readonly byte[][] stagedRelay=new byte[OpeningProtocol.SeatCapacity][];
+            private void StageRelay(BinaryWriter w,int guest){
+                int left=PairProtocol.MaxPacket-(int)w.BaseStream.Position-9216-21*Size;
+                int start=nextRelay[guest];
+                for(int n=0;n<Size;n++){
+                    int i=(start+n)%Size;
+                    if(i==guest)continue;
+                    if(left<LaneLimit+128){nextRelay[guest]=i;return;}
+                    byte[] data;
+                    if(me==0)data=!Online(i)?null:i==0?lanes[guest].SendLane():mail[i,guest];
+                    else data=!writable[i] || epochs[i]==Guid.Empty?null:i==0?lanes[i].SendLane():RelayEnvelope(i);
+                    stagedRelay[i]=data;
+                    if(data!=null)left-=data.Length;
+                }
+                nextRelay[guest]=0;
+            }
             private void SendToHost(BinaryWriter w){
+                Array.Clear(stagedRelay,0,Size);
+                StageRelay(w,me);
                 for(int j=0;j<Size;j++){
                     if(j==me)continue;
                     w.Write(epochs[j].ToByteArray());
-                    WriteMail(w,!writable[j] || epochs[j]==Guid.Empty?null:j==0?lanes[j].SendLane():RelayEnvelope(j));
+                    WriteMail(w,stagedRelay[j]);stagedRelay[j]=null;
                 }
             }
             private void ReadAtHost(int from,BinaryReader r){
@@ -58,13 +79,16 @@ namespace GalaxyCoop.Native
                 }
             }
             private void SendToGuest(int to,BinaryWriter w){
+                Array.Clear(stagedRelay,0,Size);
+                StageRelay(w,to);
                 for(int from=0;from<Size;from++){
                     if(from==to)continue;
                     bool live=Online(from);
                     w.Write((live?epochs[from]:Guid.Empty).ToByteArray());
                     w.Write(live && mail[to,from]==null);
-                    WriteMail(w,!live?null:from==0?lanes[to].SendLane():mail[from,to]);
-                    mail[from,to]=null;
+                    WriteMail(w,live?stagedRelay[from]:null);
+                    if(!live || stagedRelay[from]!=null)mail[from,to]=null;
+                    stagedRelay[from]=null;
                 }
             }
             private void ReadAtGuest(BinaryReader r){

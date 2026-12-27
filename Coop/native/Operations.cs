@@ -152,13 +152,25 @@ namespace GalaxyCoop.Native
                 }
                 return true;
             }
-            private static GameObject SpawnSite(SceneEntry e,BuildingDef def)
+            private static GameObject InstantiateSite(SceneEntry e,BuildingDef def,IList<Tag> materials)
             {
-                var obj=def.Instantiate(Grid.CellToPosCBC(e.Cell,Grid.SceneLayer.Building),(Orientation)e.Rotation,
-                    e.Materials.Select(x=>new Tag(x)).ToList());
+                // Like BuildingDef.TryReplaceTile, set the flag before Instantiate:
+                // OnPrefabInit can otherwise mark the plan over a live pipe.
+                var template=def.BuildingUnderConstruction.GetComponent<Constructable>();
+                if(template==null)throw new InvalidDataException("施工对象丢失 "+e.Tag);
+                bool previous=template.IsReplacementTile;
+                GameObject obj;
+                try{
+                    template.IsReplacementTile=e.Cabin.Replacement;
+                    obj=def.Instantiate(Grid.CellToPosCBC(e.Cell,Grid.SceneLayer.Building),(Orientation)e.Rotation,materials);
+                }finally{template.IsReplacementTile=previous;}
                 var rot=obj.GetComponent<Rotatable>();
                 if(rot!=null && e.Rotation!=0)rot.SetOrientation((Orientation)e.Rotation);
-                obj.GetComponent<Constructable>().IsReplacementTile=e.Cabin.Replacement;
+                return obj;
+            }
+            private static GameObject SpawnSite(SceneEntry e,BuildingDef def)
+            {
+                var obj=InstantiateSite(e,def,e.Materials.Select(x=>new Tag(x)).ToList());
                 // Before OnSpawn -> FetchList2.Submit(check_storage_contents:true).
                 var stores=obj.GetComponents<Storage>();
                 if(stores.Length!=e.Device.Stores.Length)throw new InvalidDataException("施工仓位不匹配 "+e.Tag);

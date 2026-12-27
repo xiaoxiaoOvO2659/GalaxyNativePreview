@@ -56,7 +56,7 @@ namespace GalaxyCoop.Native {
             internal float RefreshAt,StockUntil;
             internal Dictionary<Tag,float> Stock;
         }
-        private readonly Permit[] helpers=new Permit[4], hosts=new Permit[4];
+        private readonly Permit[] helpers=new Permit[OpeningProtocol.SeatCapacity], hosts=new Permit[OpeningProtocol.SeatCapacity];
         private int requestNumber;
         private struct AssistMessage {internal int Seat;internal Guid Connection;internal string Text;}
         private readonly Queue<AssistMessage> assists=new Queue<AssistMessage>();

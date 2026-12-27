@@ -4,7 +4,7 @@ using UnityEngine;
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     private sealed partial class FourSession {
-        private readonly int[] pressure=new int[4],stable=new int[4];
+        private readonly int[] pressure=new int[OpeningProtocol.SeatCapacity],stable=new int[OpeningProtocol.SeatCapacity];
         private void ObserveDelay(int peer,int ms){
             int level=ms>=950?2:ms>=350?1:0;
             if(level>=pressure[peer]){pressure[peer]=level;stable[peer]=0;}

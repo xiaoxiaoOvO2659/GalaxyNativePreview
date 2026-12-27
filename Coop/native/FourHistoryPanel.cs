@@ -61,7 +61,7 @@ namespace GalaxyCoop.Native {
                 string stamp;
                 try{stamp=Watermarks();}
                 catch(IOException){
-                    if(managed || ConnectedSeats()==(1<<Size)-1)throw;
+                    if(managed || ConnectedSeats()==(System.Numerics.BigInteger.One<<Size)-1)throw;
                     Debug.Log("[Galaxy Four] kept native save without independent proof while peers absent");return;
                 }
                 var dest=managed?file:NewLocalSave();

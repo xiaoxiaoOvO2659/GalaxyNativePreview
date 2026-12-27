@@ -9,7 +9,7 @@ namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     // A nickname is presentation only. Never use it in a save path, seat
     // credential, branch, ledger key or authority decision.
-    private static readonly string[] lobbyNames=new string[4];
+    private static readonly string[] lobbyNames=new string[OpeningProtocol.SeatCapacity];
     private static readonly string[] anonymous={"房主","好友甲","好友乙","好友丙"};
     private static string savedName;
     private static string NamePath {get{return Path.Combine(Util.RootFolder(),"GalaxyNickname.txt");}}
@@ -43,7 +43,7 @@ namespace GalaxyCoop.Native {
         if(FourHost)lobbyNames[0]=clean;
     }
     private static void BeginNames(){
-        Array.Clear(lobbyNames,0,4);lobbyNames[0]=LocalNickname;
+        Array.Clear(lobbyNames,0,lobbyNames.Length);lobbyNames[0]=LocalNickname;
     }
     internal static string Player(int i,int limit=16){
         return SeatLabel(four==null?null:four.Mark,i,limit);
@@ -53,11 +53,11 @@ namespace GalaxyCoop.Native {
     private static string SeatName(SubscribedPlanet source,int i){
         if(source!=null && i==source.FourSeat && LocalNickname!="")return LocalNickname;
         var names=source==null?lobbyNames:source.FourNames;
-        return names==null || i>=names.Length || string.IsNullOrEmpty(names[i])?anonymous[i]:names[i];
+        return names==null || i>=names.Length || string.IsNullOrEmpty(names[i])?(i<anonymous.Length?anonymous[i]:"Guest "+(i+1)):names[i];
     }
     private static string SeatLabel(SubscribedPlanet source,int i,int limit){
-        if(i<0 || i>=4)return "待选择";
-        int count=source==null?RoomSize:source.FourHomes.Length;
+        if(i<0 || i>=OpeningProtocol.SeatCapacity)return "待选择";
+        int count=source==null?Math.Min(RoomSize,Math.Max(1,Array.FindLastIndex(lobbyNames,x=>!string.IsNullOrEmpty(x))+1)):source.FourHomes.Length;
         string name=SeatName(source,i);
         bool duplicate=false;
         for(int j=0;j<count;j++){
@@ -69,13 +69,13 @@ namespace GalaxyCoop.Native {
             }
         }
         string tail=duplicate?"·"+(i+1):"";
-        int n=limit-tail.Length;
+        int n=Math.Max(1,limit-tail.Length);
         return (name.Length>n?name.Substring(0,n-1)+"…":name)+tail;
     }
     private sealed partial class FourSession {
         private void LoadNames(){
-            if(Mark.FourNames==null || Mark.FourNames.Length!=4)Mark.FourNames=new string[4];
-            for(int i=0;i<4;i++)Mark.FourNames[i]=CleanNickname(Mark.FourNames[i]);
+            if(Mark.FourNames==null || Mark.FourNames.Length!=Math.Max(4,Size))Array.Resize(ref Mark.FourNames,Math.Max(4,Size));
+            for(int i=0;i<Mark.FourNames.Length;i++)Mark.FourNames[i]=CleanNickname(Mark.FourNames[i]);
             if(LocalNickname!="")Mark.FourNames[me]=LocalNickname;
         }
         private void WriteNickname(BinaryWriter w){w.Write(Mark.FourNames[me]??"");}

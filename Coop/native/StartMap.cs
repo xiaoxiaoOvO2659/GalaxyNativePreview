@@ -17,7 +17,7 @@ namespace GalaxyCoop.Native
         {
             internal string Id, Extra;
             internal string[] More;
-            internal int Min, Max, Count, Seed, WarpSeats;
+            internal int Min, Max, Count, Seed; internal System.Numerics.BigInteger WarpSeats;
         }
         private static Plan plan;
         internal static void EndGeneration(){plan=null;solo=false;}
@@ -39,7 +39,7 @@ namespace GalaxyCoop.Native
         }
         private static void ResetPicker()
         {
-            warpOne=0;warpTwo=1;extra = error = checkedLayout = checkedOptions = null;Array.Clear(picks,0,3);
+            warpOne=0;warpTwo=1;extra = error = checkedLayout = checkedOptions = null;Array.Clear(picks,0,picks.Length);
             displayedRevision = 0;
             low = 3; high = 6;
             solo = expanded = false;
@@ -128,7 +128,7 @@ namespace GalaxyCoop.Native
         private static void Defaults(){
             var settings=CustomGameSettings.Instance;
             foreach(var story in settings.StorySettings.Values.ToArray())settings.SetStorySetting(story,false);
-            settings.SetQualitySetting(CustomGameSettingConfigs.Teleporters,NativeMod.FourHost && NativeMod.RoomSize==4?"Enabled":"Disabled");
+            settings.SetQualitySetting(CustomGameSettingConfigs.Teleporters,NativeMod.FourHost && NativeMod.RoomSize>=4?"Enabled":"Disabled");
         }
         [HarmonyPatch(typeof(ColonyDestinationSelectScreen),"OnCleanUp")]
         private static class Close
@@ -229,10 +229,10 @@ namespace GalaxyCoop.Native
         private static bool wasMap;
         private static Vector2? crewPos;
         internal static Rect SetupHeader(bool map,string title,string status,OpeningRow[] rows=null){
-            bool show=rows!=null && rows.Length>=2 && rows.Length<=4;
+            bool show=rows!=null && rows.Length>=2 && rows.Length<=OpeningProtocol.SeatCapacity;
             float margin=(Screen.width-Screen.height*(map?1f:1.06f))*.5f;
             float width=Mathf.Clamp(margin-14,194,266);
-            float list=show?26+58*rows.Length:0;
+            float list=show?26+58*Math.Min(4,rows.Length):0;
             float controls=map?(NativeMod.FourHost?190:103):36;
             float height=42+list+controls+55;
             if(!setupExpanded.HasValue || wasMap!=map){
@@ -250,7 +250,7 @@ namespace GalaxyCoop.Native
             var font=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleLeft,fontSize=14,
                 fontStyle=FontStyle.Bold,richText=false,clipping=TextClipping.Clip,wordWrap=false};
             font.normal.textColor=Color.white;
-            string caption=open?LocaleGT.T(title):LocaleGT.T("联机")+(show?"  "+rows.Count(ReadyRow)+"/"+rows.Length:"");
+            string caption=open?(show && rows.Length>=5?LocaleGT.T("5 人及以上为实验性功能"):LocaleGT.T(title)):LocaleGT.T("联机")+(show?"  "+rows.Count(ReadyRow)+"/"+rows.Length:"");
             GUI.Label(new Rect(area.x+6,area.y,area.width-44,34),new GUIContent(caption,LocaleGT.T("拖动调整位置")),font);
             if(GUI.Button(new Rect(area.xMax-33,area.y+3,29,28),open?"−":"+"))setupExpanded=!open;
             if(!open)return default(Rect);
@@ -394,10 +394,12 @@ namespace GalaxyCoop.Native
                         int seats=next.More.Length+1;
                         NormalizeWarp(seats);
                         // A template key may occur on several seats. Freeze the slots.
-                        // With four enabled, both pairs need their own native facilities.
+                        // Only complete pairs receive facilities when teleporters are enabled.
                         // When disabled, keep the old ruin layout. GameSpawnData.AddTemplate
                         // strips the four teleporter prefabs using the vanilla setting.
-                        next.WarpSeats=seats==4 && WarpMask()!=0?15:(1<<warpOne)|(1<<warpTwo);
+                        var primary=WarpMask();
+                        next.WarpSeats=(System.Numerics.BigInteger.One<<warpOne)|(System.Numerics.BigInteger.One<<warpTwo);
+                        for(int i=0;i<seats;i++)if(WarpGroup(seats,primary,i)>0)next.WarpSeats|=System.Numerics.BigInteger.One<<i;
                     }
                     if(NativeMod.FourHost && !NativeMod.Opening.AllStars())throw new InvalidDataException("还有玩家尚未完成选星，请检查原版星群是否变更");
                     if(!CanFit(Layout,next))throw new InvalidDataException("当前种子没有符合间距的空位，请扩大范围或更换种子");

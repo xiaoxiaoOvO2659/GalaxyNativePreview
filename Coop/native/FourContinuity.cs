@@ -42,15 +42,15 @@ namespace GalaxyCoop.Native {
             internal float Next,Deadline,Started;
             internal uint Serial;
         }
-        private readonly RouteCard[] cards=new RouteCard[4];
-        private readonly byte[,][] secrets=new byte[4,4][];
+        private readonly RouteCard[] cards=new RouteCard[OpeningProtocol.SeatCapacity];
+        private readonly byte[,][] secrets;
         internal bool peersOnly,switching,meshSteam,manualPeers;
         private ulong steamSelf;
         internal ulong steamScope;
         private Task<byte[]> primaryProbe;
         private float primaryProbeAt;
         private const int PeerMagic=0x31445047;
-        private static int PeerPort(int lo,int hi){return 39778+lo*2+hi-1;}
+        private static int PeerPort(int lo,int hi){return hi<4?39778+lo*2+hi-1:(hi<220?40100:5000)+hi*(hi-1)/2+lo;}
         private bool SwitchReady {get{return !Frozen && !damaged && change==null &&
             retiring<0 && clashes.Count==0 && committing==null && !Applying && activeSave==null && Game.Instance.CanSave();}}
         internal bool SafeSwitch {get{return !ownershipPending && SwitchReady;}}
@@ -140,7 +140,7 @@ namespace GalaxyCoop.Native {
                 steamSelf=self;steamScope=scope;
                 LastOwnerForMesh=original!=0?original:LastOwner;
             }
-            Array.Copy(saved,cards,4);meshSteam=steam;peersOnly=true;manualPeers=manual;
+            Array.Copy(saved,cards,Size);meshSteam=steam;peersOnly=true;manualPeers=manual;
             if(!steam)for(int i=me+1;i<Size;i++)if(cards[i]!=null){
                 try{cards[i].Listener=new RoomServer(IPAddress.Any,cards[i].Secret,PairProtocol.MaxPacket,PeerPort(me,i),15000){ReplyWaitMs=45000};}
                 catch(SocketException e){cards[i]=null;fourIssue="好友直连端口不可用 "+PeerPort(me,i)+" · "+e.SocketErrorCode;Show(fourIssue);}
@@ -157,7 +157,7 @@ namespace GalaxyCoop.Native {
             if(primaryProbe!=null)ObservePeer(primaryProbe);
             manualPeers=false;primaryProbe=null;primaryProbeAt=0;peersOnly=switching=meshSteam=false;
             LastOwnerForMesh=cachedHostRoom=steamSelf=steamScope=0;
-            Array.Clear(cards,0,4);Array.Clear(secrets,0,16);
+            Array.Clear(cards,0,OpeningProtocol.SeatCapacity);Array.Clear(secrets,0,secrets.Length);
             hub=Guid.Empty;writtenRoutes=null;saveRoutesAt=0;
         }
         private static void ObservePeer(Task<byte[]> t){

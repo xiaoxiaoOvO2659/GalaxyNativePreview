@@ -34,8 +34,8 @@ namespace GalaxyCoop.Native {
             if(!Parked370){
                 parkStamp370=LaneStamp();
                 if(string.IsNullOrEmpty(parkStamp370))return;
-                if(replica.ParkedBooks370==null || replica.ParkedBooks370.Length!=4)
-                    replica.ParkedBooks370=new string[4];
+                if(replica.ParkedBooks370==null || replica.ParkedBooks370.Length!=Math.Max(4,replica.FourHomes.Length))
+                    replica.ParkedBooks370=new string[Math.Max(4,replica.FourHomes.Length)];
                 replica.ParkedBooks370[peerSeat]=parkStamp370;
                 Parked370=true;
                 Debug.LogWarning("[Galaxy 370] parked write P"+(peerSeat+1)+" "+id);

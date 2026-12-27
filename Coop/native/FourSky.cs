@@ -135,14 +135,14 @@ namespace GalaxyCoop.Native {
                 // Only our own hold is advertised on this frame. The peer can
                 // rebind before a delayed packet arrives. Sending null for a
                 // *remote* hold would look like a fresh, empty public ledger.
-                if(!LedgerHeld){
+                if(!LedgerHeld && !Rebuilding372){
                     if(!Diverged){mine=SendMining();events=SendSky();}
                     cells=SettlementCells();
                 }
             }catch(Exception e){
                 PublicFault("publish",e);mine=events=cells=null;
             }
-            WriteWarnings(w);
+            WriteWarnings(w,true);
             if(binding.Host)w.Write(four.TeamCount());
             PutBytes(w,mine);PutBytes(w,events);PutBytes(w,cells);
         }

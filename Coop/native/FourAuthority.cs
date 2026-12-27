@@ -12,8 +12,8 @@ namespace GalaxyCoop.Native {
     private sealed class Assignment {
         internal Guid Id,Before,Ship;
         internal int World,From,To,Phase,Local,Sent,Read;
-        internal int Members;
-        internal readonly int[] Votes=new int[4];
+        internal System.Numerics.BigInteger Members;
+        internal readonly int[] Votes=new int[OpeningProtocol.SeatCapacity];
         internal byte[] Data,Hash;
         internal readonly Dictionary<string,byte[]> Stored=new Dictionary<string,byte[]>();
         internal bool Modified,Finished,Started,Cancel,Warned,AwaitOrder,WarpSites;
@@ -65,7 +65,7 @@ namespace GalaxyCoop.Native {
                 departures.Count==0 && !ownershipDirty && staged==null && mineInbox==null && skyInbox==null && move==null;
         }
         internal bool IdleLane(bool disk=true){
-            return freightReady && delivered && !broken && fault==null && pendingReply==null && savedOffer==null &&
+            return !Rebuilding372 && freightReady && delivered && !broken && fault==null && pendingReply==null && savedOffer==null &&
                 waiting==null && writing==null && departures.Count==0 && !ownershipDirty && staged==null &&
                 mineInbox==null && skyInbox==null && move==null && (!disk || CurrentHead()==head);
         }
@@ -110,7 +110,7 @@ namespace GalaxyCoop.Native {
         private static void ValidateStored(Assignment a,string key,byte[] row){
             var f=key.Split('/');
             Guid ticket;int peer,index;
-            if(f.Length!=5 || f[0]!=a.From.ToString() || !int.TryParse(f[1],out peer) || peer<0 || peer>=4 ||
+            if(f.Length!=5 || f[0]!=a.From.ToString() || !int.TryParse(f[1],out peer) || peer<0 || peer>=OpeningProtocol.SeatCapacity ||
                !Guid.TryParseExact(f[2],"N",out ticket) || ticket==Guid.Empty ||
                (f[3]!="hold" && (!int.TryParse(f[3],out index) || index<0)) ||
                row==null || row.Length<12 || BitConverter.ToInt32(row,4)!=a.World || Stamp(row)!=f[4])
@@ -229,9 +229,11 @@ namespace GalaxyCoop.Native {
             ui.Caption(new Rect(22,99,496,69),assignInfo??"星球和火箭改派只需房主及交接双方在线并暂停。先选接收人，再选星球或火箭。人员和物资一同移交。",0,14);
             if(me!=0 || !FourActive){ui.Caption(new Rect(21,204,495,60),"由房主发起改派，完成后自动刷新订阅。",0,15);return;}
             ui.Caption(new Rect(22,178,95,33),"接收人",0,15);
+            receiverScroll=GUI.BeginScrollView(new Rect(121,176,399,49),receiverScroll,new Rect(121,178,99*(Size+1),32));
             for(int i=0;i<Size;i++)if(ui.KeyButton(new Rect(121+i*99,178,96,33),Player(i,6),true,chosen==i)){chosen=i;confirmKey=null;}
-            if(Size<4 && ui.KeyButton(new Rect(121+Size*99,178,96,33),"+ 新玩家",true,chosen==Size)){chosen=Size;confirmKey=null;assignInfo="仅可分配房主有复制人的附属星球。完成后请全员读入增员档，并将新席位文件发给好友。";}
-            var all=new Dictionary<Guid,string>[4];int count=0;
+            if(Size<OpeningProtocol.SeatCapacity && ui.KeyButton(new Rect(121+Size*99,178,96,33),"+ 新玩家",true,chosen==Size)){chosen=Size;confirmKey=null;assignInfo="仅可分配房主有复制人的附属星球。完成后请全员读入增员档，并将新席位文件发给好友。";}
+            GUI.EndScrollView();
+            var all=new Dictionary<Guid,string>[Size];int count=0;
             for(int i=0;i<Size;i++){
                 all[i]=new Dictionary<Guid,string>();
                 (i==0?Codec:lanes[i]).ListVessels(all[i],i==0);
@@ -245,7 +247,8 @@ namespace GalaxyCoop.Native {
             }
             GUI.EndScrollView();
         }
-        private readonly bool[] assignReady=new bool[4];
+        private Vector2 receiverScroll;
+        private readonly bool[] assignReady=new bool[OpeningProtocol.SeatCapacity];
         private bool QuietLanes(bool partial,bool disk){
             for(int i=0;i<Size;i++)if(i!=me && lanes[i]!=null){
                 if(partial && !Online(i)){if(!lanes[i].NoLocalTransfer())return false;}
@@ -256,7 +259,7 @@ namespace GalaxyCoop.Native {
         private bool AssignmentReady(Assignment a){
             if(instance==Guid.Empty || Applying || ownershipPending || clashes.Count!=0 || committing!=null || damaged)return false;
             for(int i=0;i<Size;i++)if(i!=me){
-                if((a.Members&(1<<i))!=0){
+                if((a.Members&(System.Numerics.BigInteger.One<<i))!=0){
                     if(!Online(i) || !confirmed[i] || (change==null && !lanes[i].IdleLane()))return false;
                 }else if(lanes[i].InWrite)return false;
             }
@@ -281,8 +284,8 @@ namespace GalaxyCoop.Native {
             if(a.Id==Guid.Empty || a.Before!=Epoch || a.From==a.To || a.From<0 || a.From>=Size || a.To<0 || a.To>=Size ||
                (a.World< -2?!CanEnroll(a):a.World==-2?(a.Ship!=Guid.Empty || a.From!=0 || a.To!=1):a.Ship==Guid.Empty?SeatOf(Mark,a.World)!=a.From:a.World!=-1))
                 throw new IOException("归属不符或改派目标无效");
-            a.Members=a.World==-2?ConnectedSeats():a.World>=-1?1|(1<<a.From)|(1<<a.To):(1<<Size)-1;
-            if((a.Members&(1<<me))==0 || (a.Members&ConnectedSeats())!=a.Members)throw new IOException("改派参与方尚未上线");
+            a.Members=a.World==-2?ConnectedSeats():a.World>=-1?1|(System.Numerics.BigInteger.One<<a.From)|(System.Numerics.BigInteger.One<<a.To):(System.Numerics.BigInteger.One<<Size)-1;
+            if((a.Members&(System.Numerics.BigInteger.One<<me))==0 || (a.Members&ConnectedSeats())!=a.Members)throw new IOException("改派参与方尚未上线");
             bool finishing=me!=0 && Codec.FourStaged && !damaged && !ownershipPending && committing==null;
             if(!SpeedControlScreen.Instance.IsPaused || (!finishing && (!(a.World>=-1?AssignmentReady(a):a.World==-2?SnapshotReady():CanRotate) || !Game.Instance.CanSave())) || activeSave!=null ||
                 Mark.ImpactPlaying || Mark.StoryPlaying>0 || Mark.PendingMine!=null || Mark.FourPending.Count!=0 ||
@@ -463,16 +466,16 @@ namespace GalaxyCoop.Native {
             if(me==0){
                 a.Votes[0]=a.Local;
                 int next=a.Phase;
-                if(a.Phase==1 && Enumerable.Range(0,Size).All(i=>(a.Members&(1<<i))==0 || a.Votes[i]==1))next=a.World==-2?5:a.World< -2?4:2;
-                if(a.Phase==2 && Enumerable.Range(0,Size).All(i=>(a.Members&(1<<i))==0 || i==a.To || a.Votes[i]==2) && a.Data!=null && (a.From==0 || a.Read==a.Data.Length))next=3;
+                if(a.Phase==1 && Enumerable.Range(0,Size).All(i=>(a.Members&(System.Numerics.BigInteger.One<<i))==0 || a.Votes[i]==1))next=a.World==-2?5:a.World< -2?4:2;
+                if(a.Phase==2 && Enumerable.Range(0,Size).All(i=>(a.Members&(System.Numerics.BigInteger.One<<i))==0 || i==a.To || a.Votes[i]==2) && a.Data!=null && (a.From==0 || a.Read==a.Data.Length))next=3;
                 if(a.Phase==3 && a.Votes[a.To]==3)next=4;
-                if(a.Phase==4 && Enumerable.Range(0,Size).All(i=>(a.Members&(1<<i))==0 || a.Votes[i]==4))next=5;
+                if(a.Phase==4 && Enumerable.Range(0,Size).All(i=>(a.Members&(System.Numerics.BigInteger.One<<i))==0 || a.Votes[i]==4))next=5;
                 if(next!=a.Phase){
                     if(a.World>=-1 && (next==2 || next==3))SealAssignment(a,next);
                     a.Phase=next;a.Last=Time.realtimeSinceStartup;
                 }
                 if(a.Phase==5){
-                    if(Enumerable.Range(1,Size-1).Any(i=>(a.Members&(1<<i))!=0 && a.Votes[i]!=5))return;
+                    if(Enumerable.Range(1,Size-1).Any(i=>(a.Members&(System.Numerics.BigInteger.One<<i))!=0 && a.Votes[i]!=5))return;
                     if(a.CloseAfter==0)a.CloseAfter=Time.realtimeSinceStartup+1;
                     if(Time.realtimeSinceStartup<a.CloseAfter)return;
                 }
@@ -487,7 +490,7 @@ namespace GalaxyCoop.Native {
             if(a.SourceOffer!=null && Participant(a)!=null)Participant(a).ShowCredit();
             LogBook.Note(a.Id,a.From,a.To,a.World<0?"火箭改派":"星球改派","改派已保存");
             a.Finished=true;
-            change=null;linkSaved=false;Mark.FourSeen=new string[4];Refresh();next=0;
+            change=null;linkSaved=false;Mark.FourSeen=new string[Math.Max(4,Size)];Refresh();next=0;
             string message=LocaleGT.T("改派已保存，正在刷新订阅")+" "+Path.GetFileName(a.File);
             assignInfo=message;Show(message);Remember(a.File);
         }

@@ -31,7 +31,7 @@ namespace GalaxyCoop.Native
                 var host=next.Rows.SingleOrDefault(r=>r.Key=="@primary" && r.Slot==1);
                 if(host!=null){
                     int slot;
-                    if(!int.TryParse(host.Summary,out slot) || slot<1 || slot>3 || mapSeat!=0 && slot!=mapSeat)
+                    if(!int.TryParse(host.Summary,out slot) || slot<1 || slot>=OpeningProtocol.SeatCapacity || mapSeat!=0 && slot!=mapSeat)
                         throw new InvalidDataException("确认的初始星与房主记录不一致，请重新选星");
                     mapSeat=slot;
                 }
@@ -45,7 +45,7 @@ namespace GalaxyCoop.Native
             if(next.Phase==OpeningPhase.Waiting)return;
             var home=next.Rows.SingleOrDefault(r=>r.Key=="@home");
             int seat;
-            if(home==null || !int.TryParse(home.Detail,out seat) || seat<1 || seat>3 ||
+            if(home==null || !int.TryParse(home.Detail,out seat) || seat<1 || seat>=OpeningProtocol.SeatCapacity ||
                 string.IsNullOrEmpty(home.Label) || mapSeat!=0 && seat!=mapSeat || lockedSeat!=0 && seat!=lockedSeat ||
                 confirmedKey!=null && home.Label!=confirmedKey)
                 throw new InvalidDataException("房主分配的席位或星球与确认结果不一致，已停止接收初始档");
@@ -97,7 +97,7 @@ namespace GalaxyCoop.Native
                 var next = OpeningProtocol.ReadReply(pending.GetAwaiter().GetResult());
                 if(next.Common==0){
                     if(next.Continuing && next.Receipt=="resume" && next.Phase==OpeningPhase.Waiting &&
-                        next.Revision>=2 && next.Revision<=4){
+                        next.Revision>=2 && next.Revision<=OpeningProtocol.SeatCapacity){
                         pending=null;queued=null;ResumeRoom=next;return false;
                     }
                     throw new InvalidDataException(next.Error);

@@ -24,7 +24,7 @@ namespace GalaxyCoop.Native
             return clock==null?0:1+(int)clock.GetTimeInCycles();
         }
         private sealed partial class FourSession {
-            internal readonly int[] peerCycle=new int[4];
+            internal readonly int[] peerCycle=new int[OpeningProtocol.SeatCapacity];
         }
         internal static string SeatCycle(int seat){
             if(four==null || seat<0 || seat>=four.peerCycle.Length)return "";
@@ -40,7 +40,7 @@ namespace GalaxyCoop.Native
             return marker!=null && marker.FourId!=null && marker.FourId.Length>0;
         }}
         private static bool ValidFour(SubscribedPlanet m){
-            return m.Crewless && m.FourHomes!=null && m.FourHomes.Length>=2 && m.FourHomes.Length<=4 &&
+            return m.Crewless && m.FourHomes!=null && m.FourHomes.Length>=2 && m.FourHomes.Length<=OpeningProtocol.SeatCapacity &&
                 m.FourSeat>=0 && m.FourSeat<m.FourHomes.Length && m.FourId!=null && m.FourId.Length==32;
         }
         // -1 means the seat began without a planet. ONI still requires an actual
@@ -64,7 +64,7 @@ namespace GalaxyCoop.Native
             private int fourSeat;
             private string[] fourKeys;
             private void StampFour(SubscribedPlanet m,List<System.Action> undo){
-                m.FourNames=(string[])lobbyNames.Clone();
+                m.FourNames=lobbyNames.Take(Math.Max(4,fourHomes.Length)).ToArray();
                 var oldPopulation=m.InitialPopulation;
                 if(InitialCounts!=null && fourSeat<InitialCounts.Length)m.InitialPopulation=InitialCounts[fourSeat];
                 undo.Add(()=>m.InitialPopulation=oldPopulation);
@@ -73,7 +73,7 @@ namespace GalaxyCoop.Native
                 m.FourWarpPairs=WarpPairs.AtStart(fourHomes,Opening.WarpAtLaunch);
                 undo.Add(()=>m.FourWarpPairs=previousPairs);
                 m.FourKeys=fourSeat==0?string.Join("",fourKeys):fourKeys[fourSeat];
-                m.FourSeen=new[]{"","","",""};m.FourHistory=FourColony(Room,fourSeat).ToString("N");
+                m.FourSeen=Enumerable.Repeat("",Math.Max(4,fourHomes.Length)).ToArray();m.FourHistory=FourColony(Room,fourSeat).ToString("N");
                 m.Peer=FourColony(Room,fourSeat==0?1:0).ToString();
                 undo.Add(()=>{m.FourNames=null;m.FourHomes=null;m.FourId=m.FourKeys=m.FourHistory=null;m.FourSeat=0;m.FourSeen=null;});
                 var visited=AccessTools.Field(typeof(WorldContainer),"isDupeVisited");
@@ -195,7 +195,7 @@ namespace GalaxyCoop.Native
             if(!ValidFour(m) || !Guid.TryParseExact(m.FourId,"N",out id))
                 throw new InvalidDataException("多人档标记、席位或房间编号不完整");
             if(!ValidAnchors(m.FourHomes))throw new InvalidDataException("初始星球编号无效或重复");
-            if(m.FourSeen==null || m.FourSeen.Length!=4)throw new InvalidDataException("存档缺少完整的席位同步记录");
+            if(m.FourSeen==null || m.FourSeen.Length!=Math.Max(4,m.FourHomes.Length))throw new InvalidDataException("存档缺少完整的席位同步记录");
             if(string.IsNullOrEmpty(m.FourKeys) || m.FourKeys.Length!=(m.FourSeat==0?32*m.FourHomes.Length:32))
                 throw new InvalidDataException("席位凭证不完整，请读取本人的多人档");
             if(FourColony(id,m.FourSeat)!=colony)

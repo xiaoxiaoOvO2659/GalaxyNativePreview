@@ -262,7 +262,7 @@ namespace GalaxyCoop.Native
                 working = true;
                 operationDeadline = Time.realtimeSinceStartup + 20f;
                 SetStatus("正在创建私人房间");
-                var call = SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypePrivate, createFour?NativeMod.Seats:2);
+                var call = SteamMatchmaking.CreateLobby(ELobbyType.k_ELobbyTypePrivate, createFour?Math.Min(250,NativeMod.Seats):2);
                 if (call == SteamAPICall_t.Invalid) throw new IOException("Steam 未受理建房请求，请重新尝试");
                 create.Set(call);
             }
@@ -615,7 +615,7 @@ namespace GalaxyCoop.Native
                     try{var id=new SteamNetworkingIdentity();id.SetSteamID(p);SteamNetworkingMessages.CloseChannelWithUser(ref id,Channel);}
                     catch(Exception e){TraceNet("close channel "+e.GetType().Name);}
                 }
-                Array.Clear(fourPeers,0,3);if(!retainPeers)NativeMod.EndFour();lockedPeers=null;startPending=false;
+                Array.Clear(fourPeers,0,fourPeers.Length);if(!retainPeers)NativeMod.EndFour();lockedPeers=null;startPending=false;
             }
             createFour=steamFour=false;
             bool cancel = working;

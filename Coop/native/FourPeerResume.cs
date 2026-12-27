@@ -30,10 +30,10 @@ namespace GalaxyCoop.Native {
             try{
                 bool steam=joiningCode==null;
                 int count=0;
-                string[] rows=new string[10];
+                string[] rows=new string[6+Math.Max(4,Size)];
                 rows[0]="GTF311";rows[2]=hub.ToString("N");rows[3]=steam?steamSelf.ToString():"TCP";
                 rows[4]=direct?"D":"H";
-                for(int i=1;i<=4;i++){
+                for(int i=1;i<=Math.Max(4,Size);i++){
                     rows[i+4]="";
                     if(i>=Size || i==me || cards[i]==null)continue;
                     var c=cards[i];
@@ -48,7 +48,7 @@ namespace GalaxyCoop.Native {
                 if(!PlainPath(LastPath))throw new IOException("缺少原房间连接记录");
                 var last=File.ReadAllLines(LastPath);
                 if(last.Length!=4 || last[0]!=LinkScope || last[1]!=(steam?"Steam":"TCP"))throw new IOException("原房间连接记录已变化");
-                rows[1]=ScopeForPeers(last);rows[9]=Seal(rows);
+                rows[1]=ScopeForPeers(last);rows[rows.Length-1]=Seal(rows);
                 Atomic(PeerFile,rows);writtenRoutes=stamp;routeError=false;
                 Debug.Log("[Galaxy Peers] stored "+count+" routes P"+(me+1)+" "+rows[4]);
             }catch(Exception e){
@@ -72,9 +72,9 @@ namespace GalaxyCoop.Native {
             bool reuse=!manual && coldTcp && FourGuest && joiningCode!=null && !linkSaved && !peersOnly && !switching;
             if(!SafeSwitch || enrollPath!=null || ClosingRoom || !ui.FreeToReconnect || (FourActive && !reuse))
                 throw new IOException("请先完成存档、归属或交割恢复，再尝试直连");
-            if(new FileInfo(PeerFile).Length>4096 || !PlainPath(LastPath))throw new InvalidDataException("本席重连记录不可用，请重新配对");
+            if(new FileInfo(PeerFile).Length>65536 || !PlainPath(LastPath))throw new InvalidDataException("本席重连记录不可用，请重新配对");
             var rows=File.ReadAllLines(PeerFile);var last=File.ReadAllLines(LastPath);
-            if(rows.Length!=10 || rows[0]!="GTF311" || rows[9]!=Seal(rows) || (rows[4]!="D" && rows[4]!="H"))
+            if(rows.Length!=6+Math.Max(4,Size) || rows[0]!="GTF311" || rows[rows.Length-1]!=Seal(rows) || (rows[4]!="D" && rows[4]!="H"))
                 throw new InvalidDataException("好友直连记录不完整，请使用原房间重新配对");
             if(reuse && (last.Length!=4 || last[1]!="TCP" || last[2]!=joiningAddress || last[3]!=joiningCode))return false;
             if(last.Length!=4 || last[0]!=LinkScope || rows[1]!=ScopeForPeers(last)){
@@ -86,8 +86,8 @@ namespace GalaxyCoop.Native {
             if(prior==Guid.Empty || (!steam && (last[1]!="TCP" || rows[3]!="TCP")))throw new InvalidDataException("无法识别直连方式");
             ulong self=steam?ulong.Parse(rows[3]):0;
             if(steam && (!ui.PeerAvailable || ui.SelfId!=self || last[2]!=rows[3]))throw new IOException("请先登录原 Steam 账号");
-            var restored=new RouteCard[4];
-            for(int i=1;i<=4;i++){
+            var restored=new RouteCard[Size];
+            for(int i=1;i<=Math.Max(4,Size);i++){
                 string row=rows[i+4];if(row.Length==0)continue;
                 if(i>=Size || i==me)throw new InvalidDataException("好友席位记录不符");
                 var c=new RouteCard{Admitted=true};
@@ -107,7 +107,7 @@ namespace GalaxyCoop.Native {
                 if(!steam){if(!reuse)JoinFour(last[2],last[3],null);}
                 else{RequireSetup();FourGuest=fourPlaying=true;fourIssue=null;}
                 hub=prior;meshSteam=steam;steamSelf=self;steamScope=BitConverter.ToUInt64(prior.ToByteArray(),0)|1UL;
-                Array.Copy(restored,cards,4);
+                Array.Copy(restored,cards,Size);
                 coldTcp=false;BeginPeers();
                 // A cold guest has no live meshRoom. A retained lobby can still
                 // be verified even if the paired host does not advertise presence.

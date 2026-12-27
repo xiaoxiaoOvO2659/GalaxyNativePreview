@@ -22,7 +22,7 @@ namespace GalaxyCoop.Native
             internal WorldGenSettings Primary, Secondary, FirstRendered;
             internal HashSet<string> OnPrimary;
             internal WorldGenSettings[] Starts;
-            internal int WarpSeats;
+            internal System.Numerics.BigInteger WarpSeats;
             internal Dictionary<string,int> Target;
             internal readonly HashSet<int> Attempted=new HashSet<int>();
         }
@@ -71,7 +71,7 @@ namespace GalaxyCoop.Native
                 if(current==null || current.WarpSeats==0 ||
                    rule.names==null || rule.names.Count==0 || !rule.names.All(n=>n.Contains("poi/warp/")))return true;
                 int slot=Array.IndexOf(current.Starts,settings);
-                if(slot>=0 && (current.WarpSeats&(1<<slot))!=0)return true;
+                if(slot>=0 && (current.WarpSeats&(System.Numerics.BigInteger.One<<slot))!=0)return true;
                 errorMessage=null;__result=true;return false;
             }
         }

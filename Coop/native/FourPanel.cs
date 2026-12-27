@@ -35,7 +35,9 @@ namespace GalaxyCoop.Native
             if(KeyButton(new Rect(201,427,325,47),c.Requested?"正在重新核对…":"重新核对",!NativeMod.ClosingRoom && !c.Requested,true))
                 NativeMod.RecheckLocal();
         }
+        private Vector2 rosterScroll;
         private void RoomRoster(SubscribedPlanet m,string way,float top,bool codes){
+            rosterScroll=GUI.BeginScrollView(new Rect(0,top,544,148),rosterScroll,new Rect(0,top,526,37*m.FourHomes.Length));
             for(int i=0;i<m.FourHomes.Length;i++){
                 bool mine=i==m.FourSeat,online=mine || NativeMod.FourOnline(i);
                 float y=top+37*i;
@@ -53,6 +55,7 @@ namespace GalaxyCoop.Native
                     Text(new Rect(294,y,221,35),route,!online?muted:route=="房主中转"?amber:mint,14,TextAnchor.MiddleRight);
                 }
             }
+            GUI.EndScrollView();
         }
         private static readonly string[] saveTabs={"订阅","存档","房间与改派","更多"};
         private static string SaveMode(){

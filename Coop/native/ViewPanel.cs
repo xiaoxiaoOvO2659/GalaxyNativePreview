@@ -34,16 +34,19 @@ namespace GalaxyCoop.Native {
         editing=NativeMod.Preferences;viewId=id;draftRule=editing.Rule(id).Copy();
         ruleNumber=draftRule.Every.ToString();viewNote=null;viewEditor=true;LeaveField();
     }
+    private Vector2 cycleScroll;
     private void DrawViews(SubscribedPlanet m){
         if(NativeMod.Preferences==null){Text(new Rect(16,105,510,42),status,light,15);return;}
-        float step=514f/m.FourHomes.Length;
+        float step=514f/Math.Min(4,m.FourHomes.Length);
+        if(m.FourHomes.Length>4)cycleScroll=GUI.BeginScrollView(new Rect(16,90,514,54),cycleScroll,new Rect(16,95,step*m.FourHomes.Length,38));
         for(int i=0;i<m.FourHomes.Length;i++){
             float x=16+i*step;
             Block(new Rect(x,95,step-4,38),well);
-            Block(new Rect(x,95,3,38),playerTints[i]);
-            Text(new Rect(x+4,95,step-10,19),NativeMod.Player(i,9),playerTints[i],14,TextAnchor.MiddleCenter,true);
+            Block(new Rect(x,95,3,38),playerTints[i%playerTints.Length]);
+            Text(new Rect(x+4,95,step-10,19),NativeMod.Player(i,9),playerTints[i%playerTints.Length],14,TextAnchor.MiddleCenter,true);
             Text(new Rect(x+4,113,step-10,19),NativeMod.SeatCycle(i),light,13,TextAnchor.MiddleCenter);
         }
+        if(m.FourHomes.Length>4)GUI.EndScrollView();
         var targets=new List<int>{-1};
         for(int i=0;i<m.FourHomes.Length;i++)if(i!=m.FourSeat)targets.AddRange(NativeMod.Published(m,i));
         if(!viewEditor || editing!=NativeMod.Preferences || !targets.Contains(viewId))EditView(-1);

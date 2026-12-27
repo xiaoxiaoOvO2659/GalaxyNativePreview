@@ -45,6 +45,8 @@ namespace GalaxyCoop.Native
     internal static class OpeningProtocol
     {
         private const int Signature = 0x3154474C;
+        // Seat IDs are bytes on the wire. Steam limits CreateLobby separately.
+        internal const int SeatCapacity=byte.MaxValue;
         internal const int MaxRequest = 100*1024;
         internal const int TeamBudget=96*1024;
         private const int MaxRows = 512;
@@ -108,7 +110,7 @@ namespace GalaxyCoop.Native
         // A menu poll must get a valid opening envelope even after the host
         // loads a save. No slot credentials or save data travel in this hint.
         internal static byte[] ContinueRoom(Guid room,int size){
-            if(room==Guid.Empty || size<2 || size>4)throw new InvalidDataException("多人档标记无效");
+            if(room==Guid.Empty || size<2 || size>SeatCapacity)throw new InvalidDataException("多人档标记无效");
             return Reply(new OpeningSnapshot{Draft=room,Continuing=true,Revision=size,
                 Receipt="resume",Seed="observer1",Error="房主正在续玩，请读取自己的多人档"});
         }

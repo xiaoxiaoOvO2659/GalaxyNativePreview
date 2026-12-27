@@ -21,9 +21,9 @@ function Read-FourSeal([string]$path){
 }
 $record=Read-FourSeal "$file.ok"
 $keys=$record[0].Split('|')
-if($keys.Count -ne 4){throw 'Not a four-seat save.'}
+if($keys.Count -lt 4 -or $keys.Count -gt [byte]::MaxValue){throw 'Invalid seat vector.'}
 $seat=-1
-foreach($i in 0..3){
+foreach($i in 0..($keys.Count-1)){
     if($keys[$i] -match '^[0-9a-f]{32}$'){
         if($seat -ge 0){throw 'Multiple seat identifiers.'}
         $seat=$i
@@ -32,7 +32,7 @@ foreach($i in 0..3){
 if($seat -lt 0){throw 'Missing room ID.'}
 $room=[Guid]::ParseExact($keys[$seat],'N')
 $bytes=$room.ToByteArray()
-$bytes[0]=$bytes[0] -bxor (17+$seat)
+$bytes[0]=$bytes[0] -bxor ((17+$seat) -band 255)
 $local=[Guid]::new($bytes).ToString('N')
 $guard=Join-Path $four "Groups/$local/current"
 if(Test-Path -LiteralPath $guard){
@@ -44,7 +44,7 @@ if(Test-Path -LiteralPath $guard){
 $hash=(Get-FileHash -LiteralPath $file).Hash
 if($hash -ne $record[1] -or (Get-Item -LiteralPath $file).Length -lt 1024){throw 'Save damaged. Select another verified copy.'}
 $ids=@{}
-foreach($i in 0..3){
+foreach($i in 0..($keys.Count-1)){
     if($i -eq $seat){continue}
     $name="$local-$i.head"
     $head=Join-Path $folder $name
@@ -54,7 +54,7 @@ foreach($i in 0..3){
         continue
     }
     $rows=[IO.File]::ReadAllLines($head)
-    if($rows.Count -ne 4 -or $rows[0] -ne $keys[$i]){throw 'The save does not match the three trade records.'}
+    if($rows.Count -ne 4 -or $rows[0] -ne $keys[$i]){throw 'The save does not match the trade records.'}
     $ids[$name]=[Guid]::ParseExact($rows[2],'D').ToString()
 }
 # Export only sealed local histories. Do not include network credentials or unrelated seats.

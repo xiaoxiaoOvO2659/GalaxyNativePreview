@@ -615,7 +615,7 @@ namespace GalaxyCoop.Native
                                 }
                             }
                             row.Local=row.Cabin.Planned?
-                                def.Instantiate(Grid.CellToPosCBC(row.Cell,Grid.SceneLayer.Building),(Orientation)row.Rotation,mats):
+                                InstantiateSite(row,def,mats):
                                 def.Build(row.Cell,(Orientation)row.Rotation,null,mats,row.Temp,false);
                         }else if(row.Kind=="item")row.Local=SpawnItem(row.Cell,row.Items[0]);
                         else{

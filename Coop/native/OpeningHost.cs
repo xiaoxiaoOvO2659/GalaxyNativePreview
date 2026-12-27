@@ -23,7 +23,7 @@ namespace GalaxyCoop.Native
         // Snapshot the approved map once. UI picks may be discarded when
         // the selection screen or the generation plan is cleaned up.
         private string[] lockedWorlds;
-        internal int WarpAtLaunch {get{return warpAtLaunch;}}
+        internal System.Numerics.BigInteger WarpAtLaunch {get{return warpAtLaunch;}}
         internal string HomeKey(int slot){
             if(lockedWorlds==null || slot<0 || slot>=lockedWorlds.Length)
                 throw new InvalidDataException("没有已确认的初始星球，请重新确认星图");

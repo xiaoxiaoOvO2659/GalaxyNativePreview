@@ -201,8 +201,8 @@ namespace GalaxyCoop.Native
             private Guid instance;
             private int sequence;
             private Task<byte[]> pending,decode;
-            private readonly byte[][] baseline=new byte[4][];
-            private readonly int[] basisVersion=new int[4];
+            private readonly byte[][] baseline=new byte[OpeningProtocol.SeatCapacity][];
+            private readonly int[] basisVersion=new int[OpeningProtocol.SeatCapacity];
             internal int fullFrames,deltaFrames;
             internal long regionTotal,regionSkipped;
             internal RegionView RegionFor(int id){
@@ -243,10 +243,10 @@ namespace GalaxyCoop.Native
                 internal int Sequence,Offset,Read;
                 internal Frame Send,Receive;
             }
-            private readonly Pipe[] links=new Pipe[4];
-            private readonly Frame[] ready=new Frame[4];
+            private readonly Pipe[] links=new Pipe[OpeningProtocol.SeatCapacity];
+            private readonly Frame[] ready=new Frame[OpeningProtocol.SeatCapacity];
             private int cursor;
-            private readonly bool[] confirmed=new bool[4];
+            private readonly bool[] confirmed=new bool[OpeningProtocol.SeatCapacity];
             internal bool CanRotate {
                 get{
                     if(instance==Guid.Empty || Applying || ownershipPending || clashes.Count>0 || committing!=null)return false;
@@ -255,7 +255,13 @@ namespace GalaxyCoop.Native
                 }
             }
             internal FourSession(SubscribedPlanet m){
-                Mark=m;me=m.FourSeat;room=Guid.Parse(m.FourId);packs=MapContent.SaveMask();
+                Mark=m;
+                // Preserve legacy seal width but allocate peer matrices only for this roster.
+                lanes=new PairRoom[Math.Max(4,Size)];
+                team=Enumerable.Range(0,Size).Select(i=>new TeamChannel()).ToArray();
+                mail=new byte[Size,Size][];
+                secrets=new byte[Size,Size][];
+                me=m.FourSeat;room=Guid.Parse(m.FourId);packs=MapContent.SaveMask();
                 LogBook=new TransferLog(room,me);LoadNames();Codec=new PairRoom(m);Views=new ViewBook(m,Codec.OldMode,Codec.OldInterval);
                 PrepareCommunity();ReadGuard();BindTrade();
                 Disconnect();
@@ -281,7 +287,7 @@ namespace GalaxyCoop.Native
                 }
                 retryPrimaryAt=0;ClearMatch();instance=Guid.Empty;sequence=0;pending=null;next=0;decode=null;decodingPipe=null;decodingSeat=-1;
                 for(int i=0;i<Size;i++){baseline[i]=null;basisVersion[i]=0;links[i]=new Pipe();ready[i]=null;}
-                CloseCommunity();CloseTrade();Array.Clear(confirmed,0,4);
+                CloseCommunity();CloseTrade();Array.Clear(confirmed,0,OpeningProtocol.SeatCapacity);
             }
             internal bool Online(int i){
                 return i>=0 && i<Size && (i==me || (instance!=Guid.Empty && Time.realtimeSinceStartup-links[i].Contact<Lease));
@@ -384,7 +390,7 @@ namespace GalaxyCoop.Native
                             if(Online(i) && (replacing==Guid.Empty || replacing!=p.Instance || committing!=null || change!=null))return new byte[]{0};
                             if(serial!=1)throw new IOException("房间已变化，请重新连接");
                             links[i]=p=new Pipe{Instance=nonce};
-                            if(change!=null && change.World>=-1 && (change.Members&(1<<i))!=0){
+                            if(change!=null && change.World>=-1 && (change.Members&(System.Numerics.BigInteger.One<<i))!=0){
                                 change.Votes[i]=0;
                                 if(i==change.To)change.Sent=0;
                             }
@@ -410,7 +416,7 @@ namespace GalaxyCoop.Native
                             if(other<0 || other>=Size || other==i || ruler==i)rulersMatch=false;
                             branchDiff=true;
                         }
-                        bool excluded=change!=null && (change.Members&(1<<i))==0;
+                        bool excluded=change!=null && (change.Members&(System.Numerics.BigInteger.One<<i))==0;
                         if(change!=null && !excluded && branchDiff)throw new IOException("改派中发现存档分支不同");
                         bool moving=r.ReadBoolean();
                         if(moving){
@@ -454,7 +460,7 @@ namespace GalaxyCoop.Native
                         HostIn+=bytes.Length;ReadPlan(r,i);ReadCommunity(r,i);ReadAtHost(i,r);ReadFrame(r,p,i);
                         w.Write((byte)1);w.Write(serial);w.Write(branchDiff);if(branchDiff){w.Write(Branch);w.Write(Epoch.ToByteArray());foreach(int ruler in Mark.FourRulers)w.Write(ruler);}WritePlan(w,i);w.Write(Mark.StandardPrinting);
                         w.Write((byte)(arm?1:askAt>0?2:0));if(arm)w.Write(change.Id.ToByteArray());
-                        for(int k=0;k<Size;k++)w.Write(arm?(change.Members&(1<<k))!=0:Online(k));
+                        for(int k=0;k<Size;k++)w.Write(arm?(change.Members&(System.Numerics.BigInteger.One<<k))!=0:Online(k));
                         WritePeers(w,i);WriteCommunity(w,i);SendToGuest(i,w);WriteFrame(w,p);HostOut+=s.Length;
                         return s.ToArray();
                     }
@@ -516,7 +522,7 @@ namespace GalaxyCoop.Native
                         }
                         Mark.FourRulers=rulers;
                         Mark.Authority=hostEpoch==Guid.Empty?null:hostEpoch.ToString();
-                        Mark.FourSeen=new string[4];linkSaved=false;Refresh();
+                        Mark.FourSeen=new string[Math.Max(4,Size)];linkSaved=false;Refresh();
                         Show("已同步房主的归属与分支记录，本地星球与库存保留");
                     }
                     HostIn+=data.Length;ReadPlan(r,0);bool standardPrinting=r.ReadBoolean();
