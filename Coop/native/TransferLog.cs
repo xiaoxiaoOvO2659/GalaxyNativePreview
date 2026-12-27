@@ -89,7 +89,7 @@ namespace GalaxyCoop.Native {
         }
         if(reason!=null){
             if(Hit(new Rect(146,105,238,35),LocaleGT.T("处理异常")+" · "+NativeMod.Player(issue,9),plum,light,14)){
-                NativeMod.ReviewIssue(issue);hiddenSafety=hiddenReview=confirmReview=confirmGoods=null;transferPage=false;return;
+                NativeMod.ReviewIssue(issue);hiddenSafety=hiddenReview=confirmReview=confirmGoods=null;deferredReviews370.Clear();transferPage=false;return;
             }
         }else Text(new Rect(148,105,220,35),"交割记录",light,16,TextAnchor.MiddleCenter);
         if(Hit(new Rect(391,105,135,35),"已搁置货物",tile,light,14)){

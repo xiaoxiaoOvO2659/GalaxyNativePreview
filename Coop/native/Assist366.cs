@@ -68,10 +68,7 @@ namespace GalaxyCoop.Native {
         private void Tip(string cn,string en){
             var s=LocaleGT.T("房主 IP")=="Host IP"?en:cn;
             Show(s);
-            if(Group!=null){
-                Group.Add(0,s,false).Seat=LocaleGT.T("协作");
-                Group.Follow=true;
-            }
+            if(Group!=null)Group.Notify(s,-1,"协作");
         }
         private bool Eligible(int i,int world,bool local){
             if(i<0 || i>=Size || i==me || world<0 || world>=255 || !Online(i) || !Paired(i) ||

@@ -36,7 +36,7 @@ namespace GalaxyCoop.Native
         private static bool SaveLocked()
         {
             var mark=SkyMarker();
-            return !internalSave && (FourWriting || Assigning || (pair!=null && pair.Matching) || committing!=null || finishingScene!=null || (pair!=null && pair.ApplyingScene) ||
+            return !internalSave && (FourWriting || Assigning || (pair!=null && pair.Matching) || committing!=null || (four!=null && four.LocalUnsafe370) || finishingScene!=null || (pair!=null && pair.ApplyingScene) ||
                 (pair!=null && pair.Moving) || (mark!=null && (mark.ImpactPlaying || mark.StoryPlaying>0)));
         }
         [HarmonyPatch(typeof(Game),"CanSave")]
@@ -95,6 +95,7 @@ namespace GalaxyCoop.Native
                 try{TickFreight();}
                 catch(Exception e){
                     if(committing!=this)throw;
+                    if(fourLane && ViewFault(e)){ProtectScene370(e);return;}
                     broken=true;
                     UnityEngine.Debug.LogWarning("[Galaxy Transit] commit stopped "+e);
                     throw new IOException("交割未完成，禁止保存，请重读最近安全存档。"+e.GetBaseException().Message,e);
@@ -167,6 +168,7 @@ namespace GalaxyCoop.Native
 
             private string SaveTransfer(string prefix,Guid id)
             {
+                if(four!=null && four.LocalUnsafe370)throw new IOException(LocaleGT.T("本地交割中断，请重读安全档"));
                 string folder=Path.GetDirectoryName(SaveLoader.GetActiveSaveFilePath());
                 // An imported save may live outside the directory used for local recovery.
                 if(!Path.GetFullPath(folder).StartsWith(Path.GetFullPath(Util.RootFolder()).TrimEnd('/','\\')+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)){

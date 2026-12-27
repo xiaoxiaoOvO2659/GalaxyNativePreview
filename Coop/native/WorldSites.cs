@@ -123,6 +123,7 @@ namespace GalaxyCoop.Native
             }
             private WorldSites CaptureSites(WorldContainer w){
                 int id=w.id;
+                departingWarpStores.Clear();
                 var sites=new WorldSites{World=id,Flags=StoryAt(replica.LocalStories,id)|StoryAt(replica.PublicStories,id)};
                 if(sites.Flags!=0)CheckStory(sites.Flags);
                 foreach(var s in StoryManager.Instance.GetStoryInstances().Values.Where(s=>s.worldId==id)){

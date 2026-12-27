@@ -8,6 +8,7 @@ namespace GalaxyCoop.Native {
         private float refreshProgress;
         private OpeningPhase boardPhase;
         private OpeningRow[] board;
+        private int boardWarp;
         private string approvedCrew;
         private int warpAtLaunch;
 
@@ -24,13 +25,15 @@ namespace GalaxyCoop.Native {
         }
         internal OpeningRow[] Progress(){
             if(group==null || (phase!=OpeningPhase.Map && phase!=OpeningPhase.Crew))return null;
-            if(boardPhase==phase && Time.realtimeSinceStartup<refreshProgress)return board;
-            boardPhase=phase;refreshProgress=Time.realtimeSinceStartup+.25f;
-            board=null;
+            bool cached=boardPhase==phase && (board==null || board.Length==group.Length+1) && Time.realtimeSinceStartup<refreshProgress;
+            if(cached && (phase!=OpeningPhase.Map || board==null))return board;
             try{
                 bool mapPhase=phase==OpeningPhase.Map;
-                if(!mapPhase && approvedCrew!=null && approvedCrew!=HostCards())approvedCrew=null;
                 int warp=mapPhase?StartMap.WarpMask():warpAtLaunch;
+                // A new map revision must not arrive with the previous pairings.
+                if(cached && boardWarp==warp)return board;
+                boardPhase=phase;boardWarp=warp;refreshProgress=Time.realtimeSinceStartup+.25f;
+                if(!mapPhase && approvedCrew!=null && approvedCrew!=HostCards())approvedCrew=null;
                 var rows=new OpeningRow[group.Length+1];
                 var firstProgress=Capture();
                 for(int i=0;i<rows.Length;i++){
@@ -39,11 +42,14 @@ namespace GalaxyCoop.Native {
                     var snapshot=i<2?firstProgress:page.Capture();
                     bool ready=i==0?(mapPhase?snapshot.HostReady:approvedCrew!=null):snapshot.GuestReady;
                     var world=snapshot.Rows.FirstOrDefault(r=>r.Slot==(i==0?1:2));
-                    rows[i]=new OpeningRow{Key="@progress/"+i,Slot=-10,Label=NativeMod.Player(i,12),
-                        Detail=world==null?"":world.Label,Summary=(!online?"0":ready?"2":"1")+((warp&(1<<i))!=0?"T":"")};
+                    int pair=StartMap.WarpGroup(rows.Length,warp,i);
+                    // Keep the readiness prefix and the old teleporter suffix for
+                    // older clients. Only the additional pair carries the B tag.
+                    rows[i]=new OpeningRow{Key="@progress/"+i,Slot=-10,Label=NativeMod.Player(i,rows.Length==4?7:12),
+                        Detail=world==null?"":world.Label,Summary=(!online?"0":ready?"2":"1")+(pair==1?"T":pair==2?"BT":"")};
                 }
                 board=rows;
-            }catch(Exception e){refreshProgress+=2;Debug.LogWarning("[Galaxy Setup] progress "+e.Message);}
+            }catch(Exception e){board=null;boardPhase=phase;refreshProgress=Time.realtimeSinceStartup+2;Debug.LogWarning("[Galaxy Setup] progress "+e.Message);}
             return board;
         }
         internal byte[] WithProgress(OpeningSnapshot state,byte[] original){
@@ -59,28 +65,45 @@ namespace GalaxyCoop.Native {
 
     internal static partial class StartMap {
         internal static int WarpMask(){
+            NormalizeWarp(NativeMod.RoomSize);
             return CustomGameSettings.Instance.GetCurrentQualitySetting(Klei.CustomSettings.CustomGameSettingConfigs.Teleporters).id=="Enabled"
                 ? (1<<warpOne)|(1<<warpTwo):0;
         }
         internal static bool ReadyRow(OpeningRow r){return r.Summary.StartsWith("2");}
+        private static int ProgressPair(OpeningRow row){
+            return row.Summary.EndsWith("BT",StringComparison.Ordinal)?2:row.Summary.EndsWith("T",StringComparison.Ordinal)?1:0;
+        }
+        private static void PanelFill(Rect area,Color color){
+            var old=GUI.color;GUI.color=color;
+            GUI.DrawTexture(area,Texture2D.whiteTexture);GUI.color=old;
+        }
         private static void DrawProgress(Rect area,OpeningRow[] rows){
-            float y=area.yMax-49;
-            var style=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleCenter,fontSize=13,richText=false,wordWrap=false,clipping=TextClipping.Clip};
-            int n=rows.Count(ReadyRow);
+            var style=new GUIStyle(GUI.skin.label){fontSize=13,richText=false,wordWrap=false,
+                clipping=TextClipping.Clip,padding=new RectOffset(0,0,0,0),alignment=TextAnchor.MiddleLeft};
+            int count=rows.Count(ReadyRow);
+            float x=area.x,w=area.width,y=area.y;
             style.normal.textColor=Color.white;
-            GUI.Label(new Rect(area.x,y,131,23),LocaleGT.T("确认进度")+"  "+n+" / "+rows.Length,style);
-            bool warp=rows.Any(r=>r.Summary.EndsWith("T"));
-            GUI.Label(new Rect(area.x,y+22,131,22),LocaleGT.T(warp?"传送器已开":"传送器已关"),style);
-            float width=(area.width-137)/rows.Length;
-            for(int i=0;i<rows.Length;i++){
-                var row=rows[i];bool ok=ReadyRow(row),off=row.Summary=="0";
-                float x=area.x+133+i*width;
-                var old=GUI.color;GUI.color=new Color(.245f,.27f,.36f,1);
-                GUI.DrawTexture(new Rect(x,y,width-3,46),Texture2D.whiteTexture);GUI.color=old;
-                style.normal.textColor=ok?new Color(.46f,.92f,.77f):off?Color.gray:new Color(1,.79f,.48f);
-                GUI.Label(new Rect(x,y,width-3,23),row.Label+"  "+LocaleGT.T(off?"已离线":ok?"已确认":"选择中"),style);
-                style.normal.textColor=Color.white;
-                GUI.Label(new Rect(x,y+22,width-3,21),(row.Summary.EndsWith("T")?"↔  ":"")+(row.Detail==""?LocaleGT.T("待选星"):row.Detail),style);
+            GUI.Label(new Rect(x+3,y,w-3,25),LocaleGT.T("确认进度")+"   "+count+" / "+rows.Length,style);
+            y+=26;
+            foreach(var row in rows){
+                bool off=row.Summary.StartsWith("0",StringComparison.Ordinal);
+                int pair=ProgressPair(row);
+                var partner=pair==0?null:rows.FirstOrDefault(other=>other!=row && ProgressPair(other)==pair);
+                Color accent=pair==1?new Color(.53f,.88f,1):pair==2?new Color(.97f,.76f,1):new Color(.53f,.57f,.68f);
+                PanelFill(new Rect(x,y,w,54),new Color(.235f,.26f,.345f));
+                PanelFill(new Rect(x,y,3,54),accent);
+                style.fontSize=13;style.fontStyle=FontStyle.Bold;style.normal.textColor=Color.white;
+                GUI.Label(new Rect(x+10,y+1,w-92,18),row.Label,style);
+                style.fontStyle=FontStyle.Normal;style.alignment=TextAnchor.MiddleRight;style.fontSize=12;
+                style.normal.textColor=off?Color.gray:ReadyRow(row)?new Color(.46f,.92f,.77f):new Color(1,.79f,.48f);
+                GUI.Label(new Rect(x+w-90,y+1,82,18),LocaleGT.T(off?"已离线":ReadyRow(row)?"已确认":"选择中"),style);
+                style.alignment=TextAnchor.MiddleLeft;style.normal.textColor=new Color(.9f,.91f,.95f);
+                GUI.Label(new Rect(x+10,y+(partner==null?24:18),w-15,18),row.Detail==""?LocaleGT.T("待选星"):row.Detail,style);
+                if(partner!=null){
+                    style.normal.textColor=accent;
+                    GUI.Label(new Rect(x+10,y+35,w-15,18),(rows.Length==4?WarpPairName(pair):LocaleGT.T("搭档"))+"  ↔  "+partner.Label,style);
+                }
+                y+=58;
             }
         }
     }

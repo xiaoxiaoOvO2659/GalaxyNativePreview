@@ -66,15 +66,20 @@ namespace GalaxyCoop.Native {
     private sealed partial class FourSession {
         // A pending ledger is NOT a save. Redirect only from the exact source bytes
         // to a flushed local save for this seat, while the old journal still matches.
-        internal static void StageResume(Guid local,int peer,Guid tx,string prior,string stamp,string path,string digest){
+        internal static void StageResume(Guid local,int peer,Guid tx,string prior,string stamp,string path,string digest,string sourceDigest=null){
             string journal=Path.Combine(FreightRoot,"Four",local.ToString("N")+"-"+peer+".head");
             string intent=journal+"."+tx.ToString("N")+".pending";
             if(!File.Exists(intent) || File.Exists(intent+".ready"))return;
-            var source=SaveLoader.GetActiveSaveFilePath();
-            if(string.IsNullOrEmpty(source) || !File.Exists(source))return;
+            // A missing original is represented by "", never by a later active save.
+            if(sourceDigest==null)sourceDigest=ActiveSourceDigest370();
+            if(sourceDigest.Length==0)return;
             string[] row={"GT349",local.ToString("N"),peer.ToString(),tx.ToString("N"),prior??"",stamp,
-                Path.GetFileName(path),digest,Digest(source),""};
+                Path.GetFileName(path),digest,sourceDigest,""};
             row[9]=Seal(row);Atomic(intent+".ready",row);
+        }
+        internal static string ActiveSourceDigest370(){
+            var source=SaveLoader.GetActiveSaveFilePath();
+            return string.IsNullOrEmpty(source) || !File.Exists(source)?"":Digest(source);
         }
         internal static string ResumeInterrupted(Guid id,string input){
             string local=id.ToString("N"),dir=Path.Combine(FreightRoot,"Four");
@@ -134,14 +139,22 @@ namespace GalaxyCoop.Native {
         }
         // Stored separately from the vanilla file. Keys 0..11 are common to ordinary and
         // transaction points. Keep only a bounded suffix, never infer lineage from time.
-        private void Describe(string copy,string original,string digest,string kind,int peer,Guid tx){
+        // Capture after the native save appended its history entry, before another
+        // lane or a manual save can advance the colony. Only the hash and seal wait.
+        internal string[] SnapshotPoint370(string original,string kind,int peer,Guid tx){
             var line=Mark.FourHistory;
             if(line.Length<32 || line.Length%32!=0)throw new IOException("存档谱系异常");
             var raw=Path.GetFullPath(original);
             var root=Path.GetFullPath(Util.RootFolder()).TrimEnd('\\','/')+Path.DirectorySeparatorChar;
-            var rows=new[]{"GT37",LocalId,Contract,Branch,Epoch.ToString("N"),Vector(),digest,
+            return new[]{"GT37",LocalId,Contract,Branch,Epoch.ToString("N"),Vector(),"",
                 line.Substring(Math.Max(0,line.Length-4096)),kind,peer.ToString(),tx.ToString("N"),
                 raw.StartsWith(root,StringComparison.OrdinalIgnoreCase)?raw.Substring(root.Length):Path.GetFileName(raw),""};
+        }
+        private void Describe(string copy,string original,string digest,string kind,int peer,Guid tx,string[] snapshot=null){
+            var rows=snapshot==null?SnapshotPoint370(original,kind,peer,tx):(string[])snapshot.Clone();
+            if(rows[1]!=LocalId || rows[9]!=peer.ToString() || rows[10]!=tx.ToString("N") ||
+                Path.GetFileName(rows[11])!=Path.GetFileName(original))throw new InvalidDataException("交割备用档写入失败");
+            rows[6]=digest;
             rows[12]=Seal(rows);Atomic(copy+".point",rows);
         }
         private static string[] ReadPoint(string copy,string local){
@@ -156,7 +169,7 @@ namespace GalaxyCoop.Native {
                 throw new IOException("本席存档凭据无效");
             return a;
         }
-        internal void CaptureTransfer(string raw,string digest,int peer,Guid tx,string kind){
+        internal void CaptureTransfer(string raw,string digest,int peer,Guid tx,string kind,string[] snapshot=null){
             if(!TicketName.IsMatch(Path.GetFileName(raw)) || !PlainPath(raw))throw new IOException("交割存档位置无效");
             Directory.CreateDirectory(Transfers);
             if(!PlainPath(Transfers))throw new IOException("本席交割目录无效");
@@ -165,7 +178,7 @@ namespace GalaxyCoop.Native {
             else if(!PlainPath(copy) || Digest(copy)!=digest)throw new IOException("交割备用档写入失败");
             FlushSave(copy);
             if(Digest(copy)!=digest)throw new IOException("交割备用档写入失败");
-            Describe(copy,raw,digest,kind,peer,tx);
+            Describe(copy,raw,digest,kind,peer,tx,snapshot);
             pendingCleanup=true;
         }
         // Read the published GTB2 block only. Never deserialize a second world or touch

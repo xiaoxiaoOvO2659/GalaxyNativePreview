@@ -76,7 +76,7 @@ namespace GalaxyCoop.Native {
                     if(def==null || def.Disabled || !Game.IsCorrectDlcActiveForCurrentSave(def))continue;
                     mark.SharedAchievements.Add(id);
                     var room=Chat;
-                    if(room!=null)room.Add(0,def.Name,false).Seat=LocaleGT.T("团队成就");
+                    if(room!=null)room.Notify(def.Name,-1,"团队成就");
                 }
             }catch(Exception e){Debug.LogWarning("[GT team] display "+e.Message);}
         }

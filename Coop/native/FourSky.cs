@@ -132,8 +132,13 @@ namespace GalaxyCoop.Native {
             if(!publicLane)throw new InvalidDataException("公共事件路由不符");
             byte[] mine=null,events=null,cells=null;
             try{
-                if(!Diverged){mine=SendMining();events=SendSky();}
-                cells=SettlementCells();
+                // Only our own hold is advertised on this frame. The peer can
+                // rebind before a delayed packet arrives. Sending null for a
+                // *remote* hold would look like a fresh, empty public ledger.
+                if(!LedgerHeld){
+                    if(!Diverged){mine=SendMining();events=SendSky();}
+                    cells=SettlementCells();
+                }
             }catch(Exception e){
                 PublicFault("publish",e);mine=events=cells=null;
             }

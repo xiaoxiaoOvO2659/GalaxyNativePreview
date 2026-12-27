@@ -50,15 +50,79 @@ namespace GalaxyCoop.Native
                 if(o.GetDef<HijackedHeadquarters.Def>()!=null)return "print";
                 if(o.GetDef<MinorFossilDigSite.Def>()!=null)return "minor";
                 if(o.GetDef<FossilHuntInitializer.Def>()!=null)return "dig";
+                if(o.GetComponent<WarpPortal>()!=null || o.GetComponent<WarpReceiver>()!=null ||
+                    o.GetComponent<WarpConduitSender>()!=null || o.GetComponent<WarpConduitReceiver>()!=null)return "warp";
                 return null;
+            }
+            private static bool HasWarpState(int world){
+                foreach(var o in SiteRoots(ClusterManager.Instance.GetWorld(world))){
+                    if(KindOf(o)!="warp")continue;
+                    var a=o.GetComponent<Activatable>();
+                    var p=o.GetComponent<WarpPortal>();
+                    var e=o.GetComponent<WarpReceiver>();
+                    if((a!=null && (a.IsActivated || SiteField<bool>(a,"awaitingActivation"))) ||
+                       (p!=null && (p.IsConsumed || p.rechargeProgress>0 || SiteField<bool>(p,"discovered"))) ||
+                       (e!=null && (e.Used || e.IsConsumed)) || o.GetComponents<Storage>().Any(x=>x.ExactMassStored()>0))return true;
+                }
+                return false;
+            }
+            // Only the endpoint's own bins belong to this world. The dispenser's
+            // sender*Storage can point into its partner on an entirely different world.
+            private readonly List<Storage> departingWarpStores=new List<Storage>();
+            private bool includeWarpSites;
+            internal void ReleaseWarpStores(){
+                foreach(var bin in departingWarpStores)if(bin!=null)DrainCargo(bin);
+            }
+            internal void ConfirmEmptyWarpStores(){
+                // The native storage may keep zero-mass placeholders. Verify after
+                // delayed cleanup, before writing the source's assigned checkpoint.
+                foreach(var bin in departingWarpStores)if(bin!=null)RequireSite(bin.ExactMassStored()==0f,bin.name);
+            }
+            private static void WarpSite(GameObject o,SiteObject r,bool load){
+                var portal=o.GetComponent<WarpPortal>();
+                if(portal!=null){
+                    if(!load){
+                        r.A=portal.IsConsumed;r.B=SiteField<bool>(portal,"discovered");r.X=portal.rechargeProgress;
+                    }else{
+                        RequireSite(r.X>=0 && r.X<=WarpPortal.RECHARGE_TIME,r.Tag);
+                        var smi=SiteField<WarpPortal.WarpPortalSM.Instance>(portal,"warpPortalSMI");
+                        bool charging=r.A || r.X>0;
+                        if(smi!=null){
+                            if(portal.assignable!=null && portal.assignable.IsAssigned())portal.CancelAssignment();
+                            if(charging && !smi.IsInsideState(smi.sm.recharging))smi.GoTo(smi.sm.recharging);
+                            if(!charging && !smi.IsInsideState(smi.sm.idle))smi.GoTo(smi.sm.idle);
+                        }
+                        portal.IsConsumed=charging;portal.rechargeProgress=r.X;
+                        SiteSet(portal,"discovered",r.B);
+                    }
+                    return;
+                }
+                var exit=o.GetComponent<WarpReceiver>();
+                if(exit!=null){
+                    if(load){exit.IsConsumed=r.A;exit.Used=r.B;}
+                    else{r.A=exit.IsConsumed;r.B=exit.Used;}
+                    return;
+                }
+                if(!load)return;
+                var a=o.GetComponent<Activatable>();
+                bool waiting=r.Awaiting && !r.Activated;
+                if(!waiting)a.CancelChore();
+                else if(SiteField<Chore>(a,"activateChore")==null && a.SidescreenButtonInteractable())
+                    a.OnSidescreenButtonPressed();
+                Gate(o.GetComponent<WarpConduitSender>(),false);
+                Gate(o.GetComponent<WarpConduitReceiver>(),false);
             }
             private static IEnumerable<WorldGenSpawner.Spawnable> PendingSites(WorldContainer w){
                 return SaveGame.Instance.worldGenSpawner.GetSpawnables().Where(s=>!s.isSpawned && InWorld(w,s.cell));
             }
             private static string SiteKey(WorldGenSpawner.Spawnable s){return s.cell+"/"+s.spawnInfo.id;}
-            private static SiteObject DescribeSite(GameObject o){
+            private SiteObject DescribeSite(GameObject o){
                 var kind=KindOf(o);
                 if(kind==null)return null;
+                if(kind=="warp"){
+                    if(!fourLane || !includeWarpSites)return null;
+                    departingWarpStores.AddRange(o.GetComponents<Storage>());
+                }
                 var r=new SiteObject{Kind=kind,Tag=o.GetComponent<KPrefabID>().PrefabTag.Name,Cell=Grid.PosToCell(o),
                     Bins=CabinStores(o),Clocks=o.GetComponents<Workable>().Select(t=>t.WorkTimeRemaining>=0 &&
                         t.WorkTimeRemaining<1e8f?t.WorkTimeRemaining:-1f).ToArray()};
@@ -81,6 +145,7 @@ namespace GalaxyCoop.Native
                     else r.Lore=SiteField<bool>(lore,"BeenClicked");
                 }
                 switch(r.Kind){
+                case "warp":WarpSite(o,r,load);break;
                 case "spring":{
                     var g=o.GetComponent<Geyser>();var c=g.configuration;
                     var study=o.GetComponent<Studyable>();
@@ -255,6 +320,12 @@ namespace GalaxyCoop.Native
                     int n;
                     if(fog.TryGetValue(key,out n) && n>0){fog[key]=n-1;continue;}
                     SiteObject placed;
+                    // A pre-371 handoff has no warp rows. Do not discard its
+                    // local templates just because its source revealed them.
+                    if(!active.ContainsKey(key) && s.spawnInfo.id.StartsWith("Warp",StringComparison.Ordinal)){
+                        var template=Prefab(s.spawnInfo.id);
+                        if(template!=null && KindOf(template)=="warp")continue;
+                    }
                     if(active.TryGetValue(key,out placed) && !roots.ContainsKey(key)){
                         var info=s.spawnInfo;
                         var obj=WorldGenSpawner.Spawnable.GetSpawnableCallback(info.type)(info,0);
@@ -268,10 +339,17 @@ namespace GalaxyCoop.Native
                     }
                     s.FreeResources();
                 }
+                // WorldGenSpawner.SpawnTag may already have instantiated a
+                // receiver in the destination's fog, even on read-only worlds.
+                foreach(var kv in roots)if(KindOf(kv.Value)=="warp" && !active.ContainsKey(kv.Key)){
+                    int n;
+                    if(fog.TryGetValue(kv.Key,out n) && n>0)fog[kv.Key]=n-1;
+                }
                 int unresolved=fog.Values.Sum();
                 Debug.Log("[Galaxy Sites] pending W"+w.id+" unmatched="+unresolved);
                 RequireSite(unresolved==0,"两份存档的未探索对象不匹配");
                 foreach(var kv in roots)if(!active.ContainsKey(kv.Key)){
+                    if(KindOf(kv.Value)=="warp")continue;
                     foreach(var store in kv.Value.GetComponents<Storage>())DrainCargo(store);
                     Util.KDestroyGameObject(kv.Value);
                 }

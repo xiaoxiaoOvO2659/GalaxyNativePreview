@@ -15,8 +15,40 @@ namespace GalaxyCoop.Native
             internal int PlayerIndex=-1;
             internal int Id;
             internal bool Mine;
+            internal int Repeats;
+            internal float LastNotice;
         }
         internal readonly List<Line> Lines=new List<Line>();
+        // System events have no player-message IDs, ACKs, unread count or chat scroll state.
+        internal const int NoticeLimit=100;
+        internal readonly List<Line> Notices=new List<Line>();
+        internal Vector2 NoticeScroll;
+        private float toastUntil;
+        private string transientNotice;
+        internal string Toast {get{return Time.realtimeSinceStartup<toastUntil?transientNotice:null;}}
+        internal bool InHistory(string text){
+            if(!string.IsNullOrEmpty(text))foreach(var row in Notices)if(row.Text==text)return true;
+            return false;
+        }
+        internal void Notify(string text,int from=-1,string category=null,bool popup=true){
+            if(string.IsNullOrWhiteSpace(text))return;
+            float now=Time.realtimeSinceStartup;
+            var clock=System.DateTime.Now.ToString("HH:mm:ss");
+            // A busy lane can report the same status every poll. Fold it into
+            // the history row without refreshing the on-screen timeout.
+            for(int i=0;i<Notices.Count;i++){
+                var previous=Notices[i];
+                if(now-previous.LastNotice>=30f)break;
+                if(previous.PlayerIndex!=from || previous.Seat!=category || previous.Text!=text)continue;
+                previous.Repeats++;previous.LastNotice=now;previous.Time=clock;
+                if(i>0){Notices.RemoveAt(i);Notices.Insert(0,previous);}
+                return;
+            }
+            var row=new Line{Time=clock,Text=text,PlayerIndex=from,Seat=category,LastNotice=now,Repeats=1};
+            if(Notices.Count>=NoticeLimit)Notices.RemoveAt(Notices.Count-1);
+            Notices.Insert(0,row);
+            if(popup){transientNotice=text;toastUntil=now+6f;}
+        }
         private readonly Queue<Line> outgoing=new Queue<Line>();
         private int sent,received;
         internal int Ack,Unread,Revision;
@@ -123,6 +155,14 @@ namespace GalaxyCoop.Native
     public sealed partial class NativeMod
     {
         internal static RoomChat Chat {get{return four!=null?four.Group:pair==null?null:pair.ChatState();}}
+        // A normal receipt is already durable. Do not replace the current HUD
+        // warning, drive the chat unread indicator or publish another packet.
+        private static void TransferInfo(string message){
+            var room=Chat;
+            if(room==null){Show(message);return;}
+            room.Notify(message,-1,"交割记录",false);
+            Debug.Log("[Galaxy Native] "+message);
+        }
         private sealed partial class PairRoom
         {
             private long requestTime;
@@ -270,7 +310,7 @@ namespace GalaxyCoop.Native
             else CandidateWindow.Position(Vector2.zero,true);
             lastComposition=text;
         }
-        private bool focusDraft,typing,authorityTab,quickChat;
+        private bool focusDraft,typing,authorityTab,quickChat,noticeHistory;
         private Rect transcript;
         private RoomChat visibleRoom;
         private float noteUntil;
@@ -501,19 +541,24 @@ namespace GalaxyCoop.Native
         }
         // The transcript is paint only. No transparent raycaster or GUI buttons
         // over the map. The player may still select a cell through any line.
+        private float ChatTop(RoomChat room){
+            return launcher.y-4-(room==null?0:24*Math.Max(1,Math.Min(3,room.Lines.Count))+6);
+        }
         private void RecentChat(RoomChat room){
             if(Event.current.type!=EventType.Repaint)return;
-            float x=launcher.x,y=launcher.y-(NativeMod.SaveInvitation?44:4),width=launcher.width;
+            float x=launcher.x,y=ChatTop(room),width=launcher.width;
             var hint=NativeMod.HudMessage;
+            if(room!=null && NativeMod.SafetyReason==null && !NativeMod.HasRetry){
+                if(room.InHistory(hint))hint=null;
+                hint=room.Toast??hint;
+            }
             if(!string.IsNullOrEmpty(hint) && !NativeMod.SaveInvitation){
-                y-=46;
-                Block(new Rect(x,y,width,44),new Color32(43,43,56,183));
-                Text(new Rect(x+8,y,width-16,44),hint,amber,13);
+                Block(new Rect(x,y-48,width,44),new Color32(43,43,56,183));
+                Text(new Rect(x+8,y-48,width-16,44),hint,amber,13);
             }
             if(room==null)return;
             int count=Math.Min(3,room.Lines.Count);
             float height=24*Math.Max(1,count)+6;
-            y-=height;
             var area=new Rect(x,y,width,height);
             var old=GUI.color;
             bool hovering=area.Contains(Event.current.mousePosition);
@@ -541,6 +586,7 @@ namespace GalaxyCoop.Native
             return line.Mine?mint:line.PlayerIndex>=0?playerTints[line.PlayerIndex]:amber;
         }
         private void Dash(RoomChat room,float w,float h){
+            if(!quickChat)noticeHistory=false;
             int unread=room==null?0:room.Unread;
             bool recover=!NativeMod.FourSave && NativeMod.CanReconnect && !working;
             bool colony=NativeMod.InColony;
@@ -565,7 +611,8 @@ namespace GalaxyCoop.Native
                 if(!typing){if(tcpForm!=0)ClearTcp();else expanded=false;}
                 LeaveField();Event.current.Use();
             }
-            if(typing && Event.current.type==EventType.MouseDown && !(quickChat?transcript:pane).Contains(Event.current.mousePosition)){
+            if((typing || (quickChat && noticeHistory)) && Event.current.type==EventType.MouseDown &&
+               !(quickChat?transcript:pane).Contains(Event.current.mousePosition) && !launcher.Contains(Event.current.mousePosition)){
                 quickChat=false;LeaveField();
             }
             if(colony){
@@ -601,10 +648,10 @@ namespace GalaxyCoop.Native
             }
             if(!expanded && colony)RecentChat(room);
             if(NativeMod.SaveInvitation && !expanded){
-                toast=new Rect(launcher.x,launcher.y-40,launcher.width,36);
+                toast=new Rect(launcher.x,ChatTop(room)-40,launcher.width,36);
                 if(Hit(toast,NativeMod.UpgradeInvitation?"保留双人档   ·   同意升级多人":"房主请求共同保存   ·   同意并保存",mint,ink,14))NativeMod.QueuePoint();
             }
-            if(!expanded){hiddenSafety=confirmGoods=hiddenReview=confirmReview=null;safetyScroll=Vector2.zero;diagnosticOpen=false;LeaveField();ClearTcp();return;}
+            if(!expanded){hiddenSafety=confirmGoods=hiddenReview=confirmReview=null;deferredReviews370.Clear();safetyScroll=Vector2.zero;diagnosticOpen=false;LeaveField();ClearTcp();return;}
             if(room==null)quickChat=authorityTab=false;
             GUI.BeginGroup(pane);
             try{
@@ -803,14 +850,51 @@ namespace GalaxyCoop.Native
         private int logRevision=-1;
         private readonly float[] heights=new float[60];
         private float logHeight;
-        private void DrawChat(RoomChat room){
-            Band(100,room.Broadcast!=null?"房间聊天":"双人聊天",room.Ready?(NativeMod.PeerMode?"好友直连":"往返延迟  "+room.Ping):"等待好友连接");
-
-            if(room.Broadcast!=null && room.Ready){
-                var action=NativeMod.AssistAction;
-                if(action!=null && Hit(new Rect(157,102,141,28),action,tile,light,14))
-                    NativeMod.AssistanceInput(room,action=="请求协作"?"/assist":action=="退出协作"?"/leaveassist":"/endassist");
+        private readonly float[] noticeHeights=new float[RoomChat.NoticeLimit];
+        private void DrawNotices(RoomChat room){
+            const float view=305;
+            Block(new Rect(16,136,510,view),well);
+            float total=6;
+            for(int i=0;i<room.Notices.Count;i++){
+                string text=LocaleGT.T(room.Notices[i].Text);
+                noticeHeights[i]=Math.Max(22,Mathf.Ceil(body.CalcHeight(new GUIContent(text),443)))+36;
+                total+=noticeHeights[i]+6;
             }
+            if(room.Notices.Count==0)Text(new Rect(25,224,492,65),"本次联机暂无通知",muted,15,TextAnchor.MiddleCenter);
+            room.NoticeScroll=GUI.BeginScrollView(new Rect(16,136,510,view),room.NoticeScroll,new Rect(0,0,480,Math.Max(total,view)));
+            try{
+                float y=6;
+                for(int i=0;i<room.Notices.Count;i++){
+                    var line=room.Notices[i];
+                    float hh=noticeHeights[i];
+                    if(y+hh>=room.NoticeScroll.y && y<=room.NoticeScroll.y+view){
+                        Block(new Rect(7,y,475,hh),ink);
+                        Block(new Rect(7,y,3,hh),pink);
+                        string heading=LocaleGT.T(line.Seat??"联机通知");
+                        if(line.PlayerIndex>=0)heading+="  ·  "+NativeMod.Player(line.PlayerIndex,15);
+                        if(line.Repeats>1)heading+="  ×"+line.Repeats;
+                        Text(new Rect(21,y+2,352,24),heading,pink,14,TextAnchor.MiddleLeft,true,false);
+                        Text(new Rect(374,y+2,93,24),line.Time,muted,13,TextAnchor.MiddleRight,false,false);
+                        GUI.Label(new Rect(21,y+26,443,hh-30),LocaleGT.T(line.Text),body);
+                    }
+                    y+=hh+6;
+                }
+            }finally{GUI.EndScrollView();}
+            Text(new Rect(24,447,488,34),"仅保留本次联机最近 100 条通知",muted,13);
+        }
+        private void DrawChat(RoomChat room){
+            Band(100,noticeHistory?"通知历史":room.Broadcast!=null?"房间聊天":"双人聊天","");
+            if(Hit(new Rect(394,102,126,28),noticeHistory?"返回聊天":"通知历史",noticeHistory?plum:tile,light,14)){
+                noticeHistory=!noticeHistory;
+                if(noticeHistory){LeaveField();room.NoticeScroll=Vector2.zero;}
+                else{focusDraft=true;EditMode(true);}
+            }
+            if(noticeHistory){DrawNotices(room);return;}
+            var action=room.Broadcast!=null && room.Ready?NativeMod.AssistAction:null;
+            if(action!=null && Hit(new Rect(146,102,116,28),action,tile,light,14))
+                NativeMod.AssistanceInput(room,action=="请求协作"?"/assist":action=="退出协作"?"/leaveassist":"/endassist");
+            float start=action!=null?267:150;
+            Text(new Rect(start,100,384-start,32),room.Ready?(NativeMod.PeerMode?"好友直连":room.Ping):"等待好友连接",muted,13,TextAnchor.MiddleRight);
             const float view=253;
             Block(new Rect(16,136,510,view),well);
             if(room.Revision!=logRevision){
@@ -893,18 +977,27 @@ namespace GalaxyCoop.Native
                 Text(new Rect(25,241,490,89),good>0?"继续将接收全部货物，无法还原的物品暂存到本地存档。删除会丢弃整笔货物。两项都需确认。":"所有物品暂时无法还原。继续可将整笔货物原样存入本地存档。删除会丢弃整笔货物。",light,15);
                 if(KeyButton(new Rect(16,337,122,45),"重试",ready,true))NativeMod.RetryLane(issue);
                 if(KeyButton(new Rect(145,337,122,45),"继续",ready)){confirmGoods=token;rememberGoods=false;dropGoods=false;}
-                if(KeyButton(new Rect(274,337,122,45),"搁置",ready)){if(NativeMod.QueueGoods(token))confirmGoods=null;}
+                if(KeyButton(new Rect(274,337,122,45),"搁置")){
+                    if(ready && NativeMod.QueueGoods(token))confirmGoods=null;
+                    else {hiddenSafety=token;DeferReview370(token);}
+                }
                 if(KeyButton(new Rect(403,337,123,45),"删除",ready)){confirmGoods=token;rememberGoods=false;dropGoods=true;}
             }
-            Text(new Rect(20,395,505,45),confirm && rememberGoods?"可在「更多」中清除自动处理规则。断开后自动清除。":ready?"搁置将整批保存到「更多」，签收后可继续下一笔。":"请等待连接和存档核对完成",muted,14);
+            Text(new Rect(20,395,505,45),confirm && rememberGoods?"可在「更多」中清除自动处理规则。断开后自动清除。":ready?"搁置将整批保存到「更多」，签收后可继续下一笔。":"正在核对。此时搁置只隐藏提醒，货物不会签收。",muted,14);
             ExportButton();
         }
         private string hiddenSafety;
         private Vector2 safetyScroll;
         private string confirmReview,hiddenReview;
         private bool removeReview,rememberReview;
+        private readonly HashSet<string> deferredReviews370=new HashSet<string>();
+        private void DeferReview370(string token){
+            if(token!=null)deferredReviews370.Add(token);
+            NativeMod.DeferLane();safetyScroll=Vector2.zero;
+        }
         private void ReviewActions(string issue,bool lane,bool local=false){
-            bool frame=lane && NativeMod.HasFrame;
+            bool ledger=lane && NativeMod.HasLedgerIssue;
+            bool frame=lane && !ledger && NativeMod.HasFrame;
             string key=lane?NativeMod.FrameToken:(local?"init:":"notice:")+issue;
             if(confirmReview!=key)confirmReview=null;
             bool confirm=key!=null && confirmReview==key;
@@ -917,12 +1010,18 @@ namespace GalaxyCoop.Native
                      lane?(removeReview?"确认删除错误记录？原交割仍保留，下一次核对失败时会再次提醒。":"确认继续核对原交割？未保存的内容不会签收，异常仍存在时将再次提醒。"):
                      (removeReview?"确认删除这条提醒？不会删除存档或跳过身份与归属核对。":"确认继续本地游戏？已连接的玩家不受影响，未通过核对的操作仍待处理。");
             }
+            if(ledger){
+                info=!confirm?"重试重新核对原记录。继续将先归档原始数据，再按双方当前进度核对。搁置和删除都不会丢弃货物。":
+                    removeReview?"确认清除这次提醒？原记录和未签收内容保留，重新打开面板可再次核对。":
+                    "确认归档后继续？无法核实的旧交割将停发，不会自动到账。需要恢复原交割时，请先读匹配的存档。";
+            }
             Text(new Rect(22,242,500,confirm && frame?52:85),info,confirm?amber:light,14);
             if(confirm){
                 if(frame && Hit(new Rect(16,297,510,34),(rememberReview?"[√] ":"[  ] ")+LocaleGT.T("本次连接对该玩家完全相同的残片沿用此选择"),rememberReview?plum:tile,light,14))rememberReview=!rememberReview;
                 if(KeyButton(new Rect(16,337,248,45),"返回",true))confirmReview=null;
                 if(KeyButton(new Rect(273,337,253,45),removeReview?"确认删除":"确认继续",ready,true)){
                     if(lane && !NativeMod.ResolveFrame(key,removeReview,rememberReview))return;
+                    if(ledger && removeReview){hiddenReview=key;DeferReview370(key);}
                     if(!lane){
                         if(removeReview){
                             NativeMod.ClearNotice(issue);
@@ -955,7 +1054,7 @@ namespace GalaxyCoop.Native
                 if(KeyButton(new Rect(145,337,122,45),"继续",ready)){confirmReview=key;rememberReview=false;removeReview=false;}
                 if(KeyButton(new Rect(274,337,122,45),"搁置")){
                     hiddenReview=key;
-                    if(lane)NativeMod.DeferLane();else NativeMod.DeferNotice(issue);
+                    if(lane)DeferReview370(key);else NativeMod.DeferNotice(issue);
                     if(local)expanded=false;
                 }
                 if(KeyButton(new Rect(403,337,123,45),"删除",ready)){confirmReview=key;rememberReview=false;removeReview=true;}
@@ -963,10 +1062,14 @@ namespace GalaxyCoop.Native
             if(!ready)Text(new Rect(18,439,345,48),"请等待连接和存档核对完成",amber,14);
         }
         private bool SafetyPanel(){
+            // A deferred lane must not conceal another player's newly arrived issue.
+            for(int i=0;i<4 && NativeMod.SafetyLane && deferredReviews370.Contains(NativeMod.GoodsToken??NativeMod.FrameToken);i++)
+                NativeMod.DeferLane();
             var issue=NativeMod.SafetyReason;
             string token=NativeMod.GoodsToken;
             if(token!=confirmGoods)confirmGoods=null;
-            if(string.IsNullOrEmpty(issue)){hiddenSafety=null;confirmReview=null;hiddenReview=null;return false;}
+            if(string.IsNullOrEmpty(issue)){hiddenSafety=null;confirmReview=null;hiddenReview=null;deferredReviews370.Clear();return false;}
+            if(NativeMod.SafetyLane && deferredReviews370.Contains(token??NativeMod.FrameToken))return false;
             if(token!=null){
                 confirmReview=null;
                 if(hiddenSafety==token)return false;

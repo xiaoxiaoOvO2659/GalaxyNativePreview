@@ -188,7 +188,7 @@ namespace GalaxyCoop.Native
             {
                 string tech=learnedTech,hex=learnedHex;
                 learnedTech=null;learnedHex=null;
-                Show("载人交割完成"+(tech==null && hex==null?"，没有新增科技或星图格":"")+
+                TransferInfo("载人交割完成"+(tech==null && hex==null?"，没有新增科技或星图格":"")+
                     (tech==null?"":" · 科技 "+tech)+(hex==null?"":" · 星图 "+hex));
                 if(tech==null && hex==null)return;
                 try{

@@ -268,7 +268,7 @@ namespace GalaxyCoop.Native
                 if(damaged)throw new IOException("订阅更新被中断，请重新读档");
                 safetyIssue=null;Disconnect();pendingCleanup=true;linkSaved=false;retryAt=0;instance=Guid.NewGuid();if(blocked){Match();return;}
                 checkNote="正在核对席位、星球归属、交割及公共结算。好友离线不影响本地经营。";
-                Show(checkNote);ResetWarnings();OpenTrade();
+                Show(checkNote);ResetWarnings();OpenTrade();ResumeAssignment(null);
             }
             internal void Disconnect(){
                 if(me!=0 && instance!=Guid.Empty && !peersOnly && sequence>0 && Online(0))priorPrimary=instance;
@@ -276,7 +276,7 @@ namespace GalaxyCoop.Native
                 ClosePeers();
                 if(change!=null){
                     foreach(var lane in lanes)if(lane!=null)lane.CloseAssignment(false);
-                    if(change.World!=-2 && change.Local>0 && !change.Finished)Block("改派未确认");
+                    if(change.World!=-2 && change.Local>0 && !change.Finished && !SuspendAssignment(change))Block("改派未确认");
                     change=null;
                 }
                 retryPrimaryAt=0;ClearMatch();instance=Guid.Empty;sequence=0;pending=null;next=0;decode=null;decodingPipe=null;decodingSeat=-1;
@@ -384,6 +384,10 @@ namespace GalaxyCoop.Native
                             if(Online(i) && (replacing==Guid.Empty || replacing!=p.Instance || committing!=null || change!=null))return new byte[]{0};
                             if(serial!=1)throw new IOException("房间已变化，请重新连接");
                             links[i]=p=new Pipe{Instance=nonce};
+                            if(change!=null && change.World>=-1 && (change.Members&(1<<i))!=0){
+                                change.Votes[i]=0;
+                                if(i==change.To)change.Sent=0;
+                            }
                             ResetTrade(i,nonce);
                             stagedMove[i]=finishMove[i]=null;
                             catalogs[i]=null;recoveryVotes[i]=released[i]=observed[i]=false;
@@ -416,11 +420,16 @@ namespace GalaxyCoop.Native
                             if(abandoned.Contains(vote)){
                                 w.Write((byte)9);w.Write(serial);w.Write(vote.ToByteArray());return s.ToArray();
                             }
+                            if(change==null && !branchDiff && ReplyFinished(vote,phase,i,serial,r,w))return s.ToArray();
                             if(change==null || excluded || change.Id!=vote)throw new IOException("改派已结束，请核对参与者存档");
                             if(phase!=-1){r.BaseStream.Position=start;ReadVote(r,i);}
-                        }else if(new Guid(r.ReadBytes(16))!=(change==null || change.Phase==5 && change.Votes[i]==5?Epoch:change.Before)){
-                            if(change!=null && !excluded)throw new IOException("改派过程中归属不一致");
-                            branchDiff=true;
+                        }else{
+                            var otherEpoch=new Guid(r.ReadBytes(16));
+                            if(otherEpoch!=(change==null || change.Phase==5 && change.Votes[i]==5?Epoch:change.Before)){
+                                if(change!=null && !excluded){
+                                    if(change.World< -1 || change.Phase<3 || otherEpoch!=change.Id)throw new IOException("改派过程中归属不一致");
+                                }else branchDiff=true;
+                            }
                         }
                         if(!moving){
                             assignReady[i]=r.ReadBoolean();
@@ -495,7 +504,7 @@ namespace GalaxyCoop.Native
                         ApplyMove(ticket);links[0].Contact=Time.realtimeSinceStartup;next=0;return;
                     }
                     if(status==4 && r.ReadInt32()==sequence){AcceptMatch(r);return;}
-                    if(status==3 && r.ReadInt32()==sequence){ReadOrder(r);return;}
+                    if(status==3 && r.ReadInt32()==sequence){ReadOrder(r);links[0].Contact=Time.realtimeSinceStartup;return;}
                     if(change!=null || status!=1 || r.ReadInt32()!=sequence)throw new IOException("房主确认与请求不匹配");
                     if(r.ReadBoolean()){
                         Mark.FourGeneration=Guid.ParseExact(r.ReadString(),"N").ToString("N");
@@ -582,6 +591,7 @@ namespace GalaxyCoop.Native
                 if(committing!=null){
                     try{committing.CommitTick();}catch{damaged=true;throw;}
                 }
+                if(committing==null && activeSave==null && change==null && !Applying && Game.Instance.CanSave())RetryParked370();
                 if(waitingMatch){Match();return;}
                 if(change==null && committing==null && !Applying && activeSave==null && Game.Instance.CanSave())CommunityTick();
                 if(Time.realtimeSinceStartup>=resumeAux[4])try{RestoreStored();}catch(Exception fault){DelayAux(4,"RestoreStored",fault);}

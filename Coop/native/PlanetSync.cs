@@ -18,12 +18,16 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int FourSeat;
         [KSerialization.Serialize] public int InitialPopulation;
         [KSerialization.Serialize] public int[] FourHomes;
+        // Fixed world IDs, never seat numbers. Null means pre-pairing/converted map.
+        [KSerialization.Serialize] public int[] FourWarpPairs;
         [KSerialization.Serialize] public Dictionary<int,int> FourOwners=new Dictionary<int,int>();
         [KSerialization.Serialize] public string[] FourSeen;
         [KSerialization.Serialize] public Dictionary<int,string> CrewTransfers=new Dictionary<int,string>();
         [KSerialization.Serialize] public string[] FourNames;
         [KSerialization.Serialize] public Dictionary<string,byte[]> DeferredGoods=new Dictionary<string,byte[]>();
         [KSerialization.Serialize] public Dictionary<int,byte[]> FourBooks=new Dictionary<int,byte[]>();
+        // A different lane may save while this journal is waiting for the filesystem.
+        [KSerialization.Serialize] public string[] ParkedBooks370;
         internal int ExcludedFrames;
         internal bool ImpactPlaying;
         internal int StoryPlaying;

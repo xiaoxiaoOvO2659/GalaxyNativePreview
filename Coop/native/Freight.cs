@@ -293,10 +293,19 @@ namespace GalaxyCoop.Native
             // Protocol 74 readers already skip each eight-byte optional catalogue record.
             // Send display-only time from this seat, never another seat's local replica.
             private const int CycleRecord=0x39435947;
+            // An old v74 reader skips unknown eight-byte entries. Send this
+            // separately so its single-entry cycle display still updates.
+            private const int WarpSiteRecord=0x31575447;
+            private float nextWarpSiteRecord;
+            private bool peerWarpSites;
             private float nextCycleReport;
             private int sentCycle;
             private void WriteCatalogue(BinaryWriter w){
                 w.Write(true);
+                if(fourLane && Time.realtimeSinceStartup>=nextWarpSiteRecord){
+                    w.Write((byte)1);w.Write(WarpSiteRecord);w.Write(1);
+                    nextWarpSiteRecord=Time.realtimeSinceStartup+5f;return;
+                }
                 int cycle=LocalCycle();
                 if(cycle<=0 || (sentCycle==cycle && Time.realtimeSinceStartup<nextCycleReport)){
                     w.Write((byte)0);return;
@@ -309,6 +318,7 @@ namespace GalaxyCoop.Native
                 int n=r.ReadByte()-1;
                 if(n<0)return;
                 int kind=r.ReadInt32(),number=r.ReadInt32();
+                if(kind==WarpSiteRecord && n==0 && number==1 && fourLane)peerWarpSites=true;
                 if(kind==CycleRecord && n==0 && number>0 && four!=null && peerSeat>=0 && peerSeat<four.peerCycle.Length)
                     four.peerCycle[peerSeat]=number;
                 for(int i=0;i<n;i++)r.ReadUInt64();
@@ -508,7 +518,7 @@ namespace GalaxyCoop.Native
                 }
                 if(savedOffer!=null)ack=false;
                 if(writing==null || writing.Sent==durable.Sent){
-                    if(ack && !delivered && durable.Sent>0){TrackTransfer(durable,false,"对方已签收");Show("到站交割已保存 "+durable.Id);}
+                    if(ack && !delivered && durable.Sent>0){TrackTransfer(durable,false,"对方已签收");TransferInfo("到站交割已保存 "+durable.Id);}
                     delivered=ack;
                 }
                 freightReady=true;
@@ -554,8 +564,7 @@ namespace GalaxyCoop.Native
                     flight.GoTo(flight.sm.landing.landing);
                     return pod;
                 }catch{
-                    DrainCargo(pod.GetComponent<Storage>());
-                    Util.KDestroyGameObject(pod);
+                    RemoveArrival370(pod);
                     throw;
                 }
             }
@@ -565,6 +574,8 @@ namespace GalaxyCoop.Native
             private float retryPersistAt;
             private int writeFailures;
             private string persistPath;
+            private string persistSource370;
+            private string[] persistPoint370;
             private void TickFreight()
             {
                 if(durable==null)return;
@@ -610,7 +621,9 @@ namespace GalaxyCoop.Native
                     next.Received=waiting.Sent;
                     next.Receipt=waiting.Id;
                     next.ReceiptHash=!fourLane && (IsTicket(waiting.Cargo) || IsDock(waiting.Cargo))?null:HashPlanet(waiting.Cargo);
-                    if(fourLane && LooseGoods(waiting.Cargo)){
+                    if(fourLane && ConsumeArrivalChoice370()){
+                        // Consented deferral or deletion. Never execute the failing constructor again.
+                    }else if(fourLane && LooseGoods(waiting.Cargo)){
                         var route=ReadRoute(waiting.Cargo,true);
                         var refused=new RowErrors();
                         if(IsPipe(waiting.Cargo)){
@@ -623,8 +636,7 @@ namespace GalaxyCoop.Native
                             committing=this;
                             if(!discarding && !onlyDeferred){
                                 reviewedPods=pods;
-                                orbitArrivals=pods.Select(p=>Land(p,route,true)).ToArray();
-                                arriving=orbitArrivals[0];
+                                if(!LandGroup370(pods,route,true))return;
                             }
                         }else{
                             StackView[] goods=null;
@@ -632,7 +644,7 @@ namespace GalaxyCoop.Native
                             catch(Exception ex){if(!ReviewEntireShipment(ex))return;}
                             if(goods!=null && !ApproveGoods(refused,goods.Length))return;
                             committing=this;
-                            if(!discarding && !onlyDeferred)arriving=Land(goods,route);
+                            if(!discarding && !onlyDeferred && !LandGroup370(new[]{goods},route,false))return;
                         }
                     }else if(IsPipe(waiting.Cargo)){
                         if(!ArrivePipe(waiting.Cargo))return;
@@ -684,7 +696,7 @@ namespace GalaxyCoop.Native
                 var id=skyWrite!=null?(skyWrite.Received!=sky.Received?skyWrite.Receipt:skyWrite.Id):mineWrite!=null?mineWrite.Id:inbound?writing.Receipt:writing.Id;
                 if(inbound && deferredRows!=null)StageDeferred(id);
                 if(fourLane)StageBook();
-                persistId=id;pendingPersist=true;persistPath=null;writeFailures=0;
+                persistId=id;pendingPersist=true;persistPath=null;writeFailures=0;persistDigest370=null;
                 PersistTransfer(id,inbound);
             }
             // Re-enter only the persistence phase. No repeated landing, crew spawn or inventory changes.
@@ -707,14 +719,27 @@ namespace GalaxyCoop.Native
                         File.Move(stage,intent);
                     }
                 }
-                path=persistPath??SaveTransfer(fourLane?"Four-P"+(peerSeat+1):skyWrite!=null?"Sky":mineWrite!=null?"Mining":savingKnowledge?"Knowledge":"Freight",id);
-                persistPath=path;
+                string kind=skyWrite!=null?"公共事件":mineWrite!=null?"资源结算":savingKnowledge?"知识交接":inbound?"到站":"离站";
+                if(persistPath==null){
+                    // A parked writer may later resume after a manual save, a different
+                    // active file, or a commit on another lane. Bind both sidecars to
+                    // these original bytes, never to the state at the time of retry.
+                    persistSource370=fourLane && (inbound || writing.Sent!=durable.Sent)?FourSession.ActiveSourceDigest370():"";
+                    path=SaveTransfer(fourLane?"Four-P"+(peerSeat+1):skyWrite!=null?"Sky":mineWrite!=null?"Mining":savingKnowledge?"Knowledge":"Freight",id);
+                    persistPoint370=fourLane?four.SnapshotPoint370(path,kind,peerSeat,id):null;
+                    persistPath=path;
+                }else path=persistPath;
                 stamp=FlightStamp();
                 string temp=journal+".tmp";
                 fileHash=NativeMod.Digest(path);
+                if(fourLane){
+                    if(persistDigest370!=null && persistDigest370!=fileHash)
+                        throw new InvalidDataException("交割备用档写入失败");
+                    persistDigest370=fileHash;
+                }
                 if(fourLane && (inbound || writing.Sent!=durable.Sent))
-                    FourSession.StageResume(binding.Local,peerSeat,id,head,stamp,path,fileHash);
-                if(fourLane)four.CaptureTransfer(path,fileHash,peerSeat,id,skyWrite!=null?"公共事件":mineWrite!=null?"资源结算":savingKnowledge?"知识交接":inbound?"到站":"离站");
+                    FourSession.StageResume(binding.Local,peerSeat,id,head,stamp,path,fileHash,persistSource370);
+                if(fourLane)four.CaptureTransfer(path,fileHash,peerSeat,id,kind,persistPoint370);
                 File.WriteAllLines(temp,new[]{stamp,path,id.ToString(),fileHash});
                 using(var f=new FileStream(temp,FileMode.Open,FileAccess.ReadWrite,FileShare.None))f.Flush(true);
                 if(File.Exists(journal))File.Replace(temp,journal,null);
@@ -724,13 +749,15 @@ namespace GalaxyCoop.Native
                     if(!fourLane || (!(ex is IOException) && !(ex is UnauthorizedAccessException)) || ex is InvalidDataException)throw;
                     writeFailures++;
                     retryPersistAt=Time.realtimeSinceStartup+Math.Min(30,writeFailures*3);
+                    ParkWrite370(id);
                     if(writeFailures==1 || writeFailures%10==0){
                         Show(LocaleGT.T("交割写入失败，保留数据并自动重试")+" · "+ex.Message);
                         Debug.LogWarning("[Galaxy Persistence] retry "+id+" "+ex);
                     }
                     return;
                 }
-                pendingPersist=false;persistPath=null;
+                pendingPersist=false;persistPath=persistSource370=null;persistPoint370=null;
+                if(fourLane)FinishPark370(id);
                 if(fourLane)try{
                     string intent=journal+"."+id.ToString("N")+".pending";
                     File.Delete(intent+".ready");File.Delete(intent);
@@ -765,10 +792,10 @@ namespace GalaxyCoop.Native
                     return;
                 }
                 if(fourLane)four.Refresh();
-                if(ownershipOnly){Show("星球归属已保存");return;}
+                if(ownershipOnly){TransferInfo("星球归属已保存");return;}
                 Debug.Log("[Galaxy Freight] "+(inbound?"received ":"sent ")+id+" saved "+path);
                 if(inbound && savedReply!=null)NotifyKnowledge();
-                else Show((inbound?"已保存到站交割 ":"已保存离站交割 ")+id);
+                else TransferInfo((inbound?"已保存到站交割 ":"已保存离站交割 ")+id);
             }
         }
     }

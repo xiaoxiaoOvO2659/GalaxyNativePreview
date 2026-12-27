@@ -126,7 +126,9 @@ namespace GalaxyCoop.Native {
                 if((mask&(1<<index))==0){warnedUntil[index]=0;continue;}
                 if(warnedUntil[index]>Time.realtimeSinceStartup)continue;
                 warnedUntil[index]=Time.realtimeSinceStartup+60;
-                Show(SeatLabel(Mark,i,8)+" 与 "+SeatLabel(Mark,j,8)+" 交割记录不同。保留各自进度，人员、载具或物资可能重复或缺失。");
+                var notice=SeatLabel(Mark,i,8)+" 与 "+SeatLabel(Mark,j,8)+" 交割记录不同。保留各自进度，人员、载具或物资可能重复或缺失。";
+                Show(notice);
+                if(Group!=null)Group.Notify(notice);
             }
         }
         internal void WarnLane(int other){
@@ -179,7 +181,10 @@ namespace GalaxyCoop.Native {
         internal string SaveNotice;
         internal void NotifySave(string msg,float duration){
             SaveNotice=msg;saveUntil=Time.realtimeSinceStartup+duration;
-            if(msg!=null){Show(msg);Debug.Log("[Galaxy Save] "+msg);}
+            if(msg!=null){
+                if(Group!=null)Group.Notify(msg,-1,"共同存档",false);
+                Show(msg);Debug.Log("[Galaxy Save] "+msg);
+            }
         }
         private int invited;
         private int ConnectedSeats(){
@@ -302,7 +307,7 @@ namespace GalaxyCoop.Native {
             ClearMatch();blocked=false;reason=null;
             OpenTrade();Refresh();
             Debug.Log("[Galaxy Four] resumed assignment "+Epoch+" in place P"+(me+1));
-            Show("已补齐参与者改派确认，无需回档 · "+Epoch.ToString("N").Substring(0,8));
+            TransferInfo("已补齐参与者改派确认，无需回档 · "+Epoch.ToString("N").Substring(0,8));
         }
         private bool CanFinishMove(string ticket){
             return ticket.Length==96 && !recoveryVotes.Any(x=>x) && !decision &&

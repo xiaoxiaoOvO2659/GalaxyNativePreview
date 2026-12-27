@@ -156,8 +156,13 @@ namespace GalaxyCoop.Native
                         else store.AddLiquid(v.Element,v.Mass,v.Temp,v.Disease,v.Count,false,false);
                     }else{
                         var item=SpawnItem(cell,v);
-                        RestoreStack(item,v);
-                        store.Store(item,true,false,false);
+                        try{
+                            RestoreStack(item,v);
+                            store.Store(item,true,false,false);
+                        }catch{
+                            if(item!=null && !store.items.Contains(item))Util.KDestroyGameObject(item);
+                            throw;
+                        }
                     }
                     return;
                 }

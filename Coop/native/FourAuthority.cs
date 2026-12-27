@@ -16,7 +16,7 @@ namespace GalaxyCoop.Native {
         internal readonly int[] Votes=new int[4];
         internal byte[] Data,Hash;
         internal readonly Dictionary<string,byte[]> Stored=new Dictionary<string,byte[]>();
-        internal bool Modified,Finished,Started,Cancel,Warned;
+        internal bool Modified,Finished,Started,Cancel,Warned,AwaitOrder,WarpSites;
         internal float Last,CloseAfter,Retired;
         internal byte[] SourceOffer,TargetOffer;
         internal string File;
@@ -31,13 +31,23 @@ namespace GalaxyCoop.Native {
         }
         internal void Receive(BinaryReader r){
             int size=r.ReadInt32();var hash=r.ReadBytes(32);int offset=r.ReadInt32(),n=r.ReadInt32();
-            if(size<1 || size>OwnerStream.PackedLimit || offset!=Read || n<=0 || n!=Math.Min(64*1024,size-offset) ||
+            if(size<1 || size>OwnerStream.PackedLimit || offset<0 || offset>Read || n<=0 || n!=Math.Min(64*1024,size-offset) ||
                r.BaseStream.Length-r.BaseStream.Position!=n)throw new IOException("改派分片次序异常");
             if(Data==null){Data=new byte[size];Hash=hash;}
-            if(Data.Length!=size || !hash.SequenceEqual(Hash) || r.Read(Data,offset,n)!=n)
+            if(Data.Length!=size || !hash.SequenceEqual(Hash))
                 throw new IOException("改派内容在传输中改变");
+            if(offset<Read){
+                // A new transport starts at zero. Accept an exact prefix only, never a second import.
+                var copy=r.ReadBytes(n);
+                if(offset+n>Read || copy.Length!=n)throw new IOException("改派分片次序异常");
+                for(int i=0;i<n;i++)if(copy[i]!=Data[offset+i])throw new IOException("改派内容在传输中改变");
+                return;
+            }
+            if(r.Read(Data,offset,n)!=n)throw new IOException("改派分片次序异常");
             Read+=n;
-            if(Read==size && !PairRoom.OwnerHash(Data).SequenceEqual(Hash))throw new IOException("改派校验不符");
+            if(Read==size && !PairRoom.OwnerHash(Data).SequenceEqual(Hash)){
+                Read=0;Data=null;Hash=null;throw new IOException("改派校验不符");
+            }
         }
     }
     private sealed partial class PairRoom {
@@ -65,10 +75,19 @@ namespace GalaxyCoop.Native {
             }else foreach(var f in fleet.Values)if(f.Cabin && !f.Travel && !f.Drilling && f.State==Clustercraft.CraftStatus.InFlight)
                 rows[f.Id]=Plain(f.Name);
         }
-        internal void BeginAssignment(Assignment a,bool source){
+        internal void BeginAssignment(Assignment a,bool source,bool resuming=false){
             giving=source;assignCrew=false;
             var offer=new Move{Id=a.Id,Before=a.Before,World=a.World,Ship=a.Ship,FromHost=a.From==0,Accepted=true};
-            if(!AllowedMove(offer))throw new IOException("改派条件不满足，检查空闲平台、载具和归属。"+BlockReason(offer.Block));
+            // A restarted receiver no longer has the remote fleet preview. Its sealed
+            // pre-save already passed that check. Still require a spare local pad.
+            bool known=resuming && !source && a.World==-1 && a.Ship!=Guid.Empty;
+            if(known?SparePad()==null:!AllowedMove(offer))throw new IOException("改派条件不满足，检查空闲平台、载具和归属。"+BlockReason(offer.Block));
+            if(source && a.World>=0 && !resuming){
+                if(!peerWarpSites && HasWarpState(a.World))
+                    throw new IOException("对方尚未确认传送器交接支持，请稍后重试或更新联机模组");
+                a.WarpSites=peerWarpSites;
+            }
+            includeWarpSites=a.WarpSites;
             move=offer;
         }
         internal void ForgetVisual(int world){
@@ -140,6 +159,8 @@ namespace GalaxyCoop.Native {
                 replica.FourClosed[peerSeat]=durable.Id.ToString();
                 if(move!=null && !giving && move.World>=0)RefreshOwnerNetworks();
             }
+            departingWarpStores.Clear();
+            includeWarpSites=false;
             move=null;
         }
     }
@@ -276,7 +297,7 @@ namespace GalaxyCoop.Native {
         private void WriteChange(BinaryWriter w){
             var a=change;w.Write(a.Id.ToByteArray());if(a.Cancel && a.Phase==1){w.Write(-1);return;}w.Write(a.Local);
             WriteOffer(w,me==a.From?a.SourceOffer:me==a.To?a.TargetOffer:null);
-            bool sending=me==a.From && a.Local==2 && a.Sent<a.Data.Length;
+            bool sending=me==a.From && a.Local==2 && a.Phase==2 && !a.AwaitOrder && a.Sent<a.Data.Length;
             w.Write(sending);if(sending)a.Emit(w);
         }
         private static void WriteOffer(BinaryWriter w,byte[] frame){
@@ -294,14 +315,18 @@ namespace GalaxyCoop.Native {
             var a=change;int previous=a.Votes[seat];
             if(new Guid(r.ReadBytes(16))!=a.Id)throw new IOException("改派编号不匹配");
             int n=r.ReadInt32();
+            // The last reply may be lost after the coordinator sent it. A sealed
+            // participant can repeat vote 4 while it still awaits that reply.
+            if(previous==5 && a.Phase==5 && n==4 && a.World>=-1)previous=4;
             if(n<previous || n>4 || n>a.Phase || n==2 && seat==a.To || n==3 && seat!=a.To)
                 throw new IOException("改派保存次序不符");
-            a.Votes[seat]=n;AddOffer(r,a,seat);
+            AddOffer(r,a,seat);
             if(r.ReadBoolean()){
                 if(seat!=a.From || a.Phase!=2 || n!=2)throw new IOException("移交来源不符");
                 a.Receive(r);a.Last=Time.realtimeSinceStartup;
             }
             if(r.BaseStream.Position!=r.BaseStream.Length)throw new IOException("未知改派信息");
+            a.Votes[seat]=n;
         }
         private void WriteOrder(BinaryWriter w,int seat){
             var a=change;a.Header(w);w.Write(a.Phase);
@@ -314,17 +339,20 @@ namespace GalaxyCoop.Native {
             var a=new Assignment{Id=new Guid(r.ReadBytes(16)),Before=new Guid(r.ReadBytes(16)),Ship=new Guid(r.ReadBytes(16)),
                 World=r.ReadInt32(),From=r.ReadInt32(),To=r.ReadInt32(),Phase=r.ReadInt32()};
             if(change==null && a.Phase==1)PrepareGuest(a);
+            else if(change==null && a.World>=-1 && a.Phase>=2 && a.Phase<=5)ResumeAssignment(a);
             var current=change;
             if(current==null || current.Id!=a.Id || current.Before!=a.Before || current.Ship!=a.Ship || current.From!=a.From ||
                 current.To!=a.To || current.World!=a.World || a.Phase<current.Phase || a.Phase>5)throw new IOException("改派指令不匹配");
+            bool record=current.Phase==1 && a.World>=-1 && a.Phase>=2;
             if(current.Phase!=a.Phase)next=0;
-            current.Phase=a.Phase;current.Last=Time.realtimeSinceStartup;
+            current.Phase=a.Phase;current.Last=Time.realtimeSinceStartup;current.AwaitOrder=false;
             AddOffer(r,current,me==a.To?a.From:me==a.From?a.To:-1);
             if(r.ReadBoolean()){
                 if(me!=a.To || a.Phase!=3)throw new IOException("移交目标不符");
                 current.Receive(r);
             }
             if(r.BaseStream.Position!=r.BaseStream.Length)throw new IOException("未知改派回执");
+            if(record)SealAssignment(current,2);
         }
         private void SaveAssignment(Assignment a){
             int id=a.World;
@@ -362,6 +390,7 @@ namespace GalaxyCoop.Native {
                     else CancelCarriedTool.Prefix(id);
                 }
                 RefreshSubscriptions();
+                probe=0; // Rebind local dispensers and peer routes on the next warp tick.
             }
             var participant=Participant(a);
             if(participant!=null && a.SourceOffer!=null)participant.AssignmentCredit(a.Id,me==a.From?a.TargetOffer:a.SourceOffer);
@@ -379,6 +408,7 @@ namespace GalaxyCoop.Native {
         }
         private void TickChange(){
             var a=change;
+            if(a.AwaitOrder)return;
             bool timeout=Time.realtimeSinceStartup-a.Last>100;
             if(a.Phase==1 && (a.Cancel || timeout || !SpeedControlScreen.Instance.IsPaused)){
                 if(me==0)AbortPrepared(a);else a.Cancel=true;
@@ -398,6 +428,7 @@ namespace GalaxyCoop.Native {
             if(a.Local==0){
                 var pre=Checkpoint((a.World==-2?"Group-":"BeforeAssignment-")+a.Id.ToString("N").Substring(0,8));
                 Archive(a.Id,a.World==-2?"共同存档":a.World< -2?"增员前":a.World>=0?"星球改派前":"火箭改派前",pre);
+                if(a.World>=-1)SealAssignment(a,1);
                 if(a.World!=-2)Atomic(Guard,"P",a.Id.ToString("N"),Branch);
                 Debug.Log("[Galaxy Four] before assignment "+a.Id+" "+pre);
                 a.Local=1;
@@ -411,13 +442,16 @@ namespace GalaxyCoop.Native {
                 if(!a.Modified){
                     a.Modified=true;Codec.ForgetVisual(a.World);
                     a.Data=Participant(a).TakeOwner(a);a.Hash=PairRoom.OwnerHash(a.Data);
+                    SealAssignment(a,2);
+                    if(a.World>=0)Participant(a).ReleaseWarpStores();
                     a.Retired=Time.realtimeSinceStartup+.5f;return;
                 }
                 if(Time.realtimeSinceStartup<a.Retired)return;
+                if(a.World>=0)Participant(a).ConfirmEmptyWarpStores();
                 SaveAssignment(a);a.Local=2;
             }
             if(a.Phase==3 && me==a.To && a.Local==1 && a.Data!=null && a.Read==a.Data.Length){
-                if(!a.Started){a.Started=true;a.Modified=true;Codec.ForgetVisual(a.World);}
+                if(!a.Started){if(me!=0)SealAssignment(a,3);a.Started=true;a.Modified=true;Codec.ForgetVisual(a.World);}
                 if(Participant(a).RestoreOwner(a)){SaveAssignment(a);a.Local=3;}
             }
             if(a.Phase==4 && a.Local!=4){
@@ -433,7 +467,10 @@ namespace GalaxyCoop.Native {
                 if(a.Phase==2 && Enumerable.Range(0,Size).All(i=>(a.Members&(1<<i))==0 || i==a.To || a.Votes[i]==2) && a.Data!=null && (a.From==0 || a.Read==a.Data.Length))next=3;
                 if(a.Phase==3 && a.Votes[a.To]==3)next=4;
                 if(a.Phase==4 && Enumerable.Range(0,Size).All(i=>(a.Members&(1<<i))==0 || a.Votes[i]==4))next=5;
-                if(next!=a.Phase){a.Phase=next;a.Last=Time.realtimeSinceStartup;}
+                if(next!=a.Phase){
+                    if(a.World>=-1 && (next==2 || next==3))SealAssignment(a,next);
+                    a.Phase=next;a.Last=Time.realtimeSinceStartup;
+                }
                 if(a.Phase==5){
                     if(Enumerable.Range(1,Size-1).Any(i=>(a.Members&(1<<i))!=0 && a.Votes[i]!=5))return;
                     if(a.CloseAfter==0)a.CloseAfter=Time.realtimeSinceStartup+1;
@@ -446,7 +483,7 @@ namespace GalaxyCoop.Native {
                 NotifySave("共同安全档已保存  "+a.Id.ToString("N").Substring(0,8),6);return;
             }
             if(a.World< -2){ReleaseEnroll(a);return;}
-            Atomic(Guard,"A",Branch,Epoch.ToString("N"));TrimGroups();
+            Atomic(Guard,"A",Branch,Epoch.ToString("N"));ReleaseAssignmentBytes(a);TrimGroups();
             if(a.SourceOffer!=null && Participant(a)!=null)Participant(a).ShowCredit();
             LogBook.Note(a.Id,a.From,a.To,a.World<0?"火箭改派":"星球改派","改派已保存");
             a.Finished=true;

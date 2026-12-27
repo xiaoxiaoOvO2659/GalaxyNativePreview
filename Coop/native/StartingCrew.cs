@@ -12,7 +12,7 @@ namespace GalaxyCoop.Native
     {
         internal const int CrewSize = 3;
         private static readonly ConditionalWeakTable<MinionSelectScreen, StartingCrew> Screens = new ConditionalWeakTable<MinionSelectScreen, StartingCrew>();
-        private static readonly ConditionalWeakTable<Game, Dictionary<string, MinionStartingStats[]>> Confirmed = new ConditionalWeakTable<Game, Dictionary<string, MinionStartingStats[]>>();
+        private static readonly ConditionalWeakTable<Game, MinionStartingStats[][]> Confirmed = new ConditionalWeakTable<Game, MinionStartingStats[][]>();
 
         private sealed class Page
         {
@@ -43,9 +43,9 @@ namespace GalaxyCoop.Native
             pages[0].Cards = ((System.Collections.IEnumerable)AccessTools.Field(screen.GetType(),"containers").GetValue(screen)).Cast<CharacterContainer>().ToArray();
         }
 
-        internal static Dictionary<string, MinionStartingStats[]> Take(Game game)
+        internal static MinionStartingStats[][] Take(Game game)
         {
-            Dictionary<string, MinionStartingStats[]> crew;
+            MinionStartingStats[][] crew;
             if (!Confirmed.TryGetValue(game, out crew)) return null;
             Confirmed.Remove(game);
             return crew;
@@ -211,11 +211,15 @@ namespace GalaxyCoop.Native
             if (pages.Any(page => page.Cards.Any(card => card.Stats == null)))
                 return false;
 
-            var plan = pages.Skip(1).ToDictionary(page => page.World.filePath,
-                page => page.Cards.Select(card => card.Stats).ToArray());
-            foreach(var pair in rosters)plan[pages[pair.Key].World.filePath]=pair.Value;
+            // Seat zero is spawned by the vanilla sequence. Keep every guest's
+            // confirmed roster independent, including identical asteroid types.
+            var plan = new MinionStartingStats[pages.Length][];
+            for(int i=1;i<pages.Length;i++){
+                if(!rosters.TryGetValue(i,out plan[i]))
+                    plan[i]=pages[i].Cards.Select(card=>card.Stats).ToArray();
+            }
             if(NativeMod.FourHost){
-                NativeMod.InitialCounts=pages.Select((p,i)=>i==0?p.Cards.Length:plan[p.World.filePath].Length).ToArray();
+                NativeMod.InitialCounts=pages.Select((p,i)=>i==0?p.Cards.Length:plan[i].Length).ToArray();
                 UnityEngine.Debug.Log("[Galaxy Start] confirmed counts "+string.Join(",",NativeMod.InitialCounts));
             }
             Confirmed.Remove(Game.Instance);

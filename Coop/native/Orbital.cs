@@ -133,6 +133,7 @@ namespace GalaxyCoop.Native
                 }catch(Exception e){
                     string reason=e.GetBaseException().Message;
                     if(started){
+                        if(fourLane && ViewFault(e)){ProtectScene370(e);return false;}
                         broken=true;fault="轨道投放中断，已锁定保存，请读回安全档。"+reason;
                         SafetyAlert(fault);Debug.LogWarning("[Galaxy Orbital] "+e);
                     }else if(fourLane && ViewFault(e)){PauseInvalidTransfer(e);return false;}

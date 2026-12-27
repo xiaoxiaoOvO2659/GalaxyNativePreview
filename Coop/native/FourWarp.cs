@@ -120,7 +120,7 @@ namespace GalaxyCoop.Native {
             return false;
         }
         var link=target<0?null:four.Lane(target);
-        if(link==null || !link.CanWarp() || !Game.Instance.CanSave() || committing!=null){
+        if(link==null || !link.CanPass(portal.GetMyWorldId()) || !Game.Instance.CanSave() || committing!=null){
             Show("传送暂停，请等待对方在线、接收器空闲且当前交割完成");
             if(!start)portal.CancelAssignment();
             return false;
@@ -130,63 +130,91 @@ namespace GalaxyCoop.Native {
         return false;
     }
     private sealed partial class FourSession {
-        private WarpConduitSender sender;
-        private WarpConduitReceiver receiver;
-        private WarpReceiver exit;
-        private int warpFrom=-1,warpTo=-1;
-        private bool linkedHere;
+        internal sealed class WarpNode {
+            internal int From,To;
+            internal bool Local;
+            internal WarpConduitSender Sender;
+            internal WarpConduitReceiver Receiver;
+            internal WarpReceiver Exit;
+        }
+        internal WarpNode[] warpNodes=new WarpNode[0];
         private float probe;
+        private bool badWarpPairs;
         internal void FailPortal(){damaged=true;Block("传送中断，请读入离站前存档");}
+        internal WarpNode NodeAt(int from){
+            if(from>=0 && SeatOf(Mark,from)==me)
+                foreach(var node in warpNodes)if(node.From==from)return node;
+            return null;
+        }
         internal int WarpTarget(int from){
-            if(from<0 || warpFrom<0 || warpTo<0 || SeatOf(Mark,from)!=me)return -1;
-            return from==warpFrom?warpTo:from==warpTo?warpFrom:-1;
+            var node=NodeAt(from);
+            return node==null?-1:node.To;
         }
         private static T[] Endpoints<T>() where T:Component{
             return UnityEngine.Object.FindObjectsByType<T>(FindObjectsSortMode.None);
         }
-        private void WarpTick(){
-            if(Time.realtimeSinceStartup>=probe || (warpFrom>=0 &&
-                (SeatOf(Mark,warpFrom)!=me || linkedHere!=(SeatOf(Mark,warpTo)==me)))){
-                probe=Time.realtimeSinceStartup+4;
-                var gen=SaveGame.Instance.GetComponent<WorldGenSpawner>();
-                var ids=Endpoints<WarpConduitSender>().Select(x=>x.GetMyWorldId()).Concat(gen.GetSpawnables()
-                    .Where(s=>s.spawnInfo.id==WarpConduitSenderConfig.ID && Grid.IsValidCell(s.cell)).Select(s=>(int)Grid.WorldIdx[s.cell]))
-                    .Where(x=>x>=0 && ClusterManager.Instance.GetWorld(x)!=null).Distinct().OrderBy(x=>x).ToArray();
-                if(ids.Length==2 && ids.Any(x=>SeatOf(Mark,x)==me)){
-                    gen.SpawnTag(WarpReceiverConfig.ID);gen.SpawnTag(WarpConduitReceiverConfig.ID);
+        private int[] WarpWorlds(WorldGenSpawner gen,WarpConduitSender[] senders){
+            if(Mark.FourWarpPairs!=null){
+                if(WarpPairs.Valid(Mark.FourHomes,Mark.FourWarpPairs))return Mark.FourWarpPairs;
+                if(!badWarpPairs){
+                    badWarpPairs=true;
+                    Show("传送器配对与存档不符，仅暂停该路线");
                 }
-                int from=ids.Length==2?ids.Where(x=>SeatOf(Mark,x)==me).DefaultIfEmpty(-1).First():-1;
-                int to=from<0?-1:ids.First(x=>x!=from);
-                bool local=from>=0 && SeatOf(Mark,to)==me;
-                if(warpFrom>=0 && (warpFrom!=from || warpTo!=to || linkedHere!=local)){
-                    Gate(sender,false);Gate(receiver,false);
-                    if(linkedHere){
-                        DisconnectLocal(sender,receiver);
-                        var oldSender=Endpoints<WarpConduitSender>().FirstOrDefault(x=>x.GetMyWorldId()==warpTo);
-                        var oldReceiver=Endpoints<WarpConduitReceiver>().FirstOrDefault(x=>x.GetMyWorldId()==warpTo);
-                        Gate(oldSender,false);Gate(oldReceiver,false);
-                        DisconnectLocal(oldSender,oldReceiver);
-                    }
-                }
-                warpFrom=from;warpTo=to;linkedHere=local;
-                sender=Endpoints<WarpConduitSender>().FirstOrDefault(x=>x.GetMyWorldId()==from);
-                receiver=Endpoints<WarpConduitReceiver>().FirstOrDefault(x=>x.GetMyWorldId()==from);
-                var exits=Endpoints<WarpReceiver>().Where(x=>x.GetMyWorldId()==from).ToArray();
-                exit=exits.Length==1?exits[0]:null;
-                if(local){
-                    var other=Endpoints<WarpConduitSender>().FirstOrDefault(x=>x.GetMyWorldId()==to);
-                    var there=Endpoints<WarpConduitReceiver>().FirstOrDefault(x=>x.GetMyWorldId()==to);
-                    ConnectLocal(sender,there);ConnectLocal(other,receiver);
-                }else if(from>=0){
-                    DisconnectLocal(sender,receiver);
-                }
+                return new int[0];
             }
-            if(warpFrom<0)return;
-            if(Disputed(warpFrom) || Disputed(warpTo)){Gate(sender,false);Gate(receiver,false);probe=0;return;}
-            var lane=Lane(warpTo);
-            if(SeatOf(Mark,warpTo)==me)return;
-            Gate(sender,Studied(sender) && lane!=null && lane.OnlineWarp(2));
-            Gate(receiver,Studied(receiver) && lane!=null && lane.OnlineWarp(1));
+            // Legacy saves only ever knew one physical pair. Never infer two
+            // edges by sorting four IDs, even if custom worlds added extras.
+            var ids=senders.Select(x=>x.GetMyWorldId()).Concat(gen.GetSpawnables()
+                .Where(s=>s.spawnInfo.id==WarpConduitSenderConfig.ID && Grid.IsValidCell(s.cell)).Select(s=>(int)Grid.WorldIdx[s.cell]))
+                .Where(x=>x>=0 && ClusterManager.Instance.GetWorld(x)!=null).Distinct().OrderBy(x=>x).ToArray();
+            if(ids.Length>2 && !badWarpPairs){
+                badWarpPairs=true;
+                Show("传送器配对与存档不符，仅暂停该路线");
+            }
+            return ids.Length==2?ids:new int[0];
+        }
+        private void RefreshWarp(){
+            var gen=SaveGame.Instance.GetComponent<WorldGenSpawner>();
+            var sends=Endpoints<WarpConduitSender>();
+            var ids=WarpWorlds(gen,sends);
+            var mine=ids.Where(id=>SeatOf(Mark,id)==me).ToArray();
+            foreach(var old in warpNodes){
+                if(mine.Contains(old.From) && WarpPairs.To(ids,old.From)==old.To && old.Local==mine.Contains(old.To))continue;
+                Gate(old.Sender,false);Gate(old.Receiver,false);
+                DisconnectLocal(old.Sender,old.Receiver);
+            }
+            if(mine.Length==0){warpNodes=new WarpNode[0];return;}
+            gen.SpawnTag(WarpReceiverConfig.ID);gen.SpawnTag(WarpConduitReceiverConfig.ID);
+            var receives=Endpoints<WarpConduitReceiver>();
+            var exits=Endpoints<WarpReceiver>();
+            warpNodes=mine.Select(from=>{
+                int to=WarpPairs.To(ids,from);
+                var dests=exits.Where(x=>x.GetMyWorldId()==from).ToArray();
+                return new WarpNode{From=from,To=to,Local=mine.Contains(to),
+                    Sender=sends.FirstOrDefault(x=>x.GetMyWorldId()==from),
+                    Receiver=receives.FirstOrDefault(x=>x.GetMyWorldId()==from),
+                    Exit=dests.Length==1?dests[0]:null};
+            }).ToArray();
+            foreach(var n in warpNodes){
+                if(n.Local)ConnectLocal(n.Sender,NodeAt(n.To).Receiver);
+                else DisconnectLocal(n.Sender,n.Receiver);
+            }
+        }
+        private void WarpTick(){
+            foreach(var n in warpNodes)
+                if(SeatOf(Mark,n.From)!=me || n.Local!=(SeatOf(Mark,n.To)==me)){probe=0;break;}
+            if(Time.realtimeSinceStartup>=probe){
+                probe=Time.realtimeSinceStartup+4;
+                RefreshWarp();
+            }
+            foreach(var n in warpNodes){
+                if(Disputed(n.From) || Disputed(n.To)){Gate(n.Sender,false);Gate(n.Receiver,false);continue;}
+                if(n.Local)continue;
+                var lane=Lane(n.To);
+                int flags=lane==null?0:lane.OnlinePorts(n);
+                Gate(n.Sender,Studied(n.Sender) && (flags&2)!=0);
+                Gate(n.Receiver,Studied(n.Receiver) && (flags&1)!=0);
+            }
         }
         private static void BindBins(WarpConduitReceiver b,Storage gas,Storage liquid,Storage solid){
             b.senderGasStorage=gas;b.senderLiquidStorage=liquid;b.senderSolidStorage=solid;
@@ -200,24 +228,32 @@ namespace GalaxyCoop.Native {
             BindBins(b,bins[0],bins[1],bins[2]);
         }
         private static void ConnectLocal(WarpConduitSender a,WarpConduitReceiver b){
-            if(a==null || b==null){Gate(a,false);Gate(b,false);return;}
+            if(b==null){Gate(a,false);return;}
             var bins=b.GetComponents<Storage>();
-            if(bins.Any(x=>x.MassStored()>0)){
-                // Finish dispensing already committed inbound packets first.
+            if(bins.Any(x=>x.ExactMassStored()>0)){
+                // A reassignment can make both worlds local while the other
+                // sender is still hidden. Already delivered packets belong to b.
+                BindBins(b,bins[0],bins[1],bins[2]);
                 Gate(a,false);Gate(b,Studied(b));return;
             }
+            if(a==null){Gate(b,false);return;}
             a.receiver=b;
             BindBins(b,a.gasStorage,a.liquidStorage,a.solidStorage);
             WarpConduitStatus.UpdateWarpConduitsOperational(a.gameObject,b.gameObject);
             Outputs(b,Studied(a) && Studied(b));
         }
-        internal int WarpFrom {get{return warpFrom;}}
-        internal int WarpTo {get{return warpTo;}}
-        internal WarpReceiver Exit {get{return exit;}}
-        internal WarpConduitSender Sender {get{return sender;}}
-        internal WarpConduitReceiver Receiver {get{return receiver;}}
-        internal int PortStatus(int peer){
-            if(warpFrom<0 || Disputed(warpFrom) || Disputed(warpTo) || SeatOf(Mark,warpTo)!=peer || Frozen || ChangingOwner)return 0;
+        // Retain the single-pair inspection properties. Routing uses the actual
+        // source world, including after one player takes over a second planet.
+        internal int WarpFrom {get{return warpNodes.Length==0?-1:warpNodes[0].From;}}
+        internal int WarpTo {get{return warpNodes.Length==0?-1:warpNodes[0].To;}}
+        internal WarpReceiver Exit {get{return warpNodes.Length==0?null:warpNodes[0].Exit;}}
+        internal WarpConduitSender Sender {get{return warpNodes.Length==0?null:warpNodes[0].Sender;}}
+        internal WarpConduitReceiver Receiver {get{return warpNodes.Length==0?null:warpNodes[0].Receiver;}}
+        internal int PortStatus(int peer){return StatusAt(NodeAt(WarpFrom),peer);}
+        internal int StatusAt(WarpNode n,int peer){
+            if(n==null || n.Local || Disputed(n.From) || Disputed(n.To) || SeatOf(Mark,n.From)!=me ||
+                SeatOf(Mark,n.To)!=peer || Frozen || ChangingOwner)return 0;
+            var sender=n.Sender;var receiver=n.Receiver;var exit=n.Exit;
             int flags=Studied(sender)?1:0;
             if(Studied(receiver)){
                 flags|=2;
@@ -233,6 +269,7 @@ namespace GalaxyCoop.Native {
         private int peerPorts,peerWorld=-1;
         private float nextPipe;
         private Carry warpCarry;
+        private RouteIds arrivingWarpRoute;
         private float incomingXp;
         private int incomingPoints;
         private static int CheckTraining(StoredMinionIdentity stored,int? expected){
@@ -255,20 +292,51 @@ namespace GalaxyCoop.Native {
         private bool warpDressed;
         private static bool IsPipe(byte[] b){return b!=null && b.Length>=12 && BitConverter.ToInt32(b,8)==PipeCode;}
         private static bool IsPassage(byte[] b){return b!=null && b.Length>=12 && BitConverter.ToInt32(b,8)==PortalCode;}
-        internal bool OnlineWarp(int flag){
-            return fourLane && TradeReady && !four.Frozen && !four.Disputed(four.WarpFrom) && !four.Disputed(four.WarpTo) && peerWorld>=0 && peerWorld==four.WarpTo &&
-                Time.realtimeSinceStartup-lastContact<3 && (peerPorts&flag)!=0;
+        // Keep the existing five-byte availability field. If the same two
+        // players own both routes, alternate advertisements and age each
+        // remote world's slots independently (including an explicit close).
+        private struct PortSample {internal int Flags;internal float Seen;}
+        private readonly Dictionary<int,PortSample> portsByWorld=new Dictionary<int,PortSample>();
+        private int nextPort,nextSender;
+        private void WritePorts(BinaryWriter w){
+            var nodes=four.warpNodes;
+            for(int i=0;i<nodes.Length;i++){
+                int j=(nextPort+i)%nodes.Length;
+                var n=nodes[j];
+                if(n.Local || SeatOf(replica,n.To)!=peerSeat)continue;
+                nextPort=(j+1)%nodes.Length;
+                w.Write(n.From);w.Write((byte)four.StatusAt(n,peerSeat));return;
+            }
+            w.Write(-1);w.Write((byte)0);
         }
-        internal bool CanWarp(){return OnlineWarp(4) && IdleLane() && !SpeedControlScreen.Instance.IsPaused;}
+        internal int OnlinePorts(FourSession.WarpNode n){
+            PortSample sample;
+            if(!fourLane || n==null || n.Local || !TradeReady || four.Frozen || ChangingOwner ||
+                SeatOf(replica,n.From)!=replica.FourSeat || SeatOf(replica,n.To)!=peerSeat ||
+                four.Disputed(n.From) || four.Disputed(n.To) || !portsByWorld.TryGetValue(n.To,out sample) ||
+                Time.realtimeSinceStartup-lastContact>=3)return 0;
+            // A shared peer advertises one of its routes per packet. Give
+            // each a full turn, keeping the peer heartbeat cutoff unchanged.
+            int routes=0;
+            foreach(var other in four.warpNodes)
+                if(!other.Local && SeatOf(replica,other.To)==peerSeat)routes++;
+            if(Time.realtimeSinceStartup-sample.Seen>=3*routes)return 0;
+            return sample.Flags;
+        }
+        internal bool CanWarp(){return CanPass(four.WarpFrom);}
+        internal bool CanPass(int from){
+            return (OnlinePorts(four.NodeAt(from))&4)!=0 && IdleLane() && !SpeedControlScreen.Instance.IsPaused;
+        }
         private bool invalidPortNotice;
         private void ReadPorts(BinaryReader reader){
             peerWorld=reader.ReadInt32();peerPorts=reader.ReadByte();
-            // Availability is refreshed every frame. An old endpoint must not
-            // quarantine an unrelated delivery or acknowledge a transfer.
-            if(peerPorts<=63 && (peerPorts==0 || peerWorld>=0 && PeerDestination(peerWorld))){
-                if(peerPorts!=0)invalidPortNotice=false;
-                return;
+            if(peerWorld==-1 && peerPorts==0){portsByWorld.Clear();return;}
+            if(peerPorts<=63 && peerWorld>=0 && PeerDestination(peerWorld) &&
+                (replica.FourWarpPairs==null || SeatOf(replica,WarpPairs.To(replica.FourWarpPairs,peerWorld))==replica.FourSeat)){
+                portsByWorld[peerWorld]=new PortSample{Flags=peerPorts,Seen=Time.realtimeSinceStartup};
+                invalidPortNotice=false;return;
             }
+            portsByWorld.Remove(peerWorld);
             peerWorld=-1;peerPorts=0;
             if(!invalidPortNotice){
                 invalidPortNotice=true;
@@ -277,6 +345,9 @@ namespace GalaxyCoop.Native {
             }
         }
         private void CheckWarpRoute(RouteIds route,bool inbound){
+            if(replica.FourWarpPairs!=null && (!WarpPairs.Valid(replica.FourHomes,replica.FourWarpPairs) ||
+                WarpPairs.To(replica.FourWarpPairs,route.From)!=route.To))
+                throw new InvalidDataException("传送器配对与存档不符，仅暂停该路线");
             if(!fourLane || !replica.FourHomes.Contains(route.From) && !replica.FourOwners.ContainsKey(route.From) ||
                 !replica.FourHomes.Contains(route.To) && !replica.FourOwners.ContainsKey(route.To))throw new IOException("传送星球归属无效");
         }
@@ -305,13 +376,24 @@ namespace GalaxyCoop.Native {
         }
         private string lastContentBlock;
         private void DispatchPipe(){
-            if(!fourLane || !OnlineWarp(2) || !Studied(four.Sender) || !IdleLane(false) || committing!=null ||
+            if(!fourLane || !IdleLane(false) || committing!=null ||
                 SpeedControlScreen.Instance.IsPaused || Time.realtimeSinceStartup<nextPipe)return;
-            var a=four.Sender;var bins=new[]{a.gasStorage,a.liquidStorage,a.solidStorage};
-            var route=CheckedRoute(four.WarpFrom,four.WarpTo,false);
+            var nodes=four.warpNodes;
+            for(int i=0;i<nodes.Length;i++){
+                int j=(nextSender+i)%nodes.Length;
+                var n=nodes[j];int flags=OnlinePorts(n);
+                if((flags&2)==0 || !Studied(n.Sender))continue;
+                DispatchFrom(n,flags);
+                if(committing!=null || Time.realtimeSinceStartup<nextPipe){nextSender=(j+1)%nodes.Length;return;}
+            }
+        }
+        private void DispatchFrom(FourSession.WarpNode n,int flags){
+            var a=n.Sender;var bins=new[]{a.gasStorage,a.liquidStorage,a.solidStorage};
             var take=new bool[3];
-            for(int i=0;i<3;i++)take[i]=(peerPorts&(8<<i))!=0 && bins[i].MassStored()>0;
+            for(int i=0;i<3;i++)take[i]=(flags&(8<<i))!=0 && bins[i].MassStored()>0;
             if(!take.Any(x=>x))return;
+            var route=CheckedRoute(n.From,n.To,false);
+            CheckWarpRoute(route,false);
             var next=NewWarp();
             using(var stream=new MemoryStream())using(var w=new BinaryWriter(stream)){
                 w.Write(route.From);w.Write(route.To);w.Write(PipeCode);
@@ -344,21 +426,29 @@ namespace GalaxyCoop.Native {
         }
         private bool ArrivePipe(byte[] bytes){
             var route=ReadRoute(bytes,true);
-            if(!OnlineWarp(1) || !Studied(four.Receiver) || route.To!=four.WarpFrom || route.From!=four.WarpTo)return false;
             CheckWarpRoute(route,true);
+            var node=four.NodeAt(route.To);
+            if(node==null || node.To!=route.From || (OnlinePorts(node)&1)==0 || !Studied(node.Receiver))return false;
             var errors=new RowErrors();
             StackView[][] parts;
             try{parts=UnpackPipe(bytes,route,errors);}
             catch(Exception ex){return ReviewEntireShipment(ex);}
-            var bins=four.Receiver.GetComponents<Storage>();
+            var bins=node.Receiver.GetComponents<Storage>();
             if((choiceGoods!=2 && choiceGoods!=3) || errors.Count==0)
                 for(int i=0;i<3;i++)if(parts[i]!=null && bins[i].MassStored()!=0)return false;
             if(!ApproveGoods(errors,parts.Where(p=>p!=null).Sum(p=>p.Length)))return false;
             if(discarding || onlyDeferred){committing=this;return true;}
             committing=this;
-            for(int i=0;i<3;i++)if(parts[i]!=null){
-                foreach(var stack in parts[i])PutCargo(bins[i],Grid.PosToCell(four.Receiver),stack);
-                if(Math.Abs(bins[i].MassStored()-parts[i].Sum(x=>x.Mass))>.001f)throw new IOException("接收器入库异常");
+            try{
+                for(int i=0;i<3;i++)if(parts[i]!=null){
+                    foreach(var stack in parts[i])PutCargo(bins[i],Grid.PosToCell(node.Receiver),stack);
+                    if(Math.Abs(bins[i].MassStored()-parts[i].Sum(x=>x.Mass))>.001f)throw new IOException("接收器入库异常");
+                }
+            }catch(Exception e){
+                if(!ViewFault(e))throw;
+                // The selected bins were checked empty immediately before this synchronous operation.
+                for(int i=0;i<3;i++)if(parts[i]!=null)DrainCargo(bins[i]);
+                IsolateArrival370(e);return false;
             }
             Debug.Log("[Galaxy Warp] pipes received "+waiting.Id+" "+route);
             return true;
@@ -367,12 +457,14 @@ namespace GalaxyCoop.Native {
             yield return SequenceUtil.WaitForEndOfFrame;
             if(source==null || worker==null)yield break;
             try{
-                if(!CanWarp() || committing!=null || !Game.Instance.CanSave() || worker.HasTag(GameTags.Dying) ||
-                    worker.HasTag(GameTags.Dead) || worker.GetMyWorldId()!=four.WarpFrom){
+                int from=source.GetMyWorldId();
+                if(!CanPass(from) || committing!=null || !Game.Instance.CanSave() || worker.HasTag(GameTags.Dying) ||
+                    worker.HasTag(GameTags.Dead) || worker.GetMyWorldId()!=from){
                     source.CancelAssignment();Show("未离站，等待接收端重新就绪");yield break;
                 }
                 var m=worker.GetComponent<MinionIdentity>();
-                var route=CheckedRoute(four.WarpFrom,four.WarpTo,false);
+                var route=CheckedRoute(from,four.WarpTarget(from),false);
+                CheckWarpRoute(route,false);
                 var resume=m.GetComponent<MinionResume>();
                 float xp=resume.TotalExperienceGained;
                 int unspent=resume.AvailableSkillpoints;
@@ -403,7 +495,7 @@ namespace GalaxyCoop.Native {
                 OutgoingOffer=knowledge;BeginWrite(next);delivered=false;
                 Debug.Log("[Galaxy Warp] passenger sent "+next.Id+" "+route);
             }catch(Exception e){
-                if(committing==this){four.FailPortal();FourError(e);}
+                if(committing==this){if(ViewFault(e))ProtectScene370(e);else{four.FailPortal();FourError(e);}}
                 else{
                     source.CancelAssignment();
                     if(ViewFault(e))PauseInvalidTransfer(e);else throw;
@@ -412,8 +504,10 @@ namespace GalaxyCoop.Native {
         }
         private bool ArrivePortal(byte[] bytes){
             var route=ReadRoute(bytes,true);
-            if(route.To!=four.WarpFrom || route.From!=four.WarpTo || four.Exit==null ||
-               (four.PortStatus(peerSeat)&4)==0 || waitingOffer==null)return false;
+            CheckWarpRoute(route,true);
+            var node=four.NodeAt(route.To);
+            if(node==null || route.From!=node.To || node.Exit==null ||
+               (four.StatusAt(node,peerSeat)&4)==0 || waitingOffer==null)return false;
             using(var r=new CrewReader(bytes)){
                 r.SkipBytes(12);var load=ReadDetail<Carry>(r);
                 int n=r.ReadInt32();
@@ -423,20 +517,24 @@ namespace GalaxyCoop.Native {
                     var stored=ReadPerson(reader);
                     var id=stored.GetComponent<StoredMinionIdentity>();
                     incomingXp=id.TotalExperienceGained;incomingPoints=CheckTraining(id,null);
-                    arriving=MinionStorage.DeserializeMinion(stored,Grid.CellToPos(Grid.PosToCell(four.Exit),CellAlignment.Bottom,Grid.SceneLayer.Move));
+                    arriving=MinionStorage.DeserializeMinion(stored,Grid.CellToPos(Grid.PosToCell(node.Exit),CellAlignment.Bottom,Grid.SceneLayer.Move));
                 }
                 VerifyTraining();
                 Debug.Log("[Galaxy Warp] arrival xp="+incomingXp+" available="+incomingPoints);
-                warpCarry=load;warpDressed=false;
+                // waiting.Cargo is a receipt ticket, not a route. Freeze the
+                // verified cabin's world IDs until the arrival has saved.
+                arrivingWarpRoute=route;warpCarry=load;warpDressed=false;
             }
             Debug.Log("[Galaxy Warp] passenger arrived "+waiting.Id+" "+route);
             return true;
         }
         private bool FinishPortal(){
-            if(arriving==null || four.Exit==null || arriving.GetMyWorldId()!=four.WarpFrom)throw new IOException("传送接收器已失效");
+            var node=arriving==null?null:four.NodeAt(arriving.GetMyWorldId());
+            if(node==null || node.Exit==null || arrivingWarpRoute.To!=node.From || arrivingWarpRoute.From!=node.To)
+                throw new IOException("传送接收器已失效");
             if(!warpDressed){
                 RestoreCarry(arriving.GetComponent<MinionIdentity>(),warpCarry);
-                four.Exit.ReceiveWarpedDuplicant(arriving.GetComponent<WorkerBase>());
+                node.Exit.ReceiveWarpedDuplicant(arriving.GetComponent<WorkerBase>());
                 warpDressed=true;saveAfter=Time.realtimeSinceStartup+.5f;return false;
             }
             VerifyTraining();warpCarry=null;return true;

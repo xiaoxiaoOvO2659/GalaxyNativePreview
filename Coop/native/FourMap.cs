@@ -11,6 +11,20 @@ namespace GalaxyCoop.Native
     {
         private static int warpOne,warpTwo=1;
         private static readonly string[] picks=new string[3];
+        internal static void NormalizeWarp(int seats){
+            if(seats<=2 || seats>4){warpOne=0;warpTwo=1;return;}
+            if(warpOne<0 || warpOne>=seats)warpOne=warpTwo==0?1:0;
+            if(warpTwo<0 || warpTwo>=seats || warpTwo==warpOne)warpTwo=warpOne==1?0:1;
+        }
+        // Only the selected pair is configurable. A full four-seat game has one
+        // unambiguous complementary pair. A disconnected seat does not change it.
+        internal static int WarpGroup(int seats,int primary,int seat){
+            if(primary==0 || seat<0 || seat>=seats)return 0;
+            return (primary&(1<<seat))!=0?1:seats==4?2:0;
+        }
+        private static string WarpPairName(int group){
+            return LocaleGT.T(group==1?"第一组":"第二组");
+        }
         internal static IEnumerable<WorldGen> Extras(Cluster c){
             return ExtraWorld(c)==null?Enumerable.Empty<WorldGen>():c.worlds.Skip(plan.Count);
         }
@@ -35,49 +49,51 @@ namespace GalaxyCoop.Native
         }
         internal static string Assigned(int i){return picks[i-1];}
         internal static bool Complete(OpeningSnapshot view){
-            var active=picks.Take(NativeMod.RoomSize-1).ToArray();return active.Distinct().Count()==active.Length && active.All(s=>!string.IsNullOrEmpty(s) && view.Rows.Any(r=>r.Key==s && r.Slot!=1));
+            return view.Rows.Any(r=>r.Slot==1) && picks.Take(NativeMod.RoomSize-1).All(s=>
+                !string.IsNullOrEmpty(s) && view.Rows.Any(r=>r.Key==s && (r.Slot==0 || r.Slot==2)));
         }
         internal static string ViewFor(OpeningSnapshot view,int index){
+            var primary=view.Rows.FirstOrDefault(r=>r.Key=="@primary" && r.Slot==1);
+            if(primary!=null)primary.Summary=index.ToString();
             foreach(var row in view.Rows.Where(r=>!r.Key.StartsWith("@") && r.Slot!=1)){
                 row.Slot=row.Key==picks[index-1]?2:0;
             }
-            view.Rows=view.Rows.Where(r=>r.Slot!=0 || !picks.Contains(r.Key)).ToArray();
-            foreach(var r in view.Rows.Where(x=>x.Slot==1 || x.Slot==2)){
-                if((r.Slot==1?0:index)==warpOne || (r.Slot==1?0:index)==warpTwo)
-                    if(CustomGameSettings.Instance.GetCurrentQualitySetting(Klei.CustomSettings.CustomGameSettingConfigs.Teleporters).id=="Enabled")
-                        r.Detail+="  ·  传送 "+NativeMod.Player(warpOne,6)+" ↔ "+NativeMod.Player(warpTwo,6);
-            }
-            return "|"+string.Join("|",picks)+"|"+warpOne+"|"+warpTwo;
+            // Simultaneous first picks cannot invalidate another guest's pending
+            // choice. Once all seats have chosen, approvals bind the entire lineup.
+            string roster=Complete(view)?string.Join("|",picks.Take(NativeMod.RoomSize-1).ToArray()):"";
+            return "|"+roster+"|"+NativeMod.RoomSize+"|"+WarpMask();
         }
-        private static void DrawFour(OpeningHost host,bool narrow){
+        private static void DrawFour(OpeningHost host,Rect area){
             var view=host.Capture();
-            var full=new OpeningSnapshot();ReadMap(screen,full);
-            var primary=full.Rows.FirstOrDefault(r=>r.Slot==1);
-            GUILayout.Label(NativeMod.Player(0,7)+LocaleGT.T("（房主）  ")+(primary==null?LocaleGT.T("请先选择主星"):primary.Label));
-            for(int i=0;i<NativeMod.RoomSize-1;i++){
-                var row=full.Rows.FirstOrDefault(r=>r.Key==picks[i] && r.Slot!=1);
-                GUILayout.Label(NativeMod.Player(i+1,6)+"  "+host.SeatStatus(i)+"  "+(row==null?LocaleGT.T("待选星"):row.Label));
-            }
-            GUILayout.BeginHorizontal();
             var settings=CustomGameSettings.Instance;
             var config=Klei.CustomSettings.CustomGameSettingConfigs.Teleporters;
             bool on=settings.GetCurrentQualitySetting(config).id=="Enabled";
-            if(GUILayout.Button(on?LocaleGT.T("传送器已开"):LocaleGT.T("传送器已关")))settings.SetQualitySetting(config,on?"Disabled":"Enabled");
+            float x=area.x,w=area.width,y=area.y+62;
+            if(GUI.Button(new Rect(x,y,w,27),LocaleGT.T(!on?"传送器已关":NativeMod.RoomSize==4?"传送器已开 · 全员需 0.3.70+":"传送器已开")))
+                settings.SetQualitySetting(config,on?"Disabled":"Enabled");
+            int count=NativeMod.RoomSize;
             if(on){
-                if(GUILayout.Button(NativeMod.Player(warpOne,4)) && NativeMod.RoomSize>2)do{warpOne=(warpOne+1)%NativeMod.RoomSize;}while(warpOne==warpTwo);
-                if(GUILayout.Button(NativeMod.Player(warpTwo,4)) && NativeMod.RoomSize>2)do{warpTwo=(warpTwo+1)%NativeMod.RoomSize;}while(warpOne==warpTwo);
+                float bw=(w-66)*.5f;
+                GUI.Label(new Rect(x,y+32,51,26),count==4?WarpPairName(1):LocaleGT.T("搭档"));
+                if(GUI.Button(new Rect(x+49,y+31,bw,26),NativeMod.Player(warpOne,5)) && count>2)
+                    do{warpOne=(warpOne+1)%count;}while(warpOne==warpTwo);
+                GUI.Label(new Rect(x+49+bw,y+32,21,26),"↔");
+                if(GUI.Button(new Rect(area.xMax-bw,y+31,bw,26),NativeMod.Player(warpTwo,5)) && count>2)
+                    do{warpTwo=(warpTwo+1)%count;}while(warpOne==warpTwo);
+                if(count==4){
+                    int first=-1,last=-1;
+                    for(int i=0;i<4;i++)if(i!=warpOne && i!=warpTwo){if(first<0)first=i;else last=i;}
+                    GUI.Label(new Rect(x,y+60,w,26),WarpPairName(2)+"   "+NativeMod.Player(first,5)+"  ↔  "+NativeMod.Player(last,5));
+                }
             }
-            GUILayout.EndHorizontal();
-            GUILayout.Label(LocaleGT.T("初始星间距  ")+low+" – "+high+LocaleGT.T(" 格（顶部调整）"));
             bool prior=GUI.enabled;
-            GUI.enabled=prior && Complete(full) && displayedRevision==view.Revision && host.AllOnline();
-            if(GUILayout.Button(view.HostReady?LocaleGT.T("取消我的确认"):LocaleGT.T("确认星图和距离"),GUILayout.Height(32))){
+            GUI.enabled=prior && Complete(view) && displayedRevision==view.Revision && host.AllOnline();
+            if(GUI.Button(new Rect(x,area.yMax-34,w,31),LocaleGT.T(view.HostReady?"取消我的确认":"确认星图和距离"))){
                 try{host.ConfirmMap(view.Revision,!view.HostReady);error=null;}
                 catch(Exception ex){error=ex.Message;}
             }
             GUI.enabled=prior;
             if(Event.current.type==EventType.Repaint)displayedRevision=view.Revision;
-            GUILayout.Label(view.HostReady && host.AllGuestsReady()?LocaleGT.T("全部已确认，请点击原版开始按钮"):LocaleGT.T("星图、规则或间距更改后需要重新确认"));
         }
     }
     internal sealed partial class OpeningHost

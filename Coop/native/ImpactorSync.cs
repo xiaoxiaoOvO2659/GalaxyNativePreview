@@ -300,10 +300,18 @@ namespace GalaxyCoop.Native
                 if(binding.Host){
                     if(!PeerDestination(world))throw new InvalidDataException("撞击体事件来源错误");
                     if(item=="@impact/start"){
-                        if(!ClusterManager.Instance.GetWorld(world).GetSeasonIds().Contains(Db.Get().GameplaySeasons.LargeImpactor.Id) ||
-                           !Db.Get().GameplayEvents.LargeImpactor.IsAllowed())
+                        if(!ClusterManager.Instance.GetWorld(world).GetSeasonIds().Contains(Db.Get().GameplaySeasons.LargeImpactor.Id))
                             throw new InvalidDataException("目标星球没有有效的大型撞击体季节");
-                        if(!string.IsNullOrEmpty(replica.ImpactId))return;
+                        // Two prehistoric starters can fire in the same season tick.
+                        // The vanilla singleton makes IsAllowed() false once the first
+                        // one starts. Acknowledge the other valid request through the
+                        // normal durable sky receipt, without moving the live target.
+                        if(!string.IsNullOrEmpty(replica.ImpactId) || CurrentImpact()!=null){
+                            Debug.Log("[Galaxy Impact] concurrent start W"+world+" joined existing event");
+                            return;
+                        }
+                        if(!Db.Get().GameplayEvents.LargeImpactor.IsAllowed())
+                            throw new InvalidDataException("目标星球没有有效的大型撞击体季节");
                         IdentifyImpact(replica,id,world);EnsureImpact();return;
                     }
                     if(item!="@impact/done" || replica.ImpactId!=id.ToString() || replica.ImpactWorld!=world ||

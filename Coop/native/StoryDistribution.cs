@@ -22,6 +22,7 @@ namespace GalaxyCoop.Native
             internal WorldGenSettings Primary, Secondary, FirstRendered;
             internal HashSet<string> OnPrimary;
             internal WorldGenSettings[] Starts;
+            internal int WarpSeats;
             internal Dictionary<string,int> Target;
             internal readonly HashSet<int> Attempted=new HashSet<int>();
         }
@@ -34,17 +35,21 @@ namespace GalaxyCoop.Native
                 draw=null;
                 var p=plan;
                 var second=ExtraWorld(__instance);
-                if(p==null || second==null || __instance.unplacedStoryTraits.Count==0)return;
-                var pool=__instance.unplacedStoryTraits;
-                var seen=new HashSet<string>(StringComparer.Ordinal);
-                pool.RemoveAll(t=>!seen.Add(t.filePath));
+                if(p==null || second==null)return;
+                // Templates are shared by name. These instances belong to the
+                // original seat order, even if vanilla renders worlds by distance.
                 draw=new StoryDraw{
                     Primary=__instance.currentWorld.Settings,
                     Secondary=second.Settings,
-                    OnPrimary=StoryLottery.First(seen,p.Seed)
+                    WarpSeats=p.WarpSeats
                 };
+                draw.Starts=new[]{draw.Primary}.Concat(Extras(__instance).Select(w=>w.Settings)).ToArray();
+                var pool=__instance.unplacedStoryTraits;
+                if(pool.Count==0)return; // Warp selection also applies with stories off.
+                var seen=new HashSet<string>(StringComparer.Ordinal);
+                pool.RemoveAll(t=>!seen.Add(t.filePath));
+                draw.OnPrimary=StoryLottery.First(seen,p.Seed);
                 if(p.More.Length>=1){
-                    draw.Starts=new[]{draw.Primary}.Concat(Extras(__instance).Select(w=>w.Settings)).ToArray();
                     var random=new System.Random(p.Seed^0x53746f72);
                     var order=Enumerable.Range(0,draw.Starts.Length).OrderBy(x=>random.Next()).ToArray();
                     var ids=seen.OrderBy(s=>s,StringComparer.Ordinal).OrderBy(s=>random.Next()).ToArray();
@@ -57,18 +62,22 @@ namespace GalaxyCoop.Native
             private static void Finalizer(StoryDraw __state){draw=__state;}
         }
 
-        // Small starter worlds often have no free cell in the narrow ring
-        // requested by a mandatory story template. Retry the vanilla search
-        // on a private rule copy, preserving the starter exclusion and hazards.
+        // Only the agreed starter worlds keep their native warp rules, including
+        // the mini variants. Do not add a third route on a vanilla warp asteroid.
         [HarmonyPatch(typeof(TemplateSpawning),"ApplyTemplateRule")]
-        private static class OnlyTwoWarpWorlds {
+        private static class OnlyPairedWarpWorlds {
             private static bool Prefix(WorldGenSettings settings,Rule rule,ref bool __result,ref string errorMessage){
-                var p=plan;
-                if(p==null || p.WarpA==null || settings.world.filePath==p.WarpA || settings.world.filePath==p.WarpB ||
+                var current=draw;
+                if(current==null || current.WarpSeats==0 ||
                    rule.names==null || rule.names.Count==0 || !rule.names.All(n=>n.Contains("poi/warp/")))return true;
+                int slot=Array.IndexOf(current.Starts,settings);
+                if(slot>=0 && (current.WarpSeats&(1<<slot))!=0)return true;
                 errorMessage=null;__result=true;return false;
             }
         }
+        // Small starter worlds often have no free cell in the narrow ring
+        // requested by a mandatory story template. Retry the vanilla search
+        // on a private rule copy, preserving the starter exclusion and hazards.
         [HarmonyPatch(typeof(TemplateSpawning),"ApplyTemplateRule")]
         private static class PrivateStoryRule
         {
@@ -77,7 +86,7 @@ namespace GalaxyCoop.Native
             }
         }
         private static bool IsStoryRule(WorldGenSettings settings,Rule rule){
-            return draw!=null && (settings==draw.Primary || settings==draw.Secondary || draw.Starts!=null && draw.Starts.Contains(settings)) &&
+            return draw!=null && draw.Target!=null && draw.Starts.Contains(settings) &&
                 rule.names!=null && rule.names.Count>0 && rule.names.All(n=>n.StartsWith("storytraits/",StringComparison.Ordinal));
         }
 
@@ -138,7 +147,7 @@ namespace GalaxyCoop.Native
         {
             private static void Prefix(WorldGenSettings settings){
                 var current=draw;
-                if(current==null)return;
+                if(current==null || current.Target==null)return;
                 var pool=settings.GetStoryTraitCandiates();
                 if(current.Starts!=null){
                     int slot=Array.IndexOf(current.Starts,settings);

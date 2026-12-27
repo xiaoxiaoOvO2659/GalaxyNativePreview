@@ -23,9 +23,18 @@ namespace GalaxyCoop.Native
         private string error;
         internal OpeningSnapshot ResumeRoom {get;private set;}
         private string confirmedKey,confirmedLabel;
-        private int lockedSeat;
+        private int mapSeat,lockedSeat;
         private void VerifyAssignment(OpeningSnapshot next){
             if(next.Phase==OpeningPhase.Map){
+                // Equal template keys cannot distinguish seats. A new host includes
+                // our assigned seat in the map preview, before @home is issued.
+                var host=next.Rows.SingleOrDefault(r=>r.Key=="@primary" && r.Slot==1);
+                if(host!=null){
+                    int slot;
+                    if(!int.TryParse(host.Summary,out slot) || slot<1 || slot>3 || mapSeat!=0 && slot!=mapSeat)
+                        throw new InvalidDataException("确认的初始星与房主记录不一致，请重新选星");
+                    mapSeat=slot;
+                }
                 if(next.Receipt.Length!=0 || next.GuestReady){
                     var mine=next.Rows.SingleOrDefault(r=>r.Slot==2);
                     if(mine==null || mine.Key!=confirmedKey)
@@ -37,7 +46,7 @@ namespace GalaxyCoop.Native
             var home=next.Rows.SingleOrDefault(r=>r.Key=="@home");
             int seat;
             if(home==null || !int.TryParse(home.Detail,out seat) || seat<1 || seat>3 ||
-                string.IsNullOrEmpty(home.Label) || lockedSeat!=0 && seat!=lockedSeat ||
+                string.IsNullOrEmpty(home.Label) || mapSeat!=0 && seat!=mapSeat || lockedSeat!=0 && seat!=lockedSeat ||
                 confirmedKey!=null && home.Label!=confirmedKey)
                 throw new InvalidDataException("房主分配的席位或星球与确认结果不一致，已停止接收初始档");
             if(lockedSeat==0)Debug.Log("[Galaxy Seats] accepted P"+(seat+1)+" "+home.Label);

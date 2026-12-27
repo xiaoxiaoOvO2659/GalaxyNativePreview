@@ -23,6 +23,7 @@ namespace GalaxyCoop.Native
         // Snapshot the approved map once. UI picks may be discarded when
         // the selection screen or the generation plan is cleaned up.
         private string[] lockedWorlds;
+        internal int WarpAtLaunch {get{return warpAtLaunch;}}
         internal string HomeKey(int slot){
             if(lockedWorlds==null || slot<0 || slot>=lockedWorlds.Length)
                 throw new InvalidDataException("没有已确认的初始星球，请重新确认星图");
@@ -32,16 +33,17 @@ namespace GalaxyCoop.Native
             var worlds=new string[group.Length+1];
             for(int i=0;i<group.Length;i++){
                 var page=Page(i).Capture();
-                var primary=page.Rows.Single(x=>x.Slot==1).Key;
+                var hostRow=page.Rows.Single(x=>x.Slot==1);
+                string primary=hostRow.Key=="@primary"?hostRow.Detail:hostRow.Key;
                 var mine=page.Rows.Single(x=>x.Slot==2).Key;
                 if(!page.GuestReady || i==0 && !page.HostReady || i>0 && worlds[0]!=primary ||
+                    hostRow.Key=="@primary" && hostRow.Summary!=(i+1).ToString() ||
                     mine!=StartMap.Assigned(i+1))throw new InvalidDataException("初始星球已变化，请双方重新确认");
                 worlds[0]=primary;worlds[i+1]=mine;
             }
-            if(worlds.Any(string.IsNullOrEmpty) || worlds.Distinct().Count()!=worlds.Length)
-                throw new InvalidDataException("初始星球重复或缺失，请重新选择");
+            if(worlds.Any(string.IsNullOrEmpty))throw new InvalidDataException("请选择初始星");
             warpAtLaunch=StartMap.WarpMask();
-            foreach(var page in group)page.lockedWorlds=worlds;
+            foreach(var page in group){page.lockedWorlds=worlds;page.warpAtLaunch=warpAtLaunch;}
             Debug.Log("[Galaxy Seats] confirmed P1..P"+worlds.Length+" "+string.Join(" | ",worlds));
         }
         private KScreen map;
@@ -73,7 +75,7 @@ namespace GalaxyCoop.Native
             var view=Capture();
             if(ready && !HasGuest)throw new InvalidDataException("请等待好友重新连接");
             if(ready)StartMap.RequirePair(view);
-            if(group!=null && ready && !AllStars())throw new InvalidDataException("请等待所有好友都选好不同的初始星");
+            if(group!=null && ready && !AllStars())throw new InvalidDataException("等待全部初始星选定");
             draft.ConfirmHost(revision,ready);
             notice=null;
         }

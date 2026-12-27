@@ -42,6 +42,11 @@ namespace GalaxyCoop.Native {
         private readonly Guid[] chatHello=new Guid[4],chatPeer=new Guid[4];
         private readonly bool[] chatTurn=new bool[4],packedChat=new bool[4];
         private const string ChatHello=AssistPrefix+"chat369";
+        // Reserved control character. Older peers skip this field via ValidMessage.
+        private const string NoticePrefix="\u001fGTN370|";
+        private readonly Queue<string>[] noticeOut=new Queue<string>[4];
+        private readonly Guid[] noticeEpoch=new Guid[4];
+        private readonly bool[] packedNotice=new bool[4];
         private readonly Dictionary<int,int> proposals=new Dictionary<int,int>();
         private readonly Dictionary<int,int> clashes=new Dictionary<int,int>();
         private readonly Dictionary<int,int> decisions=new Dictionary<int,int>();
@@ -101,6 +106,7 @@ namespace GalaxyCoop.Native {
             if(Group==null || manualOffline || ClosingRoom)Group=new RoomChat{Host=me==0,Link="多人",Broadcast=Broadcast};
             else Group.ResetRoute();
             foreach(var q in chatOut.Take(Size))q.Clear();
+            Array.Clear(noticeOut,0,4);Array.Clear(packedNotice,0,4);
             Array.Clear(chatPeer,0,4);Array.Clear(chatHello,0,4);Array.Clear(chatTurn,0,4);
             foreach(var q in inbox.Take(Size))q.Clear();
             Array.Clear(life,0,4);Array.Clear(votes,0,4);Array.Clear(reports,0,4);
@@ -113,6 +119,7 @@ namespace GalaxyCoop.Native {
             Codec.CloseFleet();Codec.ClearMapRockets();
         }
         private bool Broadcast(string text){
+            if(!PairProtocol.ValidMessage(text))return false;
             var others=Enumerable.Range(0,Size).Where(i=>i!=me && Online(i)).ToArray();
             int sent=0;
             foreach(int i in others)if(chatOut[i].Count<8){
@@ -122,6 +129,29 @@ namespace GalaxyCoop.Native {
             if(sent<others.Length)Tip("部分队友消息积压，仅发送给其余在线队友","Some queues are full. Sent to other online teammates.");
             if(me!=0)next=0;
             Group.Add(0,text,true);return true;
+        }
+        private Queue<string> Notices(int seat){
+            if(noticeOut[seat]==null || noticeEpoch[seat]!=epochs[seat]){
+                noticeEpoch[seat]=epochs[seat];noticeOut[seat]=new Queue<string>();
+            }
+            return noticeOut[seat];
+        }
+        private void BroadcastNotice(string message){
+            if(string.IsNullOrWhiteSpace(message))return;
+            int limit=PairProtocol.ChatLimit-NoticePrefix.Length;
+            if(message.Length>limit){
+                int cut=limit-1;
+                if(char.IsHighSurrogate(message[cut-1]))cut--;
+                message=message.Substring(0,cut)+"…";
+            }
+            if(!PairProtocol.ValidMessage(message))return;
+            if(Group!=null)Group.Notify(message,me);
+            string frame=NoticePrefix+message;
+            for(int i=0;i<Size;i++)if(i!=me && Online(i)){
+                var q=Notices(i);
+                if(q.Count<8)q.Enqueue(frame);
+            }
+            if(me!=0)next=0;
         }
         internal string Checkpoint(string label){return Codec.FourCheckpoint(label);}
         private int LocalLife(){
@@ -324,6 +354,15 @@ namespace GalaxyCoop.Native {
         // The normal lane starts with a view section length <= 12288. This reserved
         // value cannot be a view, a receipt or a valid freight acknowledgement.
         private const int ChatMagic=0x5447ffff;
+        private void ReadText(int from,string text){
+            if(from<0 || from>=Size || from==me || text.Length>PairProtocol.ChatLimit){RoomChat.WarnInvalid();return;}
+            bool notice=text.StartsWith(NoticePrefix,StringComparison.Ordinal);
+            if(notice)text=text.Substring(NoticePrefix.Length);
+            if(!PairProtocol.ValidMessage(text)){RoomChat.WarnInvalid();return;}
+            // The sender is the authenticated lane, never a seat supplied in the text.
+            if(notice){Group.Notify(text,from);return;}
+            var line=Group.Add(0,text,false);line.Seat=Player(from);line.PlayerIndex=from;
+        }
         // PeerPacket only. Legacy readers use ReadBoolean (any nonzero value
         // means ready). Never advertise a capability in an unconfirmed view.
         // This second path works even if neither side can encode a ledger.
@@ -334,7 +373,7 @@ namespace GalaxyCoop.Native {
             return flags==1 || flags==ReadyWithChat;
         }
         internal byte[] DirectChat(int to,bool held){
-            packedChat[to]=false;
+            packedChat[to]=packedNotice[to]=false;
             if(chatTurn[to]){chatTurn[to]=false;return null;}
             if(!peersOnly || to==0 || chatPeer[to]==Guid.Empty || chatPeer[to]!=epochs[to])return null;
             // The other end can advertise first even when our encoder is held.
@@ -342,10 +381,11 @@ namespace GalaxyCoop.Native {
             if(held && chatHello[to]!=epochs[to]){
                 chatHello[to]=epochs[to];return BitConverter.GetBytes(ChatMagic);
             }
-            if(chatOut[to].Count==0)return null;
+            var queue=chatOut[to].Count>0?chatOut[to]:Notices(to);
+            if(queue.Count==0)return null;
             using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
-                w.Write(ChatMagic);w.Write(chatOut[to].Peek());
-                var payload=s.ToArray();chatOut[to].Dequeue();
+                w.Write(ChatMagic);w.Write(queue.Peek());
+                var payload=s.ToArray();queue.Dequeue();
                 chatTurn[to]=true;links[to].Priority=true;return payload;
             }
         }
@@ -356,8 +396,8 @@ namespace GalaxyCoop.Native {
                 if(data.Length>PairProtocol.ChatLimit*3+9)throw new InvalidDataException();
                 using(var r=new BinaryReader(new MemoryStream(data,false))){
                     r.ReadInt32();string text=r.ReadString();
-                    if(!PairProtocol.ValidMessage(text) || r.BaseStream.Position!=data.Length)throw new InvalidDataException();
-                    var row=Group.Add(0,text,false);row.Seat=Player(from);row.PlayerIndex=from;
+                    if(r.BaseStream.Position!=data.Length)throw new InvalidDataException();
+                    ReadText(from,text);
                 }
             }catch(IOException){RoomChat.WarnInvalid();}
              catch(FormatException){RoomChat.WarnInvalid();}
@@ -367,14 +407,20 @@ namespace GalaxyCoop.Native {
         internal void CommitChat(int to){
             if(peersOnly)chatHello[to]=epochs[to];
             if(packedChat[to]){packedChat[to]=false;chatOut[to].Dequeue();}
+            if(packedNotice[to]){packedNotice[to]=false;noticeOut[to].Dequeue();}
         }
         internal void AddGroup(BinaryWriter w,int to){
-            if(inbox[to].Count>0 || chatOut[to].Count>0)links[to].Priority=true;
+            var notices=Notices(to);
+            bool viaGroup=!peersOnly || chatPeer[to]!=epochs[to];
+            if(inbox[to].Count>0 || chatOut[to].Count>0 || notices.Count>0)links[to].Priority=true;
             if(peersOnly && chatHello[to]!=epochs[to]){
                 w.Write(ChatHello);
-            }else if(chatOut[to].Count>0 && (!peersOnly || chatPeer[to]!=epochs[to])){
+            }else if(chatOut[to].Count>0 && viaGroup){
                 w.Write(chatOut[to].Peek());packedChat[to]=true;
-            }else w.Write(inbox[to].Count>0?inbox[to].Dequeue():team[to].Send(Mark,epochs[to],2048));
+            }else if(inbox[to].Count>0)w.Write(inbox[to].Dequeue());
+            else if(viaGroup && notices.Count>0){
+                w.Write(notices.Peek());packedNotice[to]=true;
+            }else w.Write(team[to].Send(Mark,epochs[to],2048));
             w.Write(Mark.FilmLocal&(StayMovie|ArtifactMovie));
             var rows=Mark.LocalStories;
             var ids=Published(Mark,me).Where(id=>rows!=null && rows.ContainsKey(id)).ToArray();
@@ -387,8 +433,7 @@ namespace GalaxyCoop.Native {
                 if(text==ChatHello && peersOnly)chatPeer[from]=epochs[from];
                 else if(text.StartsWith(AssistPrefix,StringComparison.Ordinal))ReceiveAssist(from,text);
                 else if(text.StartsWith(TeamPrefix,StringComparison.Ordinal))team[from].Read(Mark,text);
-                else if(!PairProtocol.ValidMessage(text))RoomChat.WarnInvalid();
-                else {var line=Group.Add(0,text,false);line.Seat=Player(from);line.PlayerIndex=from;}
+                else ReadText(from,text);
             }
             int films=r.ReadInt32();if((films&~3)!=0)throw new InvalidDataException("未知剧情");
             Mark.FilmReceived|=films;

@@ -310,19 +310,19 @@ namespace GalaxyCoop.Native
             if(view!=null && view.Phase==OpeningPhase.Waiting)state+="    ·    "+NativeMod.GuestDelay;
             var area=StartMap.SetupHeader(map,map?"01   选择星球":view!=null && view.Phase==OpeningPhase.Crew?"02   选择复制人":"联机大厅",error??state,
                 view==null?null:view.Rows.Where(r=>r.Key.StartsWith("@progress/")).ToArray());
+            if(area.width<=0)return;
             if(view!=null && view.Phase==OpeningPhase.Map){
                 var range=view.Rows.FirstOrDefault(r=>r.Key=="@distance");
                 if(range!=null){
-                    GUILayout.BeginArea(new Rect(area.x+151,area.y+47,area.width-175,32));
                     var enabled=GUI.enabled;GUI.enabled=enabled && !Busy;
-                    StartMap.DistanceControls(int.Parse(range.Label),int.Parse(range.Detail),range.Slot,
+                    StartMap.SideRange(area,int.Parse(range.Label),int.Parse(range.Detail),range.Slot,
                         (a,b)=>Send(OpeningAction.Distance,a.ToString(),b.ToString()));
-                    GUI.enabled=enabled;GUILayout.EndArea();
+                    GUI.enabled=enabled;
                 }
             }
             if(crew!=null && view!=null && view.Phase==OpeningPhase.Crew &&
-                GUI.Button(new Rect(area.xMax-215,area.y+8,108,31),LocaleGT.T(view.GuestReady?"取消确认":"确认名单")))GuestProceed();
-            if(GUI.Button(new Rect(area.xMax-102,area.y+8,93,31),"离开房间"))leaving=true;
+                GUI.Button(StartMap.SideButton(area,false),LocaleGT.T(view.GuestReady?"取消确认":"确认名单")))GuestProceed();
+            if(GUI.Button(StartMap.SideButton(area,true),LocaleGT.T("离开房间")))leaving=true;
         }
     }
 }

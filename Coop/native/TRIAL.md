@@ -1,4 +1,34 @@
-# Galaxy Together · 0.3.69
+# Galaxy Together · 0.3.71
+
+## V0.3.71 星球改派与传送器 / Teleporters after reassignment
+
+- 多人档改派星球时，复制人传送器保留发现、使用和充能状态，物资传送器保留激活状态及各自的气体、液体和固体库存。原配对跟随星球，其他玩家无需上线。
+- Reassigning a planet in a multiplayer save now carries over teleporter discovery, use and recharge progress, plus the activation state and gas, liquid and solid inventories of both supply endpoints. Pairings stay with their worlds. Uninvolved players may remain offline.
+- 两颗配对星球归同一人后，接收器可先输出已到账的库存，即使另一端的发送器尚未被发现。
+- When both worlds come under one owner, the receiver can dispense delivered cargo even if the sender is still hidden.
+- 沿用联机协议 74。改派有传送器状态的星球时，请收发双方更新到本版。若接收端尚未确认支持，暂缓该笔改派并提示，其他联机功能照常。
+- Network protocol 74 is unchanged. Update both participants before moving worlds with teleporter state. If receiver support is unconfirmed, only that reassignment waits. Other multiplayer features remain available.
+
+## V0.3.70 交割异常隔离与恢复 / Transfer isolation and recovery
+
+- 两到四人可以选同一种初始星球。每人拥有一颗独立的星球，启用的故事特质在整张星图中各分配一次。选星、选人进度移至右侧，可拖动或收起。
+- Two to four players can choose the same starting asteroid type. Each player gets a separate world. Each enabled story trait is assigned once across the cluster. Drag or collapse the progress panel on the right during asteroid and crew selection.
+- 选星时先按原版规则清理无效的 DLC 混搭选项，避免开始游戏时需要再次确认。同款史前星同时触发灾星时，保留星图上已生成的唯一灾星和原目标，另一颗星球的有效请求也能收到确认，交割可继续。
+- The host applies the game's DLC mixing rules before players confirm their choices. If two prehistoric colonies trigger Demolior at the same time, the cluster keeps one impactor and its original target. The other valid request is acknowledged so transfers can continue.
+- 四人开局默认开启两组传送器。房主点第一组的名字选择搭档，另两人自动成组。选星、选人时所有人都能看到配对。每组单独传送复制人、固体、液体和气体。玩家离线或星球改派不会改变连接的星球。关闭传送器会同时关闭两组。两人、三人及旧档的原有配对不变。四人双组开局请所有人使用本版本。
+- New four-player games start with two teleporter pairs enabled. The host picks two names in Pair 1. The remaining players form Pair 2. Both setup screens show the pairs. Each pair handles duplicants, solids, liquids and gases separately. Connections stay with the original worlds after a disconnect or reassignment. Disabling teleporters turns off both pairs. Two- and three-player games and existing saves keep their previous setup. All four players should use this version for two pairs.
+- 日常交割记录直接收进通知历史。相同来源、类别和内容的重复通知在 30 秒内合并计数，聊天框位置保持不变。
+- Routine transfer messages go to notification history. Repeated notices from the same source and category with identical text are counted together within 30 seconds. The chat panel stays in place.
+- 打开「聊天」或按 Enter，点右上角「通知历史」查看本次联机最近 100 条通知。公共结算、协作、团队成就与共同存档提示单独显示，不占用聊天记录和未读数。返回聊天时保留草稿。旧版队友发出的纯文本仍按聊天显示。
+- Open Chat or press Enter, then select Notification history in the top right to see the last 100 notices in this session. Settlement, assistance, shared achievement and group save notices appear separately without affecting the transcript, unread count or draft. Plain text from older clients stays in chat.
+- 一名玩家的交割记录损坏时，暂停与该玩家的交割。聊天、订阅和其他玩家之间的交割可继续。修复原始记录后点「重试」重新核对。
+- 货舱装载异常时撤销本次尚未完成的投放，保留原货单。回执文件被占用时自动重试写入，原版存档和回执落盘后才确认。其他路线可以先处理。
+- 星球和火箭改派中断后，读取匹配的改派检查点可以按原编号恢复。遇到回档分叉、改派档不匹配或无法安全撤销的场景变化时，请核对存档，必要时重读安全档。
+- 「重试」重新核对，「搁置」留待处理。「继续」与「删除」需要二次确认。无法解析的货物可选择保留原始数据。没有可确认的货单时，「删除」只清除提醒，不会删除人员、载具或原始记录。
+- A damaged transfer log pauses transfers with the affected player. Chat, subscriptions and transfers between other players can continue. Choose **Retry** after repairing the original record.
+- If loading a pod fails, the game rolls back that delivery attempt and keeps its manifest. A locked receipt file is retried without landing the cargo again. Other routes can proceed. Acknowledgements wait for the game save and receipt to reach disk.
+- Interrupted asteroid and rocket reassignments can resume from matching checkpoints with the original transfer ID. If the histories disagree or a change cannot be safely undone, check the saves and reload a safe checkpoint when prompted.
+- **Retry** checks the record again. **Defer** leaves it for later. **Continue** and **Delete** require confirmation. You can keep the original data for unreadable cargo. Without an identifiable shipment, deleting a warning keeps all crew, vehicles and records.
 
 ## V0.3.69 协作邀请、聊天与房主回归 / Invitations, chat and returning hosts
 
@@ -126,7 +156,7 @@
 - Diagnostics list the build, module ID, protocol, decision and skipped patches. A failed patch does not prevent later patches from loading. Back up both saves first. Save loading and transfers may fail across builds. Spaced Out! and a compatible network protocol are still required.
 
 ## V0.3.56 共同开局进度 / Shared setup progress
-- 选星和选人时，顶部显示所有玩家的初始星及确认状态。↔ 标出传送器连接的两名玩家。拖动标题可移动面板。
+- 选星和选人时，侧栏显示所有玩家的初始星及确认状态。↔ 标出传送器连接的两名玩家。拖动标题可移动面板。
 - 房主可以提前确认自己的名单，也可以沿用原版出发流程。选人确认与选星确认分开计算。
 - 按 Enter 后可直接输入，Esc 收起。中文组词期间的回车不发送。Windows 候选框跟随光标，具体显示取决于输入法。
 - Press Enter to type and Esc to close the chat panel. Enter during IME composition does not send a message. Windows candidate placement depends on the active IME.
@@ -284,7 +314,7 @@ Items such as metal ore power banks retain the material used to make them. Inval
 
 ## 开局与扩展内容
 
-- 顶部提示和选星侧栏可拖动。按当前有效名单确认，允许每个玩家人数不同。确认后若继续修改，请重新确认。通信包和存档仍有容量限制。
+- 选星和选人侧栏可拖动或收起。按当前有效名单确认，允许每个玩家人数不同。确认后若继续修改，请重新确认。通信包和存档仍有容量限制。
 - 角色、特质、物品按游戏中已注册的定义识别。请双方准备好存档需要的模组和 DLC。V0.3.28 增加模组存档组件与多仓物品支持，按组件结构与仓位名称核对。各自可以使用不同的本地模组。只读订阅遇到缺失的物品会跳过显示并记录日志。无法解析的纯货物由接收方决定如何处理。传送器按通道独立保留。
 - CGM 不再阻止启动联机。可以先用 CGM 创建单人档，再用已有存档转换功能。保留原档及所需依赖。
 
@@ -323,7 +353,7 @@ Items such as metal ore power banks retain the material used to make them. Inval
 
 ## V0.3.22 初始星球、席位和灾星航线
 
-- 所有玩家更新后重启。房主在星图右侧核对每人的起始星，好友在顶部核对「房主」和「我」。更换已确认的初始星时，先取消确认，重新选择后再确认。副机选人页会显示自己确认的初始星类型。进游戏后星球可能有不同的随机名称。
+- 所有玩家更新后重启。全员在右侧核对自己和队友的起始星。更换已确认的初始星时，先取消确认，重新选择后再确认。副机选人页会显示自己确认的初始星类型。进游戏后星球可能有不同的随机名称。
 - 联机分档沿用双方确认时的星球类型和席位顺序。如果选人页、生成结果或分配消息不匹配，停止对应流程，不自动改派星球。
 - 修复史前星球作为附加初始星时，灾星航线指向主星导致首次同步中断的问题。对旧初始档，仅在事件确实属于该初始星、尚无联机事件编号且航线与落点均为默认主星时尝试修正。双方请先读取各自同一局的存档再重连。不会通过调换 P1、P2 来修复旧档。
 
@@ -354,7 +384,7 @@ Items such as metal ore power banks retain the material used to make them. Inval
 - 载入联机档，打开「联机 → 房间」。房主可以在「标准」和「按人数延长」之间切换，好友能查看当前规则。旧配对档在「房间与订阅」中设置。所有玩家使用同一版本。
 - 默认按存档席位数延长，2、3、4 人档分别为原版的 2、3、4 倍。离线或暂无所属星球的席位仍计入。标准模式使用原版间隔。切换保留本地进度百分比，已就绪的批次保持就绪。各自随游戏保存，离线先用自己的上次记录，连接房主后跟随房主。不会改动未分档的单人游戏。
 - 从单人存档进入「联机 → 多人分档 2–4 人」，点「+ 暂不分配」增加一位没有星球的好友。可以同时选有复制人的星球分给其他人。生成独立档时房主留一颗有人的星球。房主读本人的新档，通过「打开好友档目录」给每名好友各发一份对应的席位档，原档保留。原有「转双人」直接邀请流程仍要求选择有人的星球。
-- 在统一多人档「改派」页，房主可让玩家交出最后一颗星球，也可把有人经营的星球交给暂无星球的玩家。所有参与者在线、暂停并完成在途事务后改派。接收人和原经营者按面板提示保存、重新组房。没有星球仍可加入、聊天和只读查看。全新共同开局仍各选一颗不同的初始星球。
+- 在统一多人档「改派」页，房主可让玩家交出最后一颗星球，也可把有人经营的星球交给暂无星球的玩家。所有参与者在线、暂停并完成在途事务后改派。接收人和原经营者按面板提示保存、重新组房。没有星球仍可加入、聊天和只读查看。全新共同开局各有一颗星球，可以选择同一种类型。
 
 ## V0.3.17 观看好友星球时的实时变化
 
@@ -460,8 +490,8 @@ Items such as metal ore power banks retain the material used to make them. Inval
 
 1. 全员安装相同版本，启用眼冒金星，关闭重复的旧版联机包。新开局选择「联机大厅」。续玩旧双人档时直接各自读档。
 2. Steam 由房主开房邀请。TCP 由房主把对应席位码分别私发给好友，好友输入房主 IPv4 和完整席位码。使用 39771 至 39773 端口，建议使用局域网或可信虚拟局域网。
-3. 好友到齐后，房主核对人数并在大厅点「开始游戏」。每人选不同初始星，间距至少三格。启用的故事特质按种子随机分配到各初始星，同一项不重复。故事特质和传送器默认关闭。
-4. 需要传送器时，在开局星图面板打开传送器，选择两位玩家，默认为房主和第一位好友。其余玩家没有这条通路。修改后重新确认。每人在原版界面选三人，等待自动载入本席独立档。
+3. 好友到齐后，房主核对人数并在大厅点「开始游戏」。每人选择初始星，可选同种星球，间距至少三格。故事特质默认关闭，启用后按种子随机分配到各初始星，同一项不重复。
+4. 两人或三人需要传送器时，在选星面板开启，选择两位玩家，默认为房主和第一位好友。四人默认开启两组，选定第一组后，另两人自动成组。修改后重新确认。每人在原版界面选人，等待自动载入本席独立档。
 5. 两端按原版激活相应设施，连接气管、液管、运输轨道，复制人使用原版传送门。跨玩家发送使用双方存档确认，接收箱满或对端掉线时等待，重连后自动恢复。已在途的一笔沿用原编号。传输受存档速度和至少四秒的发送间隔影响。旧图不会补建缺失的设施。
 
 ## 从已有地图增加玩家
@@ -573,7 +603,7 @@ Items such as metal ore power banks retain the material used to make them. Inval
 
 1. 关闭游戏，完整解压 ZIP，运行 `Install.cmd`，再用 `Check.cmd` 检查。也可以将包内完整的 `GalaxyNativePreview` 目录放在文档下的 `Klei/OxygenNotIncluded/mods/Local`。不要把新文件叠加到含旧 DLL 的目录。安装器会将旧版本移到 `GalaxyNativeBackups`，保留配对配置。
 2. 在游戏模组页启用 Galaxy Together 和存档需要的内容模组，按提示重启。
-3. 新建游戏时，房主在主菜单的「双人联机」建房并邀请好友。双方确认共有 DLC 后，由房主开始新游戏。各选不同初始星球，确认距离、设置及各自三名复制人。等待星图生成完成。
+3. 新建游戏时，房主在主菜单的「双人联机」建房并邀请好友。双方确认共有 DLC 后，由房主开始新游戏。各自选择初始星球，确认距离、设置及各自三名复制人。等待星图生成完成。
 4. 续玩时双方各自加载自己的最新正常联机档，点「一键重连」。无需手动交换存档。短时掉线会自动重试，点一次可以跳过倒计时。若从未配对或重装丢失了连接记录，展开「其他连接方式」，重新邀请原好友或重新通过 TCP 开房和加入。
 
 ## 安全档与回档

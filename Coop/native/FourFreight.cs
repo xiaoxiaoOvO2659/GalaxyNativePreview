@@ -109,7 +109,7 @@ namespace GalaxyCoop.Native
                 Show(LocaleGT.T("已还原暂存物品")+" · W"+to);
             }
         }
-        internal static string GoodsToken {get{return SafetyLane?four.ReviewToken:null;}}
+        internal static string GoodsToken {get{return SafetyLane && !four.Held.LedgerHeld?four.ReviewToken:null;}}
         internal static int GoodRows {get{return SafetyLane?four.GoodCount:0;}}
         internal static int BadRows {get{return SafetyLane?four.BadCount:0;}}
         internal static bool HasGoodsRules {get{return four!=null && four.HasRules;}}
@@ -262,6 +262,7 @@ namespace GalaxyCoop.Native
         internal static bool SafetyLane {get{return four!=null && four.SafetyStop==null && four.PendingLane!=null;}}
         internal static string FrameToken {get{return SafetyLane?four.Held.decisionId:null;}}
         internal static bool HasFrame {get{return SafetyLane && four.Held.rejectedFrame!=null;}}
+        internal static bool HasLedgerIssue {get{return SafetyLane && four.Held.LedgerHeld;}}
         internal static bool ResolveFrame(string token,bool drop,bool remember){
             return CanRetryLane && four.Held.ResolveFrame(token,drop,remember);
         }
@@ -300,7 +301,9 @@ namespace GalaxyCoop.Native
             internal byte[] rejectedFrame;
             private readonly Dictionary<string,bool> frameRules=new Dictionary<string,bool>();
             internal bool ResolveFrame(string id,bool discard,bool remember){
-                if(id==null || id!=decisionId || PausedReason==null || TokenForGoods!=null || !RetryAllowed)return false;
+                if(id==null || id!=decisionId || PausedReason==null || !RetryAllowed)return false;
+                if(LedgerHeld)return ResolveLedger370(discard);
+                if(TokenForGoods!=null)return false;
                 if(rejectedFrame!=null){
                     var hash=Stamp(rejectedFrame);
                     if(!discard){
@@ -327,10 +330,12 @@ namespace GalaxyCoop.Native
                 }
                 ResumeHeld();return true;
             }
-            internal string PausedReason {get{return pausedError!=null && fault==pausedError?Player(peerSeat)+" · "+pausedError:null;}}
-            internal bool RetryAllowed {get{return PausedReason!=null && !broken && writing==null && !Diverged && four.Paired(peerSeat);}}
+            internal string PausedReason {get{return LedgerHeld?LedgerWarning370:pausedError!=null && fault==pausedError?Player(peerSeat)+" · "+pausedError:null;}}
+            internal bool RetryAllowed {get{return PausedReason!=null && !broken && writing==null &&
+                (LedgerHeld?staged==null:!Diverged && four.Paired(peerSeat));}}
             internal void ResumeHeld(){
                 if(!RetryAllowed)return;
+                if(LedgerHeld){RetryLedger370();return;}
                 if(waiting!=null)TrackTransfer(waiting,true,"已请求重试");
                 pausedError=fault=null;choiceGoods=0;decisionId=null;rejectedFrame=null;
                 Show("已请求重试，等待原交割核对");
@@ -347,7 +352,7 @@ namespace GalaxyCoop.Native
                 choices.Enqueue(new KeyValuePair<string,Func<bool>>(label,swap));
                 NotifyAll(label+" · 编号冲突，由接收方在房间页确认");
             }
-            internal void NotifyAll(string message){Show(message);Broadcast(message);}
+            internal void NotifyAll(string message){Show(message);BroadcastNotice(message);}
             internal bool SettlementOnline(int i){
                 if(!Paired(i) || Time.realtimeSinceStartup-links[i].Contact>10f)return false;
                 if(me!=0 || fourServers!=null)return true;
@@ -361,8 +366,14 @@ namespace GalaxyCoop.Native
             private int tradeCursor;
             private void BindTrade(){
                 if(Mark.FourBooks==null)Mark.FourBooks=new Dictionary<int,byte[]>();
-                if(Mark.FourBooks.Keys.Any(i=>i<0 || i>=Size || i==me))
-                    throw new InvalidDataException("多人交割记录含无效席位");
+                foreach(int index in Mark.FourBooks.Keys.ToArray()){
+                    if(index<0 || index>=Size || index==me){
+                        Debug.LogWarning("[Galaxy ledger] ignored unrelated key "+index);
+                        SafetyAlert("多人交割记录含无效席位");
+                    }
+                    // A null byte array cannot be hashed by the save vector. Keep its seat quarantined.
+                    if(Mark.FourBooks[index]==null)Mark.FourBooks[index]=new byte[0];
+                }
                 for(int i=0;i<Size;i++)if(i!=me)lanes[i]=new PairRoom(Mark,i,this);
             }
             internal PairRoom Lane(int world){
@@ -380,6 +391,7 @@ namespace GalaxyCoop.Native
                 for(int n=0;n<Size;n++){
                     int i=tradeCursor++%Size;
                     if(i==me)continue;
+                    if(lanes[i].Parked370 || lanes[i].Unsafe370 || lanes[i].LedgerHeld)continue;
                     if(Time.realtimeSinceStartup<repairAfter[i])continue;
                     try{
                         if(lanes[i].RepairLane()){
@@ -476,6 +488,7 @@ namespace GalaxyCoop.Native
             private void FlagDifference(bool stock=false){
                 publicConflict|=stock;
                 Diverged=true;freightReady=false;
+                if(!publicConflict)ReviewBranch370();
                 four.WarnLane(peerSeat);
             }
             // A confirmed baseline is published only after a native save and its journal.
@@ -519,7 +532,7 @@ namespace GalaxyCoop.Native
                     if(baselineId==id && !needProof){awaitEcho=true;Diverged=false;}
                     else{Diverged=true;challengeId=Guid.NewGuid();}
                     Debug.Log("[Galaxy Settlement] resume P"+(peerSeat+1)+" "+id);
-                    Show("正在续传已确认的公共结算");
+                    TransferInfo("正在续传已确认的公共结算");
                 }catch(Exception e){Debug.LogWarning("[Galaxy Settlement] pending record "+e.Message);}
             }
             internal bool NeedsApproval {get{return binding.Host && publicConflict && Diverged && remoteKnown && proposal==Guid.Empty && !awaitEcho && four.SettlementOnline(peerSeat);}}
@@ -560,11 +573,13 @@ namespace GalaxyCoop.Native
             }
             private bool ReadWarnings(BinaryReader r,bool publicFrame=false){
                 bool mismatch=r.ReadBoolean(),stock=r.ReadBoolean();
-                four.Announce(r.ReadInt32(),peerSeat);
+                int alerts=r.ReadInt32();
+                four.Announce(alerts,peerSeat);
                 var generation=new Guid(r.ReadBytes(16));
                 var approval=new Guid(r.ReadBytes(16));
                 int sent=r.ReadInt32();var id=new Guid(r.ReadBytes(16));
                 if(sent<0 || (sent==0)!=(id==Guid.Empty))throw new InvalidDataException("交割编号异常");
+                if(HoldWarnings370(alerts))return false;
                 if(awaitEcho && generation!=baselineId)return false;
                 remoteKnown=true;remoteSent=sent;remoteSentId=id;peerBaseline=generation;
                 ResumeSettlement();
@@ -588,12 +603,13 @@ namespace GalaxyCoop.Native
                 return !Diverged;
             }
             private void WriteWarnings(BinaryWriter w){
-                w.Write(Diverged);w.Write(publicConflict);w.Write(four.Alerts);
+                w.Write(Diverged);w.Write(publicConflict);w.Write(four.Alerts | LedgerFlags370);
                 w.Write(baselineId.ToByteArray());
                 w.Write((awaitEcho?proposal:Guid.Empty).ToByteArray());
                 w.Write(durable.Sent);w.Write(durable.Id.ToByteArray());
             }
             internal bool RepairLane(){
+                if(Parked370 || Unsafe370 || LedgerHeld || peerLedgerHeld370)return false;
                 if(writing!=null || staged!=null || !four.Paired(peerSeat))return false;
                 if(Diverged && remoteKnown && !publicConflict && replica.FourSeat<peerSeat && proposal==Guid.Empty)
                     proposal=Guid.NewGuid();
@@ -608,11 +624,11 @@ namespace GalaxyCoop.Native
                     string file;
                     try{
                         if(ReadHead(out file)==head && File.Exists(file) && stagedTicket==Guid.Empty){
-                            needProof=false;return false;
+                            ClearParkMarker370();needProof=false;return false;
                         }
                     }catch(InvalidDataException){}
                 }
-                return PersistRepair(settle);
+                return settle?CommitBranch370():PersistRepair(false);
             }
             private bool CommitPublic(){
                 // Restore all staged fields if creation of the native checkpoint or journal fails.
@@ -633,12 +649,11 @@ namespace GalaxyCoop.Native
             private bool PersistRepair(bool settle){
                 if(settle){
                     if(!publicConflict){
-                        // Do not materialize old payloads from a discarded branch.
+                        // The new generation uses this cutoff only to suppress old retries.
+                        // It must never materialize the old branch or report it as delivered.
                         durable.Received=remoteSent;durable.Receipt=remoteSentId;durable.ReceiptHash=null;
                         replica.FourClosed[peerSeat]=durable.Id.ToString();
-                        laneOffer=laneReply=savedOffer=savedReply=null;
-                        if(reviewId!=Guid.Empty){ClearGoodsReview();if(fault==pausedError)pausedError=fault=null;}
-                        laneCabin=waitingOffer=pendingReply=null;waiting=null;laneBuffer=null;laneOffset=0;
+                        laneOffer=laneReply=null;
                     }
                     if(publicLane && publicConflict){
                         ClearPublic();sky=new Ledger();savedMining=null;InitPublic();
@@ -658,6 +673,7 @@ namespace GalaxyCoop.Native
                     FourSession.Atomic(journal,head,path,ticket.ToString(),sha);
                 }
                 else if(File.Exists(journal))File.Delete(journal);
+                ClearParkMarker370();
                 needProof=false;
                 if(stagedTicket!=Guid.Empty){
                     string intent=journal+"."+stagedTicket.ToString("N")+".pending";
@@ -671,14 +687,16 @@ namespace GalaxyCoop.Native
                     if(publicConflict){
                         Debug.Log("[Galaxy Settlement] saved P"+(peerSeat+1)+" "+baselineId+" awaitEcho="+awaitEcho);
                         replyId=challengeId=Guid.Empty;approvalReady=false;
-                        Show(awaitEcho?"房主已保存，等待好友保存回执":"公共结算已按房主确认更新，正在刷新星图");
-                    }else Show("已保留各自本地进度，交割记录已更新");
+                        TransferInfo(awaitEcho?"房主已保存，等待好友保存回执":"公共结算已按房主确认更新，正在刷新星图");
+                    }else FinishBranch370();
                     if(!awaitEcho)publicConflict=false;
-                }else Show("已按本地存档补建交割凭据");
+                }else TransferInfo("已按本地存档补建交割凭据");
                 return true;
             }
             internal string CheckStage {
                 get{
+                    if(LedgerHeld)return LedgerWarning370;
+                    if(peerLedgerHeld370)return "对方正在核对交割记录，其他连接继续";
                     if(!string.IsNullOrEmpty(fault))return fault;
                     if(broken)return "交割核对失败，请检查本席存档";
                     if(publicConflict && awaitEcho)return "房主已保存，等待好友保存回执";
@@ -694,7 +712,7 @@ namespace GalaxyCoop.Native
                 }
             }
             internal bool TradeReady {get{
-                return !Diverged && !needProof && !awaitEcho && fourLane && four!=null && four.Paired(peerSeat) && freightReady && !broken && fault==null &&
+                return !Parked370 && !Unsafe370 && !LedgerHeld && !peerLedgerHeld370 && !Diverged && !needProof && !awaitEcho && fourLane && four!=null && four.Paired(peerSeat) && freightReady && !broken && fault==null &&
                     Time.realtimeSinceStartup-lastContact<45f && !ClosingRoom;
             }}
             private static void PutBytes(BinaryWriter w,byte[] data){
@@ -743,9 +761,11 @@ namespace GalaxyCoop.Native
             private bool PendingBookMatches(int other){
                 byte[] book;
                 if(!replica.FourBooks.TryGetValue(other,out book) || book==null)return false;
+                bool parked=replica.ParkedBooks370!=null && replica.ParkedBooks370.Length==4 &&
+                    !string.IsNullOrEmpty(replica.ParkedBooks370[other]) && replica.ParkedBooks370[other]==Stamp(book);
                 try{
                     var dir=Path.GetDirectoryName(journal);
-                    if(!Directory.Exists(dir))return false;
+                    if(!Directory.Exists(dir))return parked;
                     foreach(string file in Directory.EnumerateFiles(dir,Path.GetFileName(journal)+".*.pending")){
                         try{
                             if(!PlainPath(file))continue;
@@ -755,13 +775,17 @@ namespace GalaxyCoop.Native
                                     r.ReadInt32()!=book.Length || !r.ReadBytes(book.Length).SequenceEqual(book))continue;
                                 stagedTicket=id;
                                 Debug.Log("[Galaxy Persistence] resume staged ledger "+id);
-                                Show(LocaleGT.T("已找到未完成交割，正在核对并续传"));
+                            TransferInfo(LocaleGT.T("已找到未完成交割，正在核对并续传"));
                                 return true;
                             }
                         }catch(Exception e){Debug.LogWarning("[Galaxy Persistence] skipped intent "+e.Message);}
                     }
                 }catch(Exception e){Debug.LogWarning("[Galaxy Persistence] scan "+e.Message);}
-                return false;
+                return parked;
+            }
+            private void ClearParkMarker370(){
+                if(replica.ParkedBooks370!=null && replica.ParkedBooks370.Length==4)
+                    replica.ParkedBooks370[peerSeat]=null;
             }
             private void BindLane(int other,FourSession session){
                 peerSeat=other;
@@ -769,6 +793,17 @@ namespace GalaxyCoop.Native
                 binding.NativePeer=StartAnchor(replica.FourHomes,other);
                 binding.Peer=FourColony(binding.Binding,other);
                 journal=Path.Combine(FreightRoot,"Four",binding.Local.ToString("N")+"-"+other+".head");
+                byte[] original;bool present=replica.FourBooks.TryGetValue(other,out original);
+                byte[] previousMining=replica.Mining;
+                try{LoadLane370(other,session);}
+                catch(Exception e){
+                    if(!ViewFault(e))throw;
+                    if(present)replica.FourBooks[other]=original;else replica.FourBooks.Remove(other);
+                    replica.Mining=previousMining;
+                    IsolateLedger370(e);
+                }
+            }
+            private void LoadLane370(int other,FourSession session){
                 byte[] bytes;
                 string previousFile=null;
                 string expected;
@@ -784,10 +819,10 @@ namespace GalaxyCoop.Native
                     var book=session.ConfirmedBook(other,expected);
                     byte[] old;
                     replica.FourBooks.TryGetValue(other,out old);
-                    if(book!=null && (!publicLane || PublicTail(old).SequenceEqual(PublicTail(book)))){
+                    if(book!=null && CanRestoreBook370(old) && (!publicLane || PublicTail(old).SequenceEqual(PublicTail(book)))){
                         replica.FourBooks[other]=book;
                         Debug.Log("[Galaxy ledger] restored confirmed receipts only peer="+other);
-                        Show("已沿用本席已确认交割记录，保留所选存档中的人员和物资");
+                        TransferInfo("已沿用本席已确认交割记录，保留所选存档中的人员和物资");
                     }
                 }
                 if(replica.FourBooks.TryGetValue(other,out bytes)){
@@ -804,6 +839,7 @@ namespace GalaxyCoop.Native
                 InitPublic();savedOffer=laneOffer;savedReply=laneReply;
                 CheckKnowledge(savedOffer,durable.Id,true);
                 CheckKnowledge(savedReply,durable.Receipt,true);
+                delivered=StoppedBranch370;
                 if(durable.Sent>0 && replica.FourClosed[other]!=durable.Id.ToString()){
                     if(LooseGoods(durable.Cargo)){
                         var route=ReadRoute(durable.Cargo,false);
@@ -816,6 +852,7 @@ namespace GalaxyCoop.Native
                     Debug.LogWarning("[Galaxy Settlement] P"+(other+1)+" proof repair pending="+interrupted+" missing="+!File.Exists(previousFile)+" mismatch="+(expected!=head));
                     Show("交割凭据缺失或回档，按本地进度核对");
                 }
+                validatedLedger370=true;
                 ResumeDepartures();
             }
             private void StageBook(){
@@ -827,7 +864,7 @@ namespace GalaxyCoop.Native
             }
             private string LaneStamp(){
                 byte[] bytes;
-                return replica.FourBooks.TryGetValue(peerSeat,out bytes)?Stamp(bytes):"";
+                return replica.FourBooks.TryGetValue(peerSeat,out bytes) && bytes!=null?Stamp(bytes):"";
             }
             private void CheckParcel(byte[] content,bool inbound){
                 if(IsDock(content) || IsBoard(content))throw new InvalidDataException("多人档不接受该交割类型");
@@ -835,6 +872,7 @@ namespace GalaxyCoop.Native
             }
             internal void ClearLane(){
                 ForgetRules();
+                peerWarpSites=false;nextWarpSiteRecord=0;
                 if(rejectedFrame!=null && !broken && writing==null){
                     rejectedFrame=null;decisionId=null;if(fault==pausedError)pausedError=fault=null;
                 }
@@ -842,13 +880,14 @@ namespace GalaxyCoop.Native
                 remoteKnown=awaitEcho=false;proposal=Guid.Empty;Diverged=publicConflict=deferredPublic=false;
                 ResetSettlementLink();
 
-                ResetPortraits();peerPorts=0;peerWorld=-1;ClearPublic();CloseRadio();freightReady=false;lastContact=padSample=-100;remotePadStates.Clear();
+                ResetPortraits();peerPorts=0;peerWorld=-1;portsByWorld.Clear();ClearPublic();CloseRadio();freightReady=false;lastContact=padSample=-100;remotePadStates.Clear();
                 padProbe=padEcho=receivedEcho=requestedReply=Guid.Empty;
                 laneBuffer=null;laneOffset=0;laneSending=Guid.Empty;
                 if(writing==null){
                     waiting=null;waitingOffer=null;laneCabin=null;pendingReply=null;
-                    delivered=false;
+                    delivered=StoppedBranch370;
                 }
+                ClearLink370();
             }
             private const int PartSize=17*1024;
             private int laneOffset;
@@ -864,10 +903,10 @@ namespace GalaxyCoop.Native
             private void ReviewFrame(Exception ex){
                 if(!ViewFault(ex))throw ex;
                 // An outer length was already verified. Drop only this frame, never an item or receipt.
-                if(fault==null && !broken)PauseInvalidTransfer(ex);
+                if(fault==null && !broken && !LedgerHeld)PauseInvalidTransfer(ex);
             }
             internal byte[] SendLane(){
-                var chat=four.DirectChat(peerSeat,sendHeld);if(chat!=null)return chat;
+                var chat=four.DirectChat(peerSeat,sendHeld || LedgerHeld);if(chat!=null)return chat;
                 if(sendHeld && PausedReason!=null)return new byte[]{0};
                 sendHeld=false;
                 try{
@@ -881,13 +920,16 @@ namespace GalaxyCoop.Native
                 }
             }
             private byte[] EncodeLane(){
-                var packet=new PairPacket{Freight=SendFreight()};
-                SendKnowledge(packet);SendPads(packet);
+                PairPacket packet=null;
+                if(!Diverged && !LedgerHeld){
+                    packet=new PairPacket{Freight=SendFreight()};
+                    SendKnowledge(packet);SendPads(packet);
+                }
                 using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
                     w.Write(LocalWorld);w.Write(RemoteWorld);WriteWarnings(w);WriteCatalogue(w);
-                    four.AddGroup(w,peerSeat);w.Write(four.WarpFrom);w.Write((byte)four.PortStatus(peerSeat));
+                    four.AddGroup(w,peerSeat);WritePorts(w);
                     PutBytes(w,SendRadio());
-                    if(Diverged)return four.AttachChanges(peerSeat,AddPortraits(s.ToArray()));
+                    if(packet==null)return four.AttachChanges(peerSeat,AddPortraits(s.ToArray()));
                     PutBytes(w,packet.Freight);PutBytes(w,packet.Offer);PutBytes(w,packet.Reply);
                     w.Write(packet.PadProbe.ToByteArray());w.Write(packet.PadEcho.ToByteArray());w.Write(packet.HeldPad);
                     if(packet.Pads.Length>512)throw new InvalidDataException("火箭平台列表过长");
@@ -908,7 +950,7 @@ namespace GalaxyCoop.Native
                 try{if(!four.ReadDirectChat(peerSeat,data))DecodeLane(data);}
                 catch(Exception ex){
                     laneBuffer=null;laneIncoming=Guid.Empty;
-                    bool fresh=fault==null && !broken;
+                    bool fresh=fault==null && !broken && !LedgerHeld;
                     ReviewFrame(ex);
                     if(fresh && data!=null && data.Length>0 && data.Length<=FourSession.LaneLimit){
                         rejectedFrame=(byte[])data.Clone();
@@ -932,7 +974,7 @@ namespace GalaxyCoop.Native
                             Show(Player(peerSeat)+" · "+LocaleGT.T("自动化信号异常，等待下次更新"));
                         }
                     }
-                    if(!consistent || Diverged){lastContact=Time.realtimeSinceStartup;return;}
+                    if(!consistent || Diverged || Parked370 || Unsafe370){lastContact=Time.realtimeSinceStartup;return;}
                     var p=new PairPacket{Freight=GetBytes(r,PairProtocol.FreightLimit),Offer=GetBytes(r,PairProtocol.KnowledgeLimit),
                         Reply=GetBytes(r,PairProtocol.KnowledgeLimit),PadProbe=new Guid(r.ReadBytes(16)),
                         PadEcho=new Guid(r.ReadBytes(16)),HeldPad=r.ReadInt32()};
@@ -947,6 +989,7 @@ namespace GalaxyCoop.Native
                     }
                     var other=Ledger.Read(p.Freight);
                     bool acknowledged=other.Received==durable.Sent && other.Receipt==durable.Id;
+                    confirmedOutgoing370=acknowledged?durable.Id:Guid.Empty;
                     bool previous=!delivered && other.Received==durable.Sent-1 && other.Receipt==durable.Previous;
                     bool same=other.Sent==durable.Received && other.Id==durable.Receipt;
                     bool next=other.Sent==durable.Received+1 && other.Previous==durable.Receipt && other.Cargo.Length!=0;
@@ -979,6 +1022,9 @@ namespace GalaxyCoop.Native
                     if(p.Reply!=null && durable.Previous!=Guid.Empty && p.Reply.Take(16).SequenceEqual(durable.Previous.ToByteArray()))
                         p.Reply=null;
                     ReceiveFreight(p);ReceivePads(p);
+                    // Public reconciliation may have brought the old ledgers back into
+                    // agreement. An old archive decision cannot authorize a later fork.
+                    if(archived370 && !Diverged && !awaitEcho)ClearArchiveChoice370();
                     lastContact=Time.realtimeSinceStartup;
                 }
             }

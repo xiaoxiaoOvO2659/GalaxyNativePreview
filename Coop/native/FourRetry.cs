@@ -48,7 +48,7 @@ namespace GalaxyCoop.Native {
         private float retryPrimaryAt;
         private int primaryFailures;
         private bool SoftLoss(Exception error){
-            if(me==0 || ClosingRoom || damaged || change!=null || Frozen || recovering || waitingMatch ||
+            if(me==0 || ClosingRoom || damaged || (change!=null && !RetryableAssignment) || Frozen || recovering || waitingMatch ||
                 error is InvalidDataException || !(error is IOException || error is System.Net.Sockets.SocketException ||
                 error is TimeoutException || error is OperationCanceledException))return false;
             if(coldTcp && AutoFriends(SteamLobby.Instance))return true;
@@ -108,7 +108,7 @@ namespace GalaxyCoop.Native {
         internal void Later(){
             if(manualOffline){CancelAuto();return;}
             attempts=Math.Min(10,attempts+1);
-            if(Frozen || damaged || change!=null || ClosingRoom){
+            if(Frozen || damaged || (change!=null && !RetryableAssignment) || ClosingRoom){
                 CancelAuto();Show("重连已停止，请核对最新安全档及房间信息");return;
             }
             retryAt=Time.realtimeSinceStartup+Math.Min(20,2*attempts);

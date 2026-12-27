@@ -1,16 +1,16 @@
 # 缺氧多人联机 | Galaxy Together
 
-各自开荒，跨星合作。 [更新说明 / Release notes](CHANGELOG-0.3.69.md)
+各自开荒，跨星合作。 [更新说明 / Release notes](CHANGELOG-0.3.71.md)
 
-[下载 / Download V0.3.69](https://github.com/xiaoxiaoOvO2659/GalaxyNativePreview/releases/tag/v0.3.69) · [安装与联机说明](Coop/native/TRIAL.md)
+[下载 / Download V0.3.71](https://github.com/xiaoxiaoOvO2659/GalaxyNativePreview/releases/tag/v0.3.71) · [安装与联机说明](Coop/native/TRIAL.md)
 
 Steam P2P 无法连接时会自动尝试 Lobby 备用通道。请所有玩家更新到同一版本。
 
 Start on separate asteroids. Build a colony network together. If Steam P2P fails, the mod tries the Lobby channel automatically. All players should update together.
 
-在《缺氧：眼冒金星》中和朋友联机。每位玩家从不同的小行星开局，经营自己的殖民地。发展起来后，可以跨星输送物资、派遣复制人。朋友暂时下线时，你也可以继续玩自己的殖民地。
+在《缺氧：眼冒金星》中和朋友联机。每位玩家从各自的小行星开局，经营自己的殖民地。发展起来后，可以跨星输送物资、派遣复制人。朋友暂时下线时，你也可以继续玩自己的殖民地。
 
-Play Oxygen Not Included: Spaced Out! with friends. Each player starts on a different asteroid and runs their own colony. As your colonies grow, you can send supplies and Duplicants between them. When a friend goes offline, you can keep playing your own colony.
+Play Oxygen Not Included: Spaced Out! with friends. Each player starts on a separate asteroid and runs their own colony. As your colonies grow, you can send supplies and Duplicants between them. When a friend goes offline, you can keep playing your own colony.
 
 ## 用已有存档开启联机 | Turn an Existing Save into a Multiplayer Game
 
@@ -32,9 +32,9 @@ Host a Steam lobby or connect directly over TCP. The gameplay footage shows a tw
 
 ### 分星开局 / Separate starting asteroids
 
-大家先加入同一个房间，再各自选择不同的起始小行星，一起开档。
+大家先加入同一个房间，再各自选择起始小行星。同款星球也可一起开局，每人经营独立的星球。四人新档默认开启两组传送器，房主选择第一组，另外两人自动配对。
 
-Join the same lobby, pick different starting asteroids, and start a new game together.
+Join a lobby and pick your starting asteroids. You can choose the same type and still have separate worlds. New four-player games enable two teleporter pairs by default. The host chooses the first pair and the other two players pair automatically.
 
 ### 跨星协作 / Cross-colony cooperation
 
@@ -64,9 +64,9 @@ Everyone enables the same mod version and the Spaced Out! DLC.
 
 Open Multiplayer in the lower-left corner of the main menu. Have one player host a Steam or TCP lobby, then have everyone else join.
 
-在房间里选择不同的起始小行星，确认开局设置后一起开始。
+在房间里选择自己的起始小行星，确认传送器配对和其他开局设置后一起开始。
 
-Choose different starting asteroids in the lobby, confirm the game settings, and start together.
+Choose your starting asteroid, check teleporter pairings and other settings, then start together.
 
 ## 联机提示 | Multiplayer Tips
 
@@ -80,9 +80,9 @@ Offline play stops automatic connection attempts. Use Reconnect on the Saves tab
 
 ## 仓库说明 | Repository notes
 
-当前版本 **V0.3.69**，联机协议 74。源码、根目录 DLL 与模组元数据版本一致。旧双人档可直接续玩。面板底部显示运行版本和存档模式。所有玩家请一起更新联机模组。本地模组列表无需完全相同。缺少可识别定义的只读物品会隐藏，可识别的交割中，选择继续可暂存缺失定义的货物，补齐模组后重试。
+当前版本 **V0.3.71**，联机协议 74。源码、根目录 DLL 与模组元数据版本一致。旧双人档可直接续玩。面板底部显示运行版本和存档模式。所有玩家请一起更新联机模组。本地模组列表无需完全相同。缺少可识别定义的只读物品会隐藏，可识别的交割中，选择继续可暂存缺失定义的货物，补齐模组后重试。
 
-**v0.3.69** uses protocol 74. Update Galaxy Together on all peers. Local mod lists may differ. Unsupported items are hidden from subscribed views and Continue can retain unresolved cargo from recognized shipments for later recovery.
+**v0.3.71** uses protocol 74. Update Galaxy Together on all peers. Local mod lists may differ. Unsupported items are hidden from subscribed views and Continue can retain unresolved cargo from recognized shipments for later recovery.
 
 ### 源码与构建 | Building from source
 
@@ -107,8 +107,8 @@ Steam 创意工坊 | Steam Workshop: https://steamcommunity.com/sharedfiles/file
 
 Copyright (C) 2026 xiaoxiaoOvO2659
 
-本次公开的 Galaxy Together V0.3.69 源码采用 [GNU 通用公共许可证第 3 版](LICENSE)（GPL-3.0-only）。此声明仅适用于本次发布的项目源码，不包含游戏、第三方依赖或其他版本的预编译文件。
+本次公开的 Galaxy Together V0.3.71 源码采用 [GNU 通用公共许可证第 3 版](LICENSE)（GPL-3.0-only）。此声明仅适用于本次发布的项目源码，不包含游戏、第三方依赖或其他版本的预编译文件。
 
-The Galaxy Together v0.3.69 source code in this snapshot is licensed under the [GNU General Public License, version 3 only](LICENSE) (SPDX: GPL-3.0-only). This notice does not cover the game, third-party dependencies or prebuilt binaries of other versions.
+The Galaxy Together v0.3.71 source code in this snapshot is licensed under the [GNU General Public License, version 3 only](LICENSE) (SPDX: GPL-3.0-only). This notice does not cover the game, third-party dependencies or prebuilt binaries of other versions.
 
 This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY, without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
