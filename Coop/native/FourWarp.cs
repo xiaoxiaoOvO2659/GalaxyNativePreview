@@ -9,6 +9,7 @@ namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     // The original dispenser normally drains a Storage on the other asteroid.
     // In separate saves it must drain a local, serializable destination instead.
+    private static readonly float[] NativeLimit={1,10,100},PipeLimit={60,600,200};
     [HarmonyPatch(typeof(WarpConduitReceiverConfig),"ConfigureBuildingTemplate")]
     private static class WarpInputs {
         private static void Postfix(GameObject go){
@@ -131,6 +132,35 @@ namespace GalaxyCoop.Native {
     }
     private sealed partial class FourSession {
         internal sealed class WarpNode {
+            internal bool? Buffered;
+            internal void Configure(bool enabled){
+                if(Buffered==enabled)return;
+                var caps=enabled?PipeLimit:NativeLimit;
+                if(Sender!=null){
+                    Sender.gasStorage.capacityKg=caps[0];Sender.liquidStorage.capacityKg=caps[1];Sender.solidStorage.capacityKg=caps[2];
+                    foreach(var c in Sender.GetComponents<ConduitConsumer>())
+                        if(c.storage==Sender.gasStorage || c.storage==Sender.liquidStorage)c.capacityKG=c.storage.capacityKg;
+                }
+                if(Receiver!=null){
+                    var stores=Receiver.GetComponents<Storage>();
+                    for(int i=0;i<3;i++)stores[i].capacityKg=enabled?2*caps[i]:caps[i];
+                    // Native dispensers keep emptied chunks for reuse. Each
+                    // transactional arrival appends separate chunks, so retire
+                    // only empty local fluid shells when refreshing this node.
+                    if(enabled)for(int i=0;i<2;i++){
+                        var bin=stores[i];
+                        for(int j=bin.items.Count-1;j>=0;j--){
+                            var item=bin.items[j];
+                            if(item==null || item.GetComponent<SubstanceChunk>()==null)continue;
+                            var el=item.GetComponent<PrimaryElement>();
+                            if(el==null || !el.KeepZeroMassObject || el.Mass!=0f)continue;
+                            el.KeepZeroMassObject=false;
+                            bin.ConsumeIgnoringDisease(item);
+                        }
+                    }
+                }
+                Buffered=enabled;
+            }
             internal int From,To;
             internal bool Local;
             internal WarpConduitSender Sender;
@@ -200,6 +230,23 @@ namespace GalaxyCoop.Native {
                 else DisconnectLocal(n.Sender,n.Receiver);
             }
         }
+        internal bool PipePressure {
+            get{
+                foreach(var n in warpNodes){
+                    if(n.Local)continue;
+                    var lane=Lane(n.To);
+                    if(lane==null || !lane.TradeReady)continue;
+                    if(lane.PipePending)return true;
+                    var a=n.Sender;
+                    if(a==null || !lane.Buffered375)continue;
+                    int flags=lane.OnlinePorts(n);
+                    if((flags&8)!=0 && a.gasStorage.MassStored()>=54 ||
+                       (flags&16)!=0 && a.liquidStorage.MassStored()>=540 ||
+                       (flags&32)!=0 && a.solidStorage.MassStored()>=180)return true;
+                }
+                return false;
+            }
+        }
         private void WarpTick(){
             foreach(var n in warpNodes)
                 if(SeatOf(Mark,n.From)!=me || n.Local!=(SeatOf(Mark,n.To)==me)){probe=0;break;}
@@ -209,8 +256,9 @@ namespace GalaxyCoop.Native {
             }
             foreach(var n in warpNodes){
                 if(Disputed(n.From) || Disputed(n.To)){Gate(n.Sender,false);Gate(n.Receiver,false);continue;}
-                if(n.Local)continue;
+                if(n.Local){n.Configure(false);continue;}
                 var lane=Lane(n.To);
+                n.Configure(lane!=null && lane.Buffered375);
                 int flags=lane==null?0:lane.OnlinePorts(n);
                 Gate(n.Sender,Studied(n.Sender) && (flags&2)!=0);
                 Gate(n.Receiver,Studied(n.Receiver) && (flags&1)!=0);
@@ -258,13 +306,19 @@ namespace GalaxyCoop.Native {
             if(Studied(receiver)){
                 flags|=2;
                 var stores=receiver.GetComponents<Storage>();
-                for(int i=0;i<3;i++)if(stores[i].MassStored()==0)flags|=8<<i;
+                for(int i=0;i<3;i++)
+                    if(stores[i].items.Count<128 && stores[i].MassStored()<=(n.Buffered==true?PipeLimit[i]:0))flags|=8<<i;
             }
             if(exit!=null && AccessTools.Field(typeof(WarpReceiver),"chore").GetValue(exit)==null)flags|=4;
             return flags;
         }
     }
     private sealed partial class PairRoom {
+        internal bool Buffered375;
+        internal bool PipePending {get{return waiting!=null && IsPipe(waiting.Cargo);}}
+        private bool advertised375;
+        private float retry375;
+        private readonly Dictionary<int,float> pipeWait=new Dictionary<int,float>();
         private const int PipeCode=0x57415035,PortalCode=0x57414435;
         private int peerPorts,peerWorld=-1;
         private float nextPipe;
@@ -305,6 +359,11 @@ namespace GalaxyCoop.Native {
                 var n=nodes[j];
                 if(n.Local || SeatOf(replica,n.To)!=peerSeat)continue;
                 nextPort=(j+1)%nodes.Length;
+                // Free bins without a receiver is reserved. Older peers see a closed port.
+                if(!advertised375 || (!Buffered375 && Time.realtimeSinceStartup>=retry375)){
+                    advertised375=true;retry375=Time.realtimeSinceStartup+30;
+                    w.Write(n.From);w.Write((byte)56);return;
+                }
                 w.Write(n.From);w.Write((byte)four.StatusAt(n,peerSeat));return;
             }
             w.Write(-1);w.Write((byte)0);
@@ -333,6 +392,10 @@ namespace GalaxyCoop.Native {
             if(peerWorld==-1 && peerPorts==0){portsByWorld.Clear();return;}
             if(peerPorts<=63 && peerWorld>=0 && PeerDestination(peerWorld) &&
                 (replica.FourWarpPairs==null || SeatOf(replica,WarpPairs.To(replica.FourWarpPairs,peerWorld))==replica.FourSeat)){
+                if(peerPorts==56){
+                    if(!Buffered375){Buffered375=true;advertised375=false;}
+                    return;
+                }
                 portsByWorld[peerWorld]=new PortSample{Flags=peerPorts,Seen=Time.realtimeSinceStartup};
                 invalidPortNotice=false;return;
             }
@@ -358,9 +421,9 @@ namespace GalaxyCoop.Native {
                     var bytes=GetBytes(r,PairProtocol.FreightLimit);
                     if(bytes==null)continue;
                     int offset=parts.Where(p=>p!=null).Sum(p=>p.Length)+(errors==null?0:errors.Count);
-                    var items=ParseGoods(bytes,route.From,route.To,errors,offset);
+                    var items=ParseGoods(bytes,route.From,route.To,errors,offset,Math.Max(200f,PipeLimit[i]));
                     if(items.Length==0)continue;
-                    if(items.Sum(x=>x.Mass)>new[]{1f,10f,100f}[i]+.001f || items.Any(x=>{
+                    if(items.Sum(x=>x.Mass)>PipeLimit[i]+.001f || items.Any(x=>{
                         var el=ElementLoader.FindElementByHash(x.Element);
                         return i==0?!el.IsGas:i==1?!el.IsLiquid:!el.IsSolid && x.Extra==null;
                     }))throw new IOException("传送物质或容量不匹配");
@@ -375,6 +438,18 @@ namespace GalaxyCoop.Native {
             next.Previous=next.Id;next.Id=Guid.NewGuid();next.Sent=checked(next.Sent+1);return next;
         }
         private string lastContentBlock;
+        // Coalesce repeated pulls while busy. Only bins occupied at the time
+        // of the request are eligible. Keep blocked bins for a later port update.
+        private readonly Dictionary<int,int> requestedBins=new Dictionary<int,int>();
+        internal void PullBins(FourSession.WarpNode node){
+            var sender=node.Sender;
+            if(!fourLane || sender==null || sender.gasStorage==null || sender.liquidStorage==null || sender.solidStorage==null)return;
+            int mask=(sender.gasStorage.items.Count>0?1:0) |
+                (sender.liquidStorage.items.Count>0?2:0) |
+                (sender.solidStorage.items.Count>0?4:0);
+            if(mask==0)requestedBins.Remove(node.From);
+            else requestedBins[node.From]=mask;
+        }
         private void DispatchPipe(){
             if(!fourLane || !IdleLane(false) || committing!=null ||
                 SpeedControlScreen.Instance.IsPaused || Time.realtimeSinceStartup<nextPipe)return;
@@ -386,12 +461,49 @@ namespace GalaxyCoop.Native {
                 DispatchFrom(n,flags);
                 if(committing!=null || Time.realtimeSinceStartup<nextPipe){nextSender=(j+1)%nodes.Length;return;}
             }
+            nextPipe=Time.realtimeSinceStartup+.2f;
+        }
+        // A backed-up conveyor may accumulate more than the wire limit of
+        // 128 tiny stacks. Preserve the FIFO tail in the original storage.
+        private byte[] EncodeBin(Storage bin,RouteIds route){
+            var all=bin.items;
+            try{
+                if(all.Count>128)bin.items=all.GetRange(0,128);
+                return EncodeCargo(bin,false,route);
+            }finally{bin.items=all;}
+        }
+        private static void DrainBin(Storage bin){
+            if(bin.items.Count<=128){DrainCargo(bin);return;}
+            var all=bin.items;
+            bin.items=all.GetRange(0,128);
+            try{DrainCargo(bin);all.RemoveRange(0,128);}
+            finally{bin.items=all;}
         }
         private void DispatchFrom(FourSession.WarpNode n,int flags){
             var a=n.Sender;var bins=new[]{a.gasStorage,a.liquidStorage,a.solidStorage};
             var take=new bool[3];
             for(int i=0;i<3;i++)take[i]=(flags&(8<<i))!=0 && bins[i].MassStored()>0;
-            if(!take.Any(x=>x))return;
+            if(!take.Any(x=>x)){pipeWait.Remove(n.From);return;}
+            float now=Time.realtimeSinceStartup;
+            bool viaPull=false;
+            if(Buffered375){
+                float start;
+                if(!pipeWait.TryGetValue(n.From,out start))pipeWait[n.From]=start=now;
+                var rule=four.Views.Rule(n.To);
+                float timeout=rule.Mode==0?Mathf.Clamp(rule.Every,6,30):30;
+                bool full=false;
+                for(int i=0;i<3;i++)if(take[i] && (bins[i].MassStored()>=PipeLimit[i]*.90f || bins[i].items.Count>=100))full=true;
+                int requested;
+                requestedBins.TryGetValue(n.From,out requested);
+                for(int i=0;i<3;i++)if(take[i] && (requested&(1<<i))!=0)viaPull=true;
+                if(!viaPull && now-start<timeout && !full && (now-start<4 || four.PipePulse(n.To)<start))return;
+            }else{
+                for(int i=0;i<3;i++)if(take[i] && bins[i].MassStored()>NativeLimit[i]+.001f){
+                    take[i]=false;
+                    if(lastContentBlock!="buffer"){lastContentBlock="buffer";Show("传送器暂存量超过旧版容量，请双方更新联机模组");}
+                }
+                if(!take.Any(x=>x)){nextPipe=now+4;return;}
+            }
             var route=CheckedRoute(n.From,n.To,false);
             CheckWarpRoute(route,false);
             var next=NewWarp();
@@ -401,7 +513,7 @@ namespace GalaxyCoop.Native {
                 for(int i=0;i<3;i++){
                     byte[] payload=null;
                     if(take[i]){
-                        try{payload=EncodeCargo(bins[i],true,route);any=true;}
+                        try{payload=EncodeBin(bins[i],route);any=true;}
                         catch(InvalidDataException ex){
                             take[i]=false;blocked=true;
                             if(lastContentBlock!=ex.Message){
@@ -420,9 +532,15 @@ namespace GalaxyCoop.Native {
             UnpackPipe(next.Cargo,route);
             if(CurrentHead()!=head)throw new IOException("传送记录已分叉");
             committing=this;
-            for(int i=0;i<3;i++)if(take[i])DrainCargo(bins[i]);
-            OutgoingOffer=null;delivered=false;BeginWrite(next);nextPipe=Time.realtimeSinceStartup+4;
-            Debug.Log("[Galaxy Warp] pipes sent "+next.Id+" "+route);
+            int pending;
+            requestedBins.TryGetValue(n.From,out pending);
+            for(int i=0;i<3;i++)if(take[i]){
+                DrainBin(bins[i]);
+                pending&=~(1<<i);
+            }
+            if(pending==0)requestedBins.Remove(n.From);else requestedBins[n.From]=pending;
+            OutgoingOffer=null;delivered=false;BeginWrite(next);pipeWait.Remove(n.From);nextPipe=Time.realtimeSinceStartup+(Buffered375 ? .25f : 4f);
+            Debug.Log("[Galaxy Warp] pipes sent "+next.Id+" "+route+(viaPull?" subscription":""));
         }
         private bool ArrivePipe(byte[] bytes){
             var route=ReadRoute(bytes,true);
@@ -434,21 +552,31 @@ namespace GalaxyCoop.Native {
             try{parts=UnpackPipe(bytes,route,errors);}
             catch(Exception ex){return ReviewEntireShipment(ex);}
             var bins=node.Receiver.GetComponents<Storage>();
-            if((choiceGoods!=2 && choiceGoods!=3) || errors.Count==0)
-                for(int i=0;i<3;i++)if(parts[i]!=null && bins[i].MassStored()!=0)return false;
+            if((choiceGoods!=2 && choiceGoods!=3) || errors.Count==0){
+                for(int i=0;i<3;i++)
+                    if(parts[i]!=null && bins[i].MassStored()+parts[i].Sum(x=>x.Mass)>2*PipeLimit[i]+.001f)return false;
+            }
             if(!ApproveGoods(errors,parts.Where(p=>p!=null).Sum(p=>p.Length)))return false;
             if(discarding || onlyDeferred){committing=this;return true;}
             committing=this;
+            // Isolate native element merging from already acknowledged contents.
+            var prior=new List<GameObject>[3];
+            bool complete=false;
             try{
                 for(int i=0;i<3;i++)if(parts[i]!=null){
+                    prior[i]=bins[i].items;bins[i].items=new List<GameObject>();
                     foreach(var stack in parts[i])PutCargo(bins[i],Grid.PosToCell(node.Receiver),stack);
                     if(Math.Abs(bins[i].MassStored()-parts[i].Sum(x=>x.Mass))>.001f)throw new IOException("接收器入库异常");
                 }
+                complete=true;
             }catch(Exception e){
                 if(!ViewFault(e))throw;
-                // The selected bins were checked empty immediately before this synchronous operation.
-                for(int i=0;i<3;i++)if(parts[i]!=null)DrainCargo(bins[i]);
                 IsolateArrival370(e);return false;
+            }finally{
+                for(int i=0;i<3;i++)if(prior[i]!=null){
+                    try{if(complete)prior[i].AddRange(bins[i].items);else DrainCargo(bins[i]);}
+                    finally{bins[i].items=prior[i];}
+                }
             }
             Debug.Log("[Galaxy Warp] pipes received "+waiting.Id+" "+route);
             return true;

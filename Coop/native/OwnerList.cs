@@ -51,7 +51,7 @@ namespace GalaxyCoop.Native
             private sealed class Heading
             {
                 internal RectTransform Root;
-                internal TextMeshProUGUI Title,Count;
+                internal TextMeshProUGUI Title,Count,State;
                 internal Image Chevron;
                 internal bool Folded;
             }
@@ -100,8 +100,12 @@ namespace GalaxyCoop.Native
             }
             private Heading CreateHeading(int group,LocText sample)
             {
+                return BuildHeading374(group,sample,selector.worldRowContainer.transform,headings.Length,headings.Length>5?SkyMarker().FourSeat:-1,delegate{sorted=-1;});
+            }
+            private static Heading BuildHeading374(int group,LocText sample,Transform parent,int total,int own,System.Action refresh)
+            {
                 var h=new Heading();
-                var rect=h.Root=Part(selector.worldRowContainer.transform,"GalaxyOwner"+group);
+                var rect=h.Root=Part(parent,"GalaxyOwner"+group);
                 rect.sizeDelta=new Vector2(300,26);
                 var layout=rect.gameObject.AddComponent<LayoutElement>();
                 layout.minHeight=layout.preferredHeight=26;
@@ -116,9 +120,8 @@ namespace GalaxyCoop.Native
                 colors.pressedColor=new Color32(42,46,60,255);
                 colors.selectedColor=colors.normalColor;
                 button.colors=colors;
-                var tint=group==0?new Color32(104,219,206,255):group==1?new Color32(242,176,206,255):
-                    headings.Length==5 && group==2?new Color32(118,184,244,255):
-                    headings.Length==5 && group==3?new Color32(242,204,129,255):new Color32(189,196,210,255);
+                var tint=SteamLobby.SeatColor(group==total-1?-1:group);
+                h.Folded=total>5 && group!=own;
                 var accent=Part(rect,"Accent");Stretch(accent,0,0);accent.anchorMax=new Vector2(0,1);
                 accent.sizeDelta=new Vector2(3,0);accent.anchoredPosition=new Vector2(1.5f,0);
                 var stripe=accent.gameObject.AddComponent<Image>();stripe.raycastTarget=false;stripe.color=tint;
@@ -128,9 +131,15 @@ namespace GalaxyCoop.Native
                 Bar(mark,"L",tint,-2,0,7,2,-45);Bar(mark,"R",tint,2,0,7,2,45);
                 h.Title=TextFor(rect,"Owner",sample,30,41);
                 h.Title.color=Color.white;
+                if(total>5 && group<total-1){
+                    h.Title.rectTransform.anchorMax=new Vector2(.59f,1);h.Title.rectTransform.offsetMax=new Vector2(-2,0);
+                    h.State=TextFor(rect,"State",sample,0,33);
+                    h.State.rectTransform.anchorMin=new Vector2(.59f,0);h.State.rectTransform.offsetMin=Vector2.zero;
+                    h.State.alignment=TextAlignmentOptions.MidlineRight;h.State.fontSizeMax=13;
+                }
                 h.Count=TextFor(rect,"Count",sample,0,11);
                 h.Count.alignment=TextAlignmentOptions.MidlineRight;h.Count.color=tint;
-                button.onClick.AddListener(delegate{h.Folded=!h.Folded;sorted=-1;});
+                button.onClick.AddListener(delegate{h.Folded=!h.Folded;refresh();});
                 return h;
             }
             private static string GroupStatus(SubscribedPlanet m,int seat){
@@ -172,7 +181,17 @@ namespace GalaxyCoop.Native
                     for(int i=0;i<headings.Length;i++){
                         string name=i==2?LocaleGT.T("未占领星球"):i==0?"房主":"好友";
                         if(ValidFour(mark)){
-                            name=i==mark.FourHomes.Length?LocaleGT.T("未占领星球"):SeatLabel(mark,i,9)+(i==0?"  "+LocaleGT.T("房主"):"")+(i==mark.FourSeat?LocaleGT.T("（我）"):"")+" · "+LocaleGT.T(GroupStatus(mark,i));
+                            if(i==mark.FourHomes.Length)name=LocaleGT.T("未占领星球");
+                            else{
+                                name=SeatLabel(mark,i,9)+(i==0?"  "+LocaleGT.T("房主"):"")+(i==mark.FourSeat?LocaleGT.T("（我）"):"");
+                                var state=headings[i].State;
+                                string value=LocaleGT.T(GroupStatus(mark,i));
+                                if(state==null)name+=" · "+value;
+                                else{
+                                    if(state.text!=value)state.text=value;
+                                    state.color=i==mark.FourSeat || FourOnline(i)?SteamLobby.SeatColor(i):new Color32(189,196,210,255);
+                                }
+                            }
                         }else if(i!=2){
                             var lobby=SteamLobby.Instance;
                             var user=lobby==null?null:lobby.ListName(i==0);

@@ -43,7 +43,9 @@ namespace GalaxyCoop.Native {
         private long previewUntil;
         private long PreviewDeadline(){
             if(previewUntil!=0)return previewUntil;
-            double seconds=UnityEngine.Application.isBatchMode ? .014 : .0058;
+            // A partially applied world cannot be saved. Finish the current
+            // preview faster under freight pressure without lifting SaveBarrier.
+            double seconds=UnityEngine.Application.isBatchMode || (four!=null && four.PipePressure) ? .014 : .0058;
             return Clock.GetTimestamp()+(long)(Clock.Frequency*seconds);
         }
         private void AdvancePreview(){

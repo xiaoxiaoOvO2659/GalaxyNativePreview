@@ -78,14 +78,53 @@ namespace GalaxyCoop.Native {
             var old=GUI.color;GUI.color=color;
             GUI.DrawTexture(area,Texture2D.whiteTexture);GUI.color=old;
         }
-        private static Vector2 progressScroll;
+        private static Vector2 progressScroll,pairScroll374;
+        private static bool pairs374;
+        private static void Fit374(Rect r,string text,GUIStyle style){
+            var content=new GUIContent(text);
+            if(style.CalcSize(content).x>r.width){
+                int n=text.Length;
+                while(n>0 && style.CalcSize(new GUIContent(text.Substring(0,n)+"…")).x>r.width)n--;
+                if(n>0 && char.IsHighSurrogate(text[n-1]))n--;
+                content=new GUIContent(text.Substring(0,n)+"…",text);
+            }
+            GUI.Label(r,content,style);
+        }
+        private static void PairBoard374(Rect r,OpeningRow[] rows,GUIStyle style){
+            var list=rows.GroupBy(ProgressPair).OrderBy(g=>g.Key==0?int.MaxValue:g.Key).ToArray();
+            float w=r.width-(list.Length>5?18:0);
+            pairScroll374=GUI.BeginScrollView(r,pairScroll374,new Rect(0,0,w,list.Length*45));
+            float y=0;
+            foreach(var group in list){
+                var mates=group.ToArray();
+                var tint=group.Key==0?Color.gray:(Color)SteamLobby.SeatColor(group.Key-1);
+                PanelFill(new Rect(0,y,w,42),new Color(.235f,.26f,.345f));
+                PanelFill(new Rect(0,y,3,42),tint);
+                style.normal.textColor=tint;style.fontSize=12;style.alignment=TextAnchor.MiddleCenter;
+                Fit374(new Rect(4,y,w-8,19),group.Key==0?LocaleGT.T("未配对"):"#"+group.Key,style);
+                style.normal.textColor=Color.white;style.fontSize=13;
+                if(mates.Length==2){
+                    Fit374(new Rect(4,y+18,w/2-15,22),mates[0].Label,style);
+                    Fit374(new Rect(w/2-11,y+18,22,22),"↔",style);
+                    Fit374(new Rect(w/2+11,y+18,w/2-15,22),mates[1].Label,style);
+                }else Fit374(new Rect(4,y+18,w-8,22),mates[0].Label,style);
+                y+=45;
+            }
+            GUI.EndScrollView();
+        }
         private static void DrawProgress(Rect area,OpeningRow[] rows){
             var style=new GUIStyle(GUI.skin.label){fontSize=13,richText=false,wordWrap=false,
                 clipping=TextClipping.Clip,padding=new RectOffset(0,0,0,0),alignment=TextAnchor.MiddleLeft};
             int count=rows.Count(ReadyRow);
             float x=area.x,w=area.width,y=area.y;
             style.normal.textColor=Color.white;
-            GUI.Label(new Rect(x+3,y,w-3,25),LocaleGT.T("确认进度")+"   "+count+" / "+rows.Length,style);
+            bool canPair=rows.Length>4 && rows.Any(a=>ProgressPair(a)>0);
+            if(canPair){
+                if(GUI.Button(new Rect(x,y,w/2-1,24),LocaleGT.T("进度")+" "+count+"/"+rows.Length))pairs374=false;
+                if(GUI.Button(new Rect(x+w/2+1,y,w/2-1,24),LocaleGT.T("配对")+" ×"+(rows.Length/2)))pairs374=true;
+                PanelFill(new Rect(x+(pairs374?w/2+1:0),y+22,w/2-1,2),new Color(.97f,.76f,.86f));
+                if(pairs374){PairBoard374(new Rect(x,y+26,w,232),rows,style);return;}
+            }else GUI.Label(new Rect(x+3,y,w-3,25),LocaleGT.T("确认进度")+"   "+count+" / "+rows.Length,style);
             y+=26;
             if(rows.Length>4){
                 progressScroll=GUI.BeginScrollView(new Rect(x,y,w,232),progressScroll,new Rect(0,0,w-18,58*rows.Length));
@@ -95,19 +134,19 @@ namespace GalaxyCoop.Native {
                 bool off=row.Summary.StartsWith("0",StringComparison.Ordinal);
                 int pair=ProgressPair(row);
                 var partner=pair==0?null:rows.FirstOrDefault(other=>other!=row && ProgressPair(other)==pair);
-                Color accent=pair==1?new Color(.53f,.88f,1):pair==2?new Color(.97f,.76f,1):new Color(.53f,.57f,.68f);
+                Color accent=SteamLobby.SeatColor(pair-1);
                 PanelFill(new Rect(x,y,w,54),new Color(.235f,.26f,.345f));
                 PanelFill(new Rect(x,y,3,54),accent);
                 style.fontSize=13;style.fontStyle=FontStyle.Bold;style.normal.textColor=Color.white;
-                GUI.Label(new Rect(x+10,y+1,w-92,18),row.Label,style);
+                Fit374(new Rect(x+10,y+1,w-100,18),row.Label,style);
                 style.fontStyle=FontStyle.Normal;style.alignment=TextAnchor.MiddleRight;style.fontSize=12;
                 style.normal.textColor=off?Color.gray:ReadyRow(row)?new Color(.46f,.92f,.77f):new Color(1,.79f,.48f);
                 GUI.Label(new Rect(x+w-90,y+1,82,18),LocaleGT.T(off?"已离线":ReadyRow(row)?"已确认":"选择中"),style);
                 style.alignment=TextAnchor.MiddleLeft;style.normal.textColor=new Color(.9f,.91f,.95f);
-                GUI.Label(new Rect(x+10,y+(partner==null?24:18),w-15,18),row.Detail==""?LocaleGT.T("待选星"):row.Detail,style);
+                Fit374(new Rect(x+10,y+(partner==null?24:18),w-15,18),row.Detail==""?LocaleGT.T("待选星"):row.Detail,style);
                 if(partner!=null){
                     style.normal.textColor=accent;
-                    GUI.Label(new Rect(x+10,y+35,w-15,18),(rows.Length>=4?WarpPairName(pair):LocaleGT.T("搭档"))+"  ↔  "+partner.Label,style);
+                    Fit374(new Rect(x+10,y+35,w-15,18),(rows.Length>=4?WarpPairName(pair):LocaleGT.T("搭档"))+"  ↔  "+partner.Label,style);
                 }
                 y+=58;
             }

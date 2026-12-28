@@ -106,6 +106,13 @@ namespace GalaxyCoop.Native {
             // A verified full refresh can supersede an incomplete read-only stream.
             if(p.Send!=null){p.Send=null;p.Offset=0;}
             p.Requested=serial;p.Known=known;p.ToCapture=plan;
+            // This is the receiver's pull, independent of the sender's own
+            // viewing preferences. Never put spendable goods in a replayable view.
+            if(lanes[seat]!=null)
+                foreach(var node in warpNodes)
+                    if(!node.Local && plan.Layers.ContainsKey(node.From) &&
+                       SeatOf(Mark,node.From)==me && SeatOf(Mark,node.To)==seat)
+                        lanes[seat].PullBins(node);
         }
         private void CaptureView(){
             for(int k=0;k<Size;k++){

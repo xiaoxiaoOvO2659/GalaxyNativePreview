@@ -891,7 +891,7 @@ namespace GalaxyCoop.Native
                 remoteKnown=awaitEcho=false;proposal=Guid.Empty;Diverged=publicConflict=deferredPublic=false;
                 ResetSettlementLink();
 
-                ResetPortraits();peerPorts=0;peerWorld=-1;portsByWorld.Clear();ClearPublic();CloseRadio();freightReady=false;lastContact=padSample=-100;remotePadStates.Clear();
+                ResetPortraits();peerPorts=0;peerWorld=-1;portsByWorld.Clear();requestedBins.Clear();Buffered375=advertised375=false;ClearPublic();CloseRadio();freightReady=false;lastContact=padSample=-100;remotePadStates.Clear();
                 padProbe=padEcho=receivedEcho=requestedReply=Guid.Empty;
                 laneBuffer=null;laneOffset=0;laneSending=Guid.Empty;
                 if(writing==null){

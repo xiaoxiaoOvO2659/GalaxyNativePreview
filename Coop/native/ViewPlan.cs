@@ -84,7 +84,11 @@ namespace GalaxyCoop.Native {
     }
     private sealed partial class FourSession {
         internal readonly ViewBook Views;
+        internal float PipePulse(int id){
+            TimerSet t;return schedules.TryGetValue(id,out t)?t.Pulse:0;
+        }
         private sealed class TimerSet {
+            internal float Pulse;
             internal double[] Due=new double[7];
             internal bool Manual;
             internal float Last=-1,AwaySince=-1;
@@ -129,6 +133,7 @@ namespace GalaxyCoop.Native {
                 mask|=bit;
                 if(take)t.Due[k]=now+factor*(gap>0?gap:rule.Every)*(clock?600d:1d)*(away && rule.Away==1?4:1);
             }
+            if(take && mask!=0)t.Pulse=Time.realtimeSinceStartup;
             // Detail is a refinement of the current material, inventories belong to a building.
             if((mask&Detail)!=0)mask|=rule.Mask&3;
             if((mask&Goods)!=0)mask|=rule.Mask&Structures;

@@ -18,6 +18,7 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int Source=-1;
         [KSerialization.Serialize] public string Launcher;
         [KSerialization.Serialize] public string Owner;
+        [KSerialization.Serialize] public int Preferred379=-1;
         internal bool Retiring;
     }
     public sealed partial class NativeMod
@@ -77,11 +78,64 @@ namespace GalaxyCoop.Native
                 Debug.Log("[Galaxy Crew] launch "+tag.Flight+" owner "+tag.Launcher);
             }
         }
+        // An unobserved world can have no LaunchPad objects on the sender.
+        // Keep the native destination and only replace the remote decision.
+        [HarmonyPatch(typeof(Clustercraft),"CanLandAtAsteroid")]
+        private static class RemoteAsteroid379 {
+            private static bool Prefix(Clustercraft __instance,AxialI __0,bool __1,ref bool __result){
+                if(!FourSave)return true;
+                int world=ClusterUtil.GetAsteroidWorldIdAtLocation(__0);
+                if(!ReadOnlyWorld(world))return true;
+                var lane=FreightFor(world);
+                var pad=__instance.ModuleInterface.GetClusterDestinationSelector().GetDestinationPad(__0);
+                __result=lane!=null && lane.PeerDestination(world) &&
+                    lane.Choose379(world,Chosen379(__instance,world,pad),__1)>=0;
+                return false;
+            }
+        }
+        private static int Chosen379(Clustercraft ship,int world,LaunchPad pad){
+            var tag=ship.GetComponent<FlightIdentity>();
+            if(tag!=null && Grid.IsValidCell(tag.Preferred379) && Grid.WorldIdx[tag.Preferred379]==world)return tag.Preferred379;
+            return pad!=null && pad.GetMyWorldId()==world?Grid.PosToCell(pad):-1;
+        }
+        [HarmonyPatch(typeof(RocketClusterDestinationSelector),"SetDestinationPad")]
+        private static class Choice379 {
+            private static void Prefix(RocketClusterDestinationSelector __instance,LaunchPad __0,Dictionary<int,Ref<LaunchPad>> ___m_launchPad){
+                if(!FourSave)return;
+                var tag=__instance.GetComponent<FlightIdentity>();
+                int world=__0==null?ClusterUtil.GetAsteroidWorldIdAtLocation(__instance.GetDestination()):__0.GetMyWorldId();
+                if(tag==null || !ReadOnlyWorld(world))return;
+                tag.Preferred379=__0==null?-1:Grid.PosToCell(__0);
+                if(__0==null)___m_launchPad.Remove(world);
+                var lane=FreightFor(world);
+                if(lane!=null)lane.ChangeChoice379(__instance.GetComponent<Clustercraft>(),tag.Preferred379);
+            }
+        }
+        [HarmonyPatch(typeof(Clustercraft),"Land",new Type[]{typeof(AxialI),typeof(LaunchPad)})]
+        private static class Arrive379 {
+            private static bool Prefix(Clustercraft __instance,AxialI __0,LaunchPad __1){
+                if(!FourSave)return true;
+                int world=ClusterUtil.GetAsteroidWorldIdAtLocation(__0);
+                if(!ReadOnlyWorld(world))return true;
+                var lane=FreightFor(world);
+                if(lane!=null && __instance.Location==__0 && lane.PeerDestination(world))
+                    lane.Wait379(__instance,world,Chosen379(__instance,world,__1));
+                else Show("交割需要双方在线，火箭留在轨道");
+                return false;
+            }
+        }
         // Remote modules are only drawings. Never fake LaunchPad.HasRocket:
         // the vanilla caller would dereference a non-existent LandedRocket.
         [HarmonyPatch(typeof(Clustercraft),"CanLandAtPad")]
         private static class SubscribedPad
         {
+            private static bool Prefix(LaunchPad __0,ref string __1,ref Clustercraft.PadLandingStatus __result){
+                if(!FourSave || __0==null || !ReadOnlyWorld(__0.GetMyWorldId()))return true;
+                var link=FreightFor(__0.GetMyWorldId());
+                __1=link==null?"交割需要双方在线，火箭留在轨道":link.PadProblem(Grid.PosToCell(__0));
+                __result=__1==null?Clustercraft.PadLandingStatus.CanLandImmediately:Clustercraft.PadLandingStatus.CanLandEventually;
+                return false;
+            }
             private static void Postfix(LaunchPad __0,ref string __1,ref Clustercraft.PadLandingStatus __result)
             {
                 if(__0==null)return;
@@ -202,6 +256,102 @@ namespace GalaxyCoop.Native
         {
             private readonly Dictionary<GameObject,int> landingPads=new Dictionary<GameObject,int>();
             // Absolute cells are unique across worlds in a paired map (same as LandingCell).
+            // Catalogue tuples are length-delimited. Earlier versions skip unknown records.
+            private const int Profile379=0x39505447;
+            private int[] outgoing379,incoming379;
+            private Guid shapeKey379;
+            private int queryWorld379=-1,ownerWorld379=-1;
+            private readonly Dictionary<Clustercraft,int> orbit379=new Dictionary<Clustercraft,int>();
+            private float retry379,notice379;
+            private bool StateOfRemote379(int cell){
+                PadState state;
+                return remotePadStates.TryGetValue(cell,out state) && state==PadState.Free;
+            }
+            private static int[] Shape379(Clustercraft ship){
+                var dims=new List<int>();
+                foreach(var m in ship.ModuleInterface.ClusterModules){
+                    var def=m.Get().GetComponent<Building>().Def;
+                    dims.Add(def.WidthInCells);dims.Add(def.HeightInCells);
+                }
+                return dims.ToArray();
+            }
+            private bool WriteShape379(BinaryWriter w){
+                if(padProbe==Guid.Empty || outgoing379==null || outgoing379.Length>64)return false;
+                w.Write((byte)(3+outgoing379.Length/2));w.Write(Profile379);w.Write(queryWorld379);
+                w.Write(padProbe.ToByteArray());
+                foreach(int n in outgoing379)w.Write(n);
+                return true;
+            }
+            private void ReadShape379(BinaryReader r,int count,int world){
+                var key=new Guid(r.ReadBytes(16));
+                int[] dims=new int[(count-2)*2];
+                for(int i=0;i<dims.Length;i++)dims[i]=r.ReadInt32();
+                if(key==Guid.Empty || world<0 || world>=255 || dims.Any(n=>n<1 || n>255))return;
+                shapeKey379=key;ownerWorld379=world;incoming379=dims;
+            }
+            // Same vertical sweep as ConditionFlightPathIsClear, on the simulation owner.
+            private static bool Fits379(LaunchPad pad,int[] dims){
+                int ceiling=ConditionFlightPathIsClear.PadTopEdgeDistanceToCeilingEdge(pad.gameObject);
+                int bottom=pad.RocketBottomPosition,world=pad.GetMyWorldId(),y=0;
+                if(ceiling<=0 || ceiling>Grid.HeightInCells)return false;
+                var xy=Grid.CellToXY(bottom);
+                // A wider upper module adds columns only from its base upwards.
+                int width=0;
+                for(int i=0;i<dims.Length;i+=2){
+                    int w=dims[i],h=dims[i+1];
+                    if(w<=0 || h<=0 || y+h>ceiling)return false;
+                    if(w>width){
+                        for(int x=-w/2;x<w-w/2;x++){
+                            if(x>=-width/2 && x<width-width/2)continue;
+                            if(xy.x+x<0 || xy.x+x>=Grid.WidthInCells)return false;
+                            for(int k=y;k<ceiling;k++){
+                                int c=Grid.XYToCell(xy.x+x,xy.y+k);
+                                if(!Grid.IsValidCell(c) || Grid.WorldIdx[c]!=world || Grid.Solid[c])return false;
+                            }
+                        }
+                        width=w;
+                    }
+                    y+=h;
+                }
+                return y>0;
+            }
+            internal int Choose379(int world,int chosen,bool immediate){
+                if(immediate && !TradeReady)return -1;
+                int best=-1;
+                foreach(var p in remotePadStates){
+                    if(Grid.WorldIdx[p.Key]!=world || chosen>=0 && chosen!=p.Key || immediate && p.Value!=PadState.Free)continue;
+                    if(best<0 || p.Key<best)best=p.Key;
+                }
+                return best;
+            }
+            internal void ChangeChoice379(Clustercraft ship,int chosen){
+                if(ship!=null && orbit379.ContainsKey(ship))orbit379[ship]=chosen;
+            }
+            internal void Wait379(Clustercraft ship,int world,int chosen){
+                if(!PeerDestination(world) || ship==null || landingPads.ContainsKey(ship.gameObject))return;
+                orbit379[ship]=chosen;
+                retry379=0;
+            }
+            private void RetryOrbit379(){
+                if(!fourLane || orbit379.Count==0 || !TradeReady || Time.realtimeSinceStartup<retry379)return;
+                retry379=Time.realtimeSinceStartup+1;
+                foreach(var entry in orbit379.ToArray()){
+                    var ship=entry.Key;
+                    if(ship==null || ship.Status!=Clustercraft.CraftStatus.InFlight ||
+                        ship.ModuleInterface.GetClusterDestinationSelector().GetDestination()!=ship.Location){
+                        orbit379.Remove(ship);continue;
+                    }
+                    int world=ClusterUtil.GetAsteroidWorldIdAtLocation(ship.Location);
+                    if(world<0 || !PeerDestination(world) || (entry.Value>=0 && Grid.WorldIdx[entry.Value]!=world)){
+                        orbit379.Remove(ship);continue;
+                    }
+                    if(four.Locked(ship))continue;
+                    int cell=Choose379(world,entry.Value,true);
+                    if(cell<0)continue;
+                    QueueCell379(ship,cell);
+                    if(landingPads.ContainsKey(ship.gameObject))return;
+                }
+            }
             private enum PadState { Free, Occupied, Disabled }
             private readonly Dictionary<int,PadState> remotePadStates=new Dictionary<int,PadState>();
             private Guid padProbe,padEcho,receivedEcho;
@@ -227,8 +377,12 @@ namespace GalaxyCoop.Native
                 foreach(var pad in Components.LaunchPads){
                     if(pad==null || !LocalPlanet(pad.GetMyWorldId()) || (fourLane && !Published(replica,replica.FourSeat).Contains(pad.GetMyWorldId())))continue;
                     int cell=Grid.PosToCell(pad);
-                    if(Grid.IsValidCell(cell) && Grid.WorldIdx[cell]==pad.GetMyWorldId())
-                        list.Add(checked(cell*4+(int)StateOf(pad)));
+                    if(Grid.IsValidCell(cell) && Grid.WorldIdx[cell]==pad.GetMyWorldId()){
+                            var state=StateOf(pad);
+                            if(state==PadState.Free && padEcho!=Guid.Empty && padEcho==shapeKey379 &&
+                                ownerWorld379==pad.GetMyWorldId() && !Fits379(pad,incoming379))state=PadState.Disabled;
+                            list.Add(checked(cell*4+(int)state));
+                        }
                 }
                 packet.Pads=list.ToArray();
             }
@@ -251,7 +405,7 @@ namespace GalaxyCoop.Native
             internal string PadProblem(int cell)
             {
                 PadState state;
-                if(fault!=null || Time.realtimeSinceStartup-padSample>5 || !remotePadStates.TryGetValue(cell,out state))
+                if(fault!=null || (!fourLane && Time.realtimeSinceStartup-padSample>5) || !remotePadStates.TryGetValue(cell,out state))
                     return "尚未确认好友平台，请检查连接或刷新订阅";
                 return state==PadState.Occupied?"好友平台已有火箭":state==PadState.Disabled?"好友平台未启用":null;
             }
@@ -261,10 +415,37 @@ namespace GalaxyCoop.Native
             {
                 int cell;
                 if(!landingPads.TryGetValue(pod,out cell))return true;
-                if(padProbe==Guid.Empty){padProbe=Guid.NewGuid();return false;}
+                if(padProbe==Guid.Empty){
+                    if(fourLane){
+                        outgoing379=Shape379(pod.GetComponent<Clustercraft>());queryWorld379=Grid.WorldIdx[cell];
+                    }
+                    padProbe=Guid.NewGuid();return false;
+                }
                 if(receivedEcho!=padProbe)return false;
                 padProbe=Guid.Empty;
                 var ship=pod.GetComponent<Clustercraft>();
+                if(fourLane){
+                    int world=Grid.WorldIdx[cell],requested;
+                    bool automatic=orbit379.TryGetValue(ship,out requested);
+                    if(!automatic)requested=cell;
+                    int slot=Choose379(world,requested,true);
+                    var tag=ship.GetComponent<FlightIdentity>();
+                    if(slot>=0 && ship.Status==Clustercraft.CraftStatus.InFlight && PeerDestination(world) &&
+                        (!automatic || (ClusterUtil.GetAsteroidWorldIdAtLocation(ship.Location)==world && ship.ModuleInterface.GetClusterDestinationSelector().GetDestination()==ship.Location)) && !four.Locked(ship) &&
+                        outgoing379!=null && outgoing379.SequenceEqual(Shape379(ship))){
+                        tag.LandingCell=landingPads[pod]=slot;
+                        orbit379.Remove(ship);
+                        return true;
+                    }
+                    landingPads.Remove(pod);departures.Dequeue();tag.LandingCell=-1;tag.Handoff=null;
+                    if(automatic)orbit379[ship]=requested;
+                    retry379=Time.realtimeSinceStartup+2;
+                    if(Time.realtimeSinceStartup>=notice379){
+                        notice379=Time.realtimeSinceStartup+20;
+                        Show(LocaleGT.T("火箭等待降落，请检查平台占用、启用状态与上方净空"));
+                    }
+                    return false;
+                }
                 var pad=PadAt(cell);
                 string reason=PadProblem(cell);
                 if(reason==null && pad!=null && ship.Status==Clustercraft.CraftStatus.InFlight &&
@@ -285,17 +466,39 @@ namespace GalaxyCoop.Native
             }
             // A committed manifest is immutable. Wait for the exact slot instead of
             // rejecting the whole pair or silently landing on a different platform.
+            private byte[] checked379;
+            private int[] arrival379;
+            private int[] Manifest379(byte[] cabin){
+                if(checked379!=null && checked379==IncomingCabin)return arrival379;
+                using(var r=new CrewReader(cabin)){
+                    r.SkipBytes(16);r.ReadString();int n=r.ReadInt32();
+                    if(n<0){n=checked(-n);r.SkipBytes(16);}
+                    if(n<1 || n>32)throw new InvalidDataException("火箭结构错误");
+                    var dims=new int[2*n];
+                    for(int i=0;i<n;i++){
+                        var def=DefFor(r.ReadString());
+                        if(def==null)throw new InvalidDataException("火箭模块或平台空间异常");
+                        dims[2*i]=def.WidthInCells;dims[2*i+1]=def.HeightInCells;
+                        int count=r.ReadInt32();
+                        if(count<1 || count>16)throw new InvalidDataException("模块材料数错误");
+                        for(int j=0;j<count;j++)r.ReadString();
+                        r.ReadSingle();ReadDetail<Equipment>(r);ReadDetail<CabinSettings>(r);
+                    }
+                    checked379=IncomingCabin;
+                    return arrival379=dims;
+                }
+            }
             private bool CanReceiveRocket(byte[] cabin)
             {
                 var route=ReadRoute(cabin,true);
                 ValidateTransfer(cabin,route.From,route.To);
                 int cell=BitConverter.ToInt32(cabin,12);
                 var pad=PadAt(cell);
-                if(pad!=null && StateOf(pad)==PadState.Free){
-                    heldPad=-1;
+                if(pad!=null && StateOf(pad)==PadState.Free && (!fourLane || Fits379(pad,Manifest379(cabin)))){
+                    checked379=null;arrival379=null;heldPad=-1;
                     return true;
                 }
-                if(heldPad!=cell)Show("火箭等待降落，请清空、启用或原址重建 W"+route.To+" 平台 ("+Grid.CellToXY(cell).x+", "+Grid.CellToXY(cell).y+")");
+                if(heldPad!=cell)Show(LocaleGT.T("火箭等待降落，请检查平台占用、启用状态与上方净空")+" W"+route.To+" 平台 ("+Grid.CellToXY(cell).x+", "+Grid.CellToXY(cell).y+")");
                 heldPad=cell;checkPadAfter=Time.realtimeSinceStartup+0.5f;
                 return false;
             }
@@ -314,12 +517,22 @@ namespace GalaxyCoop.Native
             }
             internal bool RouteLanding(Clustercraft ship,LaunchPad pad)
             {
+                if(fourLane && pad!=null && PeerDestination(pad.GetMyWorldId())){
+                    if(TradeReady && StateOfRemote379(Grid.PosToCell(pad)))QueueCell379(ship,Grid.PosToCell(pad));
+                    return false;
+                }
                 string reason;
                 if(ship.CanLandAtPad(pad,out reason)!=Clustercraft.PadLandingStatus.CanLandImmediately)return false;
                 int target=pad.GetMyWorldId();
                 var tag=ship.GetComponent<FlightIdentity>();
                 if(tag==null || tag.Retiring || tag.LandingCell>=0 || MiningLock(ship))return false;
                 if(LocalPlanet(target))return true;
+                return QueueCell379(ship,Grid.PosToCell(pad));
+            }
+            private bool QueueCell379(Clustercraft ship,int cell){
+                int target=Grid.WorldIdx[cell];
+                var tag=ship.GetComponent<FlightIdentity>();
+                if(tag==null || tag.Retiring || tag.LandingCell>=0 || MiningLock(ship))return false;
                 Guid flight;
                 if(tag.Owner!=tag.Launcher || !LocalPlanet(tag.Source) || tag.Launcher!=binding.Local.ToString() || !Guid.TryParse(tag.Flight,out flight) || flight==Guid.Empty ||
                     !freightReady || fault!=null || Time.realtimeSinceStartup-lastContact>15f){
@@ -329,7 +542,7 @@ namespace GalaxyCoop.Native
                 if(landingPads.ContainsKey(ship.gameObject))return false;
                 // Each accepted landing is a new transaction. Retries use this persisted id.
                 tag.Handoff=Guid.NewGuid().ToString();
-                tag.LandingCell=Grid.PosToCell(pad);
+                tag.LandingCell=cell;
                 landingPads.Add(ship.gameObject,tag.LandingCell);
                 AtBoundary(ship.gameObject);
                 return false;

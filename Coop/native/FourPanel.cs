@@ -36,7 +36,40 @@ namespace GalaxyCoop.Native
                 NativeMod.RecheckLocal();
         }
         private Vector2 rosterScroll;
+        private void Member374(int seat,int pos,float top,bool mine,bool online,string route,int ms,bool codes){
+            float x=16+(pos%2)*257,y=top+(pos/2)*37;
+            var tint=SeatColor(seat);
+            Block(new Rect(x,y,253,34),mine?plum:tile);
+            Block(new Rect(x,y,3,34),tint);
+            string name=NativeMod.Player(seat,12);
+            Text(new Rect(x+8,y,105,34),name,tint,14,TextAnchor.MiddleLeft,true,false);
+            if(Event.current.type==EventType.Repaint && new Rect(x,y,112,34).Contains(Event.current.mousePosition))
+                fullText=NativeMod.Player(seat,32)+"  ·  "+LocaleGT.T(route);
+            bool copy=codes && !mine && seat>0;
+            string state=mine?(seat==0?"房主（我）":"（我）"):!online?"离线":seat==0?"房主":route;
+            Text(new Rect(x+115,y,70,34),state,online?light:muted,12,TextAnchor.MiddleCenter);
+            if(!mine && online)Text(new Rect(x+185,y,63,34),ms>0?ms+" ms":"—",ms>300?rose:ms>140?amber:mint,12,TextAnchor.MiddleRight);
+            if(copy){
+                string key="复制席位码"+(seat-1);
+                var box=new Rect(x+4,y,249,34);
+                if(box.Contains(Event.current.mousePosition) || CopyText(key)!=key){
+                    Block(new Rect(x+114,y,139,34),well);
+                    Text(new Rect(x+115,y,134,34),CopyText(key)==key?"复制席位码":"已复制",light,13,TextAnchor.MiddleCenter);
+                }
+                if(GUI.Button(box,GUIContent.none,GUIStyle.none))CopyValue(NativeMod.FourCodes[seat-1],key);
+            }
+        }
         private void RoomRoster(SubscribedPlanet m,string way,float top,bool codes){
+            if(m.FourHomes.Length>4){
+                int total=m.FourHomes.Length;
+                rosterScroll=GUI.BeginScrollView(new Rect(0,top,544,148),rosterScroll,new Rect(0,top,526,37*((total+1)/2)));
+                for(int i=0;i<total;i++){
+                    if(i/2*37+37<rosterScroll.y || i/2*37>rosterScroll.y+148)continue;
+                    bool mine=i==m.FourSeat,online=mine || NativeMod.FourOnline(i);
+                    Member374(i,i,top,mine,online,i==0?way:NativeMod.RouteName(i),online?NativeMod.SeatDelay(i):0,codes);
+                }
+                GUI.EndScrollView();return;
+            }
             rosterScroll=GUI.BeginScrollView(new Rect(0,top,544,148),rosterScroll,new Rect(0,top,526,37*m.FourHomes.Length));
             for(int i=0;i<m.FourHomes.Length;i++){
                 bool mine=i==m.FourSeat,online=mine || NativeMod.FourOnline(i);
@@ -52,6 +85,8 @@ namespace GalaxyCoop.Native
                         CopyValue(NativeMod.FourCodes[i-1],key);
                 }else{
                     string route=mine?NativeMod.SeatCycle(i):!online?"离线":i==0?way+"   ·   "+LocaleGT.T("已连接"):NativeMod.RouteName(i);
+                    int delay=online && !mine?NativeMod.SeatDelay(i):0;
+                    if(delay>0)route=LocaleGT.T(route)+"   "+delay+" ms";
                     Text(new Rect(294,y,221,35),route,!online?muted:route=="房主中转"?amber:mint,14,TextAnchor.MiddleRight);
                 }
             }
@@ -231,7 +266,7 @@ namespace GalaxyCoop.Native
                             Text(new Rect(24,300,490,66),"稍后处理将在双方在线时于 15 秒后自动核对，不会自动覆盖。",muted,14);
                         }else if(host && NativeMod.FourCodes!=null){
                             RoomRoster(m,way,140,true);AddressLine(296);
-                            Text(new Rect(23,339,494,36),"请把对应的席位码单独发给每位好友。",muted,14);
+                            Text(new Rect(23,339,494,36),m.FourHomes.Length>4?"点击好友行复制席位码，请单独发送。":"请把对应的席位码单独发给每位好友。",muted,14);
                         }else if(host && steamFour){
                             NumberHost(149);
                             if(showFriends)FourFriends();else RoomRoster(m,way,198,false);

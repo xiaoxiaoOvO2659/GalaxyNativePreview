@@ -5,7 +5,13 @@ namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     private sealed partial class FourSession {
         private readonly int[] pressure=new int[OpeningProtocol.SeatCapacity],stable=new int[OpeningProtocol.SeatCapacity];
+        private readonly int[] recentMs=new int[OpeningProtocol.SeatCapacity];
+        private readonly long[] measuredAt=new long[OpeningProtocol.SeatCapacity];
+        internal int RecentDelay(int peer){
+            return System.Diagnostics.Stopwatch.GetTimestamp()-measuredAt[peer]<15L*System.Diagnostics.Stopwatch.Frequency?recentMs[peer]:0;
+        }
         private void ObserveDelay(int peer,int ms){
+            recentMs[peer]=ms;measuredAt[peer]=System.Diagnostics.Stopwatch.GetTimestamp();
             int level=ms>=950?2:ms>=350?1:0;
             if(level>=pressure[peer]){pressure[peer]=level;stable[peer]=0;}
             else if(++stable[peer]>=5){pressure[peer]--;stable[peer]=0;}

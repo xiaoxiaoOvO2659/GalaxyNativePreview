@@ -11,7 +11,14 @@ namespace GalaxyCoop.Native {
         pink=new Color32(245,185,214,255), slate=new Color32(76,82,104,255);
     private static readonly Color32[] playerTints={
         new Color32(139,226,211,255),new Color32(248,177,207,255),
-        new Color32(142,207,255,255),new Color32(255,210,129,255)};
+        new Color32(142,207,255,255),new Color32(255,210,129,255),
+        new Color32(200,177,255,255),new Color32(173,231,130,255),
+        new Color32(255,157,138,255),new Color32(145,239,255,255)};
+    internal static Color32 SeatColor(int i){
+        if(i<0)return new Color32(189,196,210,255);
+        if(i<playerTints.Length)return playerTints[i];
+        return Color.HSVToRGB((i*.618034f)%1,.34f+(i%3)*.09f,.99f);
+    }
     private float copyUntil;
     private string copyLabel;
     private void CopyValue(string value,string name){
@@ -44,8 +51,23 @@ namespace GalaxyCoop.Native {
     }
     internal void SeatTag(int i,float x,float y,float width=122){
         Block(new Rect(x,y,width,27),well);
-        Block(new Rect(x,y,3,27),playerTints[i%playerTints.Length]);
-        Text(new Rect(x+4,y,width-6,27),NativeMod.Player(i,8),playerTints[i%playerTints.Length],14,TextAnchor.MiddleCenter,true);
+        Block(new Rect(x,y,3,27),SeatColor(i));
+        Text(new Rect(x+4,y,width-6,27),NativeMod.Player(i,8),SeatColor(i),14,TextAnchor.MiddleCenter,true);
+    }
+    internal int Receiver374(int count,int chosen,ref Vector2 scroll){
+        Text(new Rect(18,146,86,34),"接收人",light,14);
+        if(count<OpeningProtocol.SeatCapacity && KeyButton(new Rect(16,182,86,32),"+ 新玩家",true,chosen==count))chosen=count;
+        scroll=GUI.BeginScrollView(new Rect(106,146,420,72),scroll,new Rect(0,0,400,36*((count+3)/4)));
+        for(int i=0;i<count;i++){
+            float x=i%4*100,y=i/4*36;
+            if(y+36<scroll.y || y>scroll.y+72)continue;
+            var box=new Rect(x,y,97,32);
+            if(KeyButton(box,NativeMod.Player(i,7),true,chosen==i))chosen=i;
+            Block(new Rect(x,y,3,32),SeatColor(i));
+            if(Event.current.type==EventType.Repaint && box.Contains(Event.current.mousePosition))fullText=NativeMod.Player(i,32);
+        }
+        GUI.EndScrollView();
+        return chosen;
     }
     private sealed class PlanetArt {
         internal Sprite Icon;

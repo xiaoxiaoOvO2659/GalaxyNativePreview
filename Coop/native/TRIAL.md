@@ -1,4 +1,59 @@
-# Galaxy Together · 0.3.73
+# Galaxy Together · 0.3.79
+
+## V0.3.79 跨玩家火箭降落 / Landing on a teammate’s planet
+
+- 选择任意平台时，即使关闭建筑订阅也可以使用对方发布的平台。指定平台时沿用原版选台界面，保留目标位置。
+- 接收方使用实际平台、火箭模块宽高和当地地形复核占用、启用状态及净空。发货前等待对应的确认，接收前再次检查。暂时受阻时等待重试，已离站的火箭仍使用原交割记录和目标位置。
+- 建议双方更新，旧版无法执行新增的净空检查。个人星球、普通存档和订阅档位不变。
+- First Available can use the owner's platform reports even when building previews are off. Explicit choices use the original selector and keep their target cell.
+- The owner checks occupancy, operational status and flight clearance using local terrain and module dimensions. Departures wait for a matching response. Arrivals recheck the committed site without changing the transfer ID. Temporary obstructions can clear without resending the rocket.
+- Update both clients for the new clearance checks. Local landings, ordinary saves and subscription preferences are unchanged.
+
+## V0.3.78 交割存档 / Transfer saves
+
+- 多人交割的内部存档在游戏线程生成快照，后台压缩并写入主体数据。写入、校验和记录提交完成后才确认交割。手动保存、自动保存和订阅设置不变。
+- 游戏未开启压缩或发现其他补丁也修改压缩方法时，沿用同步保存。大殖民地生成快照时仍可能短暂停顿。
+- Multiplayer transfers now compress and write the serialized save body in the background. Receipts still wait for durable storage, hashing and journal commit. Manual saves, autosaves and subscription settings are unchanged.
+- Uncompressed saves and patched compression methods retain the synchronous path. Taking the initial snapshot can still cause a pause in large colonies.
+
+## V0.3.77 订阅时补货 / Subscription-triggered deliveries
+
+- 接收端每次订阅配对发送器所在星球，都会同时请求发送器已有的气、液、固库存。自动订阅和立即刷新都生效，无需发送端同时观看。仅配对星球的实际经营者可以触发补货。
+- 物资仍按原交割规则确认，进接收端本地仓后由原版输出口供料。重复刷新不会重复发货。接收端已满、暂停交割或断线时等待恢复。原定时与满仓发送保留。
+- 清理接收仓中原版输出口留下的零质量气液空包，避免长期使用后占满堆数。
+
+- Each automatic or manual refresh of the paired source planet requests its staged gas, liquid and solids for the receiving player. The sender does not need to view the destination.
+- Deliveries use existing checkpoints and receipts. Native outlets draw from local receiver storage. Repeated refreshes do not duplicate cargo. Full buffers or unavailable connections defer deliveries. Timed and high-water dispatch remain active.
+- Empty gas and liquid chunks left by native dispensers are retired from receiver storage so they do not exhaust the stack budget.
+
+## V0.3.76 交割存档性能 / Transfer checkpoints
+
+- 多人交割内部档跳过殖民地预览图和存档末尾的强制内存回收。保留原版序列化与压缩。原版手动、自动存档不变。
+- 先写临时文件，刷新到磁盘后在同目录改名。交割凭据与确认流程不变。若进程意外退出，未写完的 .partial 文件不能当作存档使用。
+- 传送器积压时适度增加当前订阅每帧的处理时间，缩短等待。仍不会在星球只应用了一部分时存档。大存档和首次完整订阅仍可能造成停顿。
+
+- Multiplayer transfer checkpoints omit the preview image and the forced garbage collection at the end of a save. Native serialization and compression are retained. Manual saves and autosaves are unchanged.
+- The checkpoint is flushed to disk before it is renamed in the same directory. Existing receipt and acknowledgement rules still apply. Do not load a leftover .partial file after a crash.
+- A backed-up teleporter gives the current preview a larger per-frame processing budget. Saving still waits for the whole preview to finish. Large saves and initial previews may still cause stalls.
+
+## V0.3.75 物质传送器 / Material teleporters
+
+- 双方更新后，跨玩家传送器在原版库存暂存气体、液体、固体，合并为一笔交割。发送端各可暂存 60、600、200 千克，接收端容量为两倍。已入库的上一批可以继续排出。对方离线、下游满仓时仍会停送。
+- 跟随发送方对目标星球的订阅刷新。低流量按秒设置等待 6–30 秒，手动或按周期订阅最长等 30 秒，接近满仓时提前发送。等待时间按现实秒计算，不含暂停、断线和交割核对。订阅关闭不影响运输。双方各自保存后才确认。
+- 与旧版本联机时使用原容量。若已有超出旧版容量的暂存货物，请双方更新后继续。两星由同一玩家经营时使用原版运输。
+
+- When both players update, cross-player transmitters buffer gas, liquid and solids in native storage and ship them together. Sender limits are 60, 600 and 200 kg respectively. Receivers hold two batches so the previous delivery can keep draining. Offline peers and full outputs still apply backpressure.
+- Batches follow subscription refreshes for the destination. Low-volume traffic uses a 6–30 second timer, or up to 30 seconds for manual and cycle settings. Nearly full buffers dispatch early. Pauses, outages and pending receipts may delay delivery. Transport works even with previews disabled. Each side still saves before acknowledging.
+- Older peers use the original capacity. Update both clients to resume oversized buffered shipments. Locally owned pairs retain native transport.
+
+## V0.3.74 多人界面 / Multiplayer UI
+
+- 五人起房间名单分两列显示，八人同屏。昵称、连接状态和延迟分栏显示。没有近期样本时显示横线。TCP 房主点击好友行复制席位码。
+- 改派时，八位接收人分两行显示，悬停查看昵称。右侧星球列表默认展开自己，点击其他玩家展开。聊天、名单和星球列表统一玩家颜色。
+- 五人以上启用传送器时，选星和选人面板可切换进度和配对视图。所有配对沿用原有规则。五人及以上仍为实验性支持。
+- In groups of five or more, the two-column roster fits eight players. Names, routes and latency have separate columns. A dash means no recent sample. TCP hosts can click a teammate to copy their seat code.
+- Eight recipients fit in two rows. Hover for a name. Your world group opens by default. Click another player to expand their group. Chat, roster and world headings use consistent player colors.
+- With teleporters enabled in groups of five or more, switch between readiness and pairings during setup. Pairing rules are unchanged. Groups of five or more remain experimental.
 
 ## V0.3.73 多人开局 / Larger groups
 

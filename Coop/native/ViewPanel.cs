@@ -42,8 +42,8 @@ namespace GalaxyCoop.Native {
         for(int i=0;i<m.FourHomes.Length;i++){
             float x=16+i*step;
             Block(new Rect(x,95,step-4,38),well);
-            Block(new Rect(x,95,3,38),playerTints[i%playerTints.Length]);
-            Text(new Rect(x+4,95,step-10,19),NativeMod.Player(i,9),playerTints[i%playerTints.Length],14,TextAnchor.MiddleCenter,true);
+            Block(new Rect(x,95,3,38),SeatColor(i));
+            Text(new Rect(x+4,95,step-10,19),NativeMod.Player(i,9),SeatColor(i),14,TextAnchor.MiddleCenter,true);
             Text(new Rect(x+4,113,step-10,19),NativeMod.SeatCycle(i),light,13,TextAnchor.MiddleCenter);
         }
         if(m.FourHomes.Length>4)GUI.EndScrollView();

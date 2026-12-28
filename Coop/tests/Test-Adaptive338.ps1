@@ -19,6 +19,7 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 public class Probe338 {
+    static class OpeningProtocol {public const int SeatCapacity=byte.MaxValue;}
     const int me=0,Size=4,Mark=1;
     static int SeatOf(int m,int id){return id;}
     bool LobbyRoute(int peer){return peer==3;}
@@ -33,7 +34,9 @@ public class Probe338 {
     $network
     public void Run(){
         ObserveDelay(1,1200);ObserveDelay(2,1200);
-        var rule=Views.r;rule.Mask=127;rule.Gap[6]=-1;
+        ObserveDelay(7,148);if(RecentDelay(7)!=148 || RecentDelay(6)!=0)throw new Exception("seat RTT");
+        measuredAt[7]-=16L*System.Diagnostics.Stopwatch.Frequency;if(RecentDelay(7)!=0)throw new Exception("stale RTT");
+        var rule=Views.r;rule.Hz=8;rule.Mask=127;rule.Gap[6]=-1;
         if(Due(1,false,true)!=63 || Due(2,false,true)!=63)throw new Exception("manual layer");
         if(Timer(1).Due[0]!=30 || Timer(1).Due[2]!=60 || Timer(2).Due[0]!=240)throw new Exception("foreground/background");
         Timer(2).Manual=true;

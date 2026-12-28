@@ -584,7 +584,7 @@ namespace GalaxyCoop.Native
             return line.Mine?LocaleGT.T("我"):line.PlayerIndex>=0?NativeMod.Player(line.PlayerIndex,max):line.Seat??(room.Host?"好友":"房主");
         }
         private Color SpeakerColor(RoomChat.Line line){
-            return line.Mine?mint:line.PlayerIndex>=0?playerTints[line.PlayerIndex%playerTints.Length]:amber;
+            return line.Mine?(NativeMod.FourMarker==null?mint:SeatColor(NativeMod.FourMarker.FourSeat)):line.PlayerIndex>=0?SeatColor(line.PlayerIndex):amber;
         }
         private void Dash(RoomChat room,float w,float h){
             if(!quickChat)noticeHistory=false;
@@ -640,11 +640,7 @@ namespace GalaxyCoop.Native
             toast=default(Rect);
             if(quickChat && room!=null){
                 transcript=new Rect(Mathf.Clamp(launcher.x,6,w-548),Mathf.Clamp(launcher.y-400,6,h-407),542,395);
-                Block(transcript,new Color32(32,34,46,246));
-                var save=pane;
-                pane=new Rect(transcript.x,transcript.y-96,542,491);
-                GUI.BeginGroup(pane);
-                try{DrawChat(room);}finally{GUI.EndGroup();pane=save;}
+                Transcript374(room,transcript);
                 return;
             }
             if(!expanded && colony)RecentChat(room);
@@ -884,6 +880,13 @@ namespace GalaxyCoop.Native
             }finally{GUI.EndScrollView();}
             Text(new Rect(24,447,488,34),"仅保留本次联机最近 100 条通知",muted,13);
         }
+        private void Transcript374(RoomChat room,Rect bounds){
+            Block(bounds,new Color32(32,34,46,246));
+            var save=pane;
+            pane=new Rect(bounds.x,bounds.y-96,542,491);
+            GUI.BeginGroup(pane);
+            try{DrawChat(room);}finally{GUI.EndGroup();pane=save;}
+        }
         private void DrawChat(RoomChat room){
             Band(100,noticeHistory?"通知历史":room.Broadcast!=null?"房间聊天":"双人聊天","");
             if(Hit(new Rect(394,102,126,28),noticeHistory?"返回聊天":"通知历史",noticeHistory?plum:tile,light,14)){
@@ -916,7 +919,7 @@ namespace GalaxyCoop.Native
                 float x=line.Mine?28:8,hh=heights[i];
                 if(y+hh>=room.Scroll.y && y<=room.Scroll.y+view){
                     Block(new Rect(x,y,456,hh),line.Mine?new Color32(82,54,76,255):ink);
-                    Text(new Rect(x+11,y+3,424,22),Speaker(room,line,14)+"      "+line.Time,line.Mine?(Color)pink:SpeakerColor(line),14,TextAnchor.MiddleLeft,false,false);
+                    Text(new Rect(x+11,y+3,424,22),Speaker(room,line,14)+"      "+line.Time,SpeakerColor(line),14,TextAnchor.MiddleLeft,false,false);
                     if(line.Mine)Text(new Rect(x+342,y+3,103,22),line.Id<=room.Ack?(room.Broadcast==null?"已送达":"已发送"):"发送中",muted,12,TextAnchor.MiddleRight);
                     var area=new Rect(x+11,y+24,434,hh-26);
                     if(line.Text.StartsWith(PinPrefix,StringComparison.Ordinal) && Game.Instance!=null){

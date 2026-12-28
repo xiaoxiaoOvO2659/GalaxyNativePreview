@@ -226,13 +226,17 @@ namespace GalaxyCoop.Native {
                 ui.Caption(new Rect(21,124,493,118),Player(change.From,8)+" → "+Player(change.To,8)+"    "+(change.World>=0?"W"+change.World:"在轨太空舱")+
                     "\n"+new[]{"","正在核对参与者存档","离站存档与发送","正在恢复人员和库存","确认参与者归属","完成"}[change.Phase]+"\n请保持暂停，等待参与者完成。",0,16);return;
             }
-            ui.Caption(new Rect(22,99,496,69),assignInfo??"星球和火箭改派只需房主及交接双方在线并暂停。先选接收人，再选星球或火箭。人员和物资一同移交。",0,14);
+            ui.Caption(new Rect(22,99,496,Size>4?46:69),assignInfo??"星球和火箭改派只需房主及交接双方在线并暂停。先选接收人，再选星球或火箭。人员和物资一同移交。",0,14);
             if(me!=0 || !FourActive){ui.Caption(new Rect(21,204,495,60),"由房主发起改派，完成后自动刷新订阅。",0,15);return;}
+            if(Size>4){
+                int next=ui.Receiver374(Size,chosen,ref receiverScroll);
+                if(next!=chosen){chosen=next;confirmKey=null;assignInfo=chosen==Size?"仅可分配房主有复制人的附属星球。完成后请全员读入增员档，并将新席位文件发给好友。":null;}
+            }else{
             ui.Caption(new Rect(22,178,95,33),"接收人",0,15);
             receiverScroll=GUI.BeginScrollView(new Rect(121,176,399,49),receiverScroll,new Rect(121,178,99*(Size+1),32));
             for(int i=0;i<Size;i++)if(ui.KeyButton(new Rect(121+i*99,178,96,33),Player(i,6),true,chosen==i)){chosen=i;confirmKey=null;}
             if(Size<OpeningProtocol.SeatCapacity && ui.KeyButton(new Rect(121+Size*99,178,96,33),"+ 新玩家",true,chosen==Size)){chosen=Size;confirmKey=null;assignInfo="仅可分配房主有复制人的附属星球。完成后请全员读入增员档，并将新席位文件发给好友。";}
-            GUI.EndScrollView();
+            GUI.EndScrollView();}
             var all=new Dictionary<Guid,string>[Size];int count=0;
             for(int i=0;i<Size;i++){
                 all[i]=new Dictionary<Guid,string>();

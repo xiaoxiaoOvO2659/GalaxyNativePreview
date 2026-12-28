@@ -39,7 +39,7 @@ namespace GalaxyCoop.Native
         }
         private static void ResetPicker()
         {
-            warpOne=0;warpTwo=1;extra = error = checkedLayout = checkedOptions = null;Array.Clear(picks,0,picks.Length);
+            pairs374=false;pairScroll374=progressScroll=Vector2.zero;warpOne=0;warpTwo=1;extra = error = checkedLayout = checkedOptions = null;Array.Clear(picks,0,picks.Length);
             displayedRevision = 0;
             low = 3; high = 6;
             solo = expanded = false;
@@ -250,7 +250,7 @@ namespace GalaxyCoop.Native
             var font=new GUIStyle(GUI.skin.label){alignment=TextAnchor.MiddleLeft,fontSize=14,
                 fontStyle=FontStyle.Bold,richText=false,clipping=TextClipping.Clip,wordWrap=false};
             font.normal.textColor=Color.white;
-            string caption=open?(show && rows.Length>=5?LocaleGT.T("5 人及以上为实验性功能"):LocaleGT.T(title)):LocaleGT.T("联机")+(show?"  "+rows.Count(ReadyRow)+"/"+rows.Length:"");
+            string caption=open?(show && rows.Length>=5?LocaleGT.T("多人 · 实验性"):LocaleGT.T(title)):LocaleGT.T("联机")+(show?"  "+rows.Count(ReadyRow)+"/"+rows.Length:"");
             GUI.Label(new Rect(area.x+6,area.y,area.width-44,34),new GUIContent(caption,LocaleGT.T("拖动调整位置")),font);
             if(GUI.Button(new Rect(area.xMax-33,area.y+3,29,28),open?"−":"+"))setupExpanded=!open;
             if(!open)return default(Rect);

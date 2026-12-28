@@ -8,6 +8,7 @@ using UnityEngine;
 
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
+    internal static int SeatDelay(int i){return four==null?0:four.RecentDelay(i);}
     internal static string RouteName(int i){return four==null?"离线":four.RouteLabel(i);}
 
     private sealed partial class FourSession {

@@ -33,6 +33,94 @@ namespace GalaxyCoop.Native
         // packets, new departures or receipts are allowed during this drain.
         private static PairRoom committing;
         private static bool internalSave;
+        [ThreadStatic] private static string writingJournal376;
+        // The native save owns the header and serializes into a fresh MemoryStream.
+        // Hold its buffer only until zlib closes. Never pass scene objects to the writer.
+        [ThreadStatic] private static Journal378 capture378;
+        private sealed class Journal378 {
+            internal string Path,Hash;
+            internal byte[] Data;
+            internal int Count;
+            internal long Offset;
+            internal Exception Failure;
+            internal volatile bool Done;
+            internal readonly System.Diagnostics.Stopwatch Time=System.Diagnostics.Stopwatch.StartNew();
+            internal long Foreground;
+            internal static void Body(FileStream file,byte[] data,int count){
+                using(var z=new Ionic.Zlib.ZlibStream(file,Ionic.Zlib.CompressionMode.Compress,Ionic.Zlib.CompressionLevel.BestSpeed,true)){
+                    z.Write(data,0,count);z.Flush();
+                }
+            }
+            internal void Run(object unused){
+                // Yield CPU to rendering and simulation. Restore pool priority on all exits.
+                var thread=System.Threading.Thread.CurrentThread;
+                bool lowered=false;
+                try{
+                    try{
+                        if(thread.Priority==System.Threading.ThreadPriority.Normal){
+                            thread.Priority=System.Threading.ThreadPriority.BelowNormal;
+                            lowered=true;
+                        }
+                    }catch(SystemException){ /* unsupported on some runtimes */ }
+                    using(var file=new FileStream(Path+".partial",FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
+                        if(file.Length!=Offset)throw new IOException("Journal header changed");
+                        file.Position=Offset;
+                        Body(file,Data,Count);
+                        if(file.Length<1024 || file.Length<=Offset)throw new IOException("Incomplete journal");
+                        file.Flush(true);
+                    }
+                    Hash=Digest(Path+".partial");
+                }catch(Exception ex){Failure=ex;}
+                finally{
+                    Data=null;
+                    if(lowered)try{thread.Priority=System.Threading.ThreadPriority.Normal;}catch(SystemException){}
+                    Done=true;
+                }
+            }
+        }
+        [HarmonyPatch]
+        private static class CaptureCompression378 {
+            static System.Reflection.MethodBase TargetMethod(){
+                return AccessTools.Method(typeof(SaveLoader),"CompressContents",new[]{typeof(BinaryWriter),typeof(byte[]),typeof(int)});
+            }
+            static bool Prepare(){return TargetMethod()!=null;}
+            static bool Prefix(BinaryWriter __0,byte[] __1,int __2,System.Reflection.MethodBase __originalMethod){
+                var job=capture378;
+                if(job==null || writingJournal376==null || job.Data!=null || __2<=0 || __2>__1.Length)return true;
+                var file=__0.BaseStream as FileStream;
+                if(file==null || !string.Equals(file.Name,System.IO.Path.GetFullPath(writingJournal376),StringComparison.OrdinalIgnoreCase))return true;
+                var patches=Harmony.GetPatchInfo(__originalMethod);
+                if(patches==null || patches.Prefixes.Count!=1 || patches.Postfixes.Count+patches.Transpilers.Count+patches.Finalizers.Count!=0)return true;
+                __0.Flush();
+                job.Offset=file.Position;job.Data=__1;job.Count=__2;
+                return false;
+            }
+        }
+        [HarmonyPatch(typeof(SaveLoader),"Save",typeof(string),typeof(bool),typeof(bool))]
+        private static class JournalHousekeeping {
+            private static void Collect(string file){
+                if(writingJournal376==null || file!=writingJournal376)GC.Collect();
+            }
+            private static void Preview(Timelapser timelapser,string file,bool initial){
+                if(writingJournal376==null || file!=writingJournal376)timelapser.SaveColonyPreview(file,initial);
+            }
+            private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions){
+                var collect=AccessTools.Method(typeof(GC),"Collect",Type.EmptyTypes);
+                var preview=AccessTools.Method(typeof(Timelapser),"SaveColonyPreview",new[]{typeof(string),typeof(bool)});
+                foreach(var ins in instructions){
+                    if(ins.Calls(collect)){
+                        var path=new CodeInstruction(System.Reflection.Emit.OpCodes.Ldarg_1);
+                        path.labels.AddRange(ins.labels);ins.labels.Clear();
+                        yield return path;
+                        ins.operand=AccessTools.Method(typeof(JournalHousekeeping),"Collect");
+                    }else if(preview!=null && ins.Calls(preview)){
+                        ins.opcode=System.Reflection.Emit.OpCodes.Call;
+                        ins.operand=AccessTools.Method(typeof(JournalHousekeeping),"Preview");
+                    }
+                    yield return ins;
+                }
+            }
+        }
         private static bool SaveLocked()
         {
             var mark=SkyMarker();
@@ -166,6 +254,8 @@ namespace GalaxyCoop.Native
                 }
             }
 
+            private Journal378 background378;
+            private string journalKind378;
             private string SaveTransfer(string prefix,Guid id)
             {
                 if(four!=null && four.LocalUnsafe370)throw new IOException(LocaleGT.T("本地交割中断，请重读安全档"));
@@ -175,21 +265,43 @@ namespace GalaxyCoop.Native
                     folder=Path.Combine(FreightRoot,"Safe",binding.Local.ToString("N"));
                     Directory.CreateDirectory(folder);
                 }
-                if(fourLane && prefix.StartsWith("Four-P",StringComparison.Ordinal)){
+                bool journal=fourLane && prefix.StartsWith("Four-P",StringComparison.Ordinal);
+                if(journal){
                     folder=Path.Combine(FreightRoot,"Four","Journal",binding.Local.ToString("N"));
                     Directory.CreateDirectory(folder);
                     if(!PlainPath(folder))throw new IOException("交割目录异常，暂停写入");
                 }
                 string before=!fourLane?null:prefix=="Transit"?"发射前":prefix=="BeforeWarp"?"传送前":prefix=="Orbital"?"投放前":null;
                 string path=before!=null || prefix=="Four-Manual"?NewLocalSave():Path.Combine(folder,"Galaxy-"+prefix+"-"+System.DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff")+"-"+Guid.NewGuid().ToString("N").Substring(0,8)+".sav");
+                // A torn file must never be selected by journal/recovery scans.
+                string output=journal?path+".partial":path;
+                if(File.Exists(path) || File.Exists(output))throw new IOException("交割存档保存失败，未确认 "+id);
                 try{
-                    internalSave=true;
-                    if(File.Exists(path) || SaveLoader.Instance.Save(path,false,false)!=path)
-                        throw new IOException("交割存档保存失败，未确认 "+id);
-                }finally{internalSave=false;}
-                using(var file=new FileStream(path,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)){
-                    if(file.Length<1024)throw new IOException("交割存档不完整");
-                    file.Flush(true);
+                    try{
+                        internalSave=true;
+                        if(journal)writingJournal376=output;
+                        if(journal && journalKind378!=null)capture378=new Journal378{Path=path};
+                        if(SaveLoader.Instance.Save(output,false,false)!=output)
+                            throw new IOException("交割存档保存失败，未确认 "+id);
+                    if(capture378!=null && capture378.Data!=null){
+                            persistPoint370=four.SnapshotPoint370(path,journalKind378,peerSeat,id);
+                            var job=capture378;
+                            job.Foreground=job.Time.ElapsedMilliseconds;
+                            if(!System.Threading.ThreadPool.QueueUserWorkItem(job.Run))throw new IOException("Journal worker unavailable");
+                            background378=job;
+                            return path;
+                        }
+                    }finally{capture378=null;writingJournal376=null;internalSave=false;}
+                    using(var file=new FileStream(output,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)){
+                        if(file.Length<1024)throw new IOException("交割存档不完整");
+                        file.Flush(true);
+                    }
+                    if(journal){
+                        File.Move(output,path);
+                        if(KCrashReporter.MOST_RECENT_SAVEFILE==output)KCrashReporter.MOST_RECENT_SAVEFILE=path;
+                    }
+                }finally{
+                    if(journal && background378==null && File.Exists(output))try{File.Delete(output);}catch(IOException){}catch(UnauthorizedAccessException){}
                 }
                 if(before!=null)four.Remember(path,before,true);
                 return path;

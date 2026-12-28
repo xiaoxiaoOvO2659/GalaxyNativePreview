@@ -302,6 +302,7 @@ namespace GalaxyCoop.Native
             private int sentCycle;
             private void WriteCatalogue(BinaryWriter w){
                 w.Write(true);
+                if(fourLane && WriteShape379(w))return;
                 if(fourLane && Time.realtimeSinceStartup>=nextWarpSiteRecord){
                     w.Write((byte)1);w.Write(WarpSiteRecord);w.Write(1);
                     nextWarpSiteRecord=Time.realtimeSinceStartup+5f;return;
@@ -318,6 +319,7 @@ namespace GalaxyCoop.Native
                 int n=r.ReadByte()-1;
                 if(n<0)return;
                 int kind=r.ReadInt32(),number=r.ReadInt32();
+                if(kind==Profile379 && fourLane && n>=3 && n<=34){ReadShape379(r,n,number);return;}
                 if(kind==WarpSiteRecord && n==0 && number==1 && fourLane)peerWarpSites=true;
                 if(kind==CycleRecord && n==0 && number>0 && four!=null && peerSeat>=0 && peerSeat<four.peerCycle.Length)
                     four.peerCycle[peerSeat]=number;
@@ -364,7 +366,7 @@ namespace GalaxyCoop.Native
             {
                 return ParseGoods(bytes,from,to,null);
             }
-            private static StackView[] ParseGoods(byte[] bytes,int from,int to,List<int> errors,int offset=0)
+            private static StackView[] ParseGoods(byte[] bytes,int from,int to,List<int> errors,int offset=0,float unitLimit=200f)
             {
                 using(var r=new BinaryReader(new MemoryStream(bytes))){
                     if(r.ReadInt32()!=from || r.ReadInt32()!=to || from==to)throw new InvalidDataException("货舱星球归属错误");
@@ -413,7 +415,7 @@ namespace GalaxyCoop.Native
                             Debug.LogWarning("[Galaxy Transit] cargo row "+(offset+i+1)+" "+ex.GetBaseException().Message);
                         }
                     }
-                    if(r.BaseStream.Position!=bytes.Length || !(units<=200.01f && (units>0 || (errors!=null && result.All(item=>item==null)))))throw new InvalidDataException("发射载荷超限");
+                    if(r.BaseStream.Position!=bytes.Length || !(units<=unitLimit+.01f && (units>0 || (errors!=null && result.All(item=>item==null)))))throw new InvalidDataException("发射载荷超限");
                     return errors==null?result:result.Where(x=>x!=null).ToArray();
                 }
             }
@@ -580,6 +582,9 @@ namespace GalaxyCoop.Native
             {
                 if(durable==null)return;
                 if(pendingPersist){
+                    // While the worker owns the partial file, do not touch the
+                    // filesystem or poll the underlying save on each frame.
+                    if(background378!=null && !background378.Done)return;
                     // SaveBarrier blocks external saves while committing. Retry only this internal commit.
                     if(Time.realtimeSinceStartup>=retryPersistAt && activeSave==null && committing==this)
                         PersistTransfer(persistId,writing.Received!=durable.Received);
@@ -601,6 +606,7 @@ namespace GalaxyCoop.Native
                     BeginWrite(Ledger.Read(durable.Encode(true)));
                 }
                 if(writing==null && waiting==null){
+                    if(fourLane && departures.Count==0)RetryOrbit379();
                     if(publicLane && (TickSky() || TickMining()))return;
                     if(!fourLane && (DispatchDock() || TickSky() || TickMining()))return;
                     if(freightReady && delivered && departures.Count!=0 && staged==null && Time.realtimeSinceStartup-lastContact<=15f){
@@ -720,18 +726,39 @@ namespace GalaxyCoop.Native
                     }
                 }
                 string kind=skyWrite!=null?"公共事件":mineWrite!=null?"资源结算":savingKnowledge?"知识交接":inbound?"到站":"离站";
-                if(persistPath==null){
+                string completedHash=null;
+                if(background378!=null){
+                    var job=background378;
+                    if(!job.Done)return;
+                    background378=null;
+                    path=job.Path;
+                    try{
+                        if(job.Failure!=null)throw new IOException("Journal write failed",job.Failure);
+                        File.Move(path+".partial",path);
+                    }catch{
+                        try{File.Delete(path+".partial");}catch(IOException){}catch(UnauthorizedAccessException){}
+                        throw;
+                    }
+                    if(KCrashReporter.MOST_RECENT_SAVEFILE==path+".partial")KCrashReporter.MOST_RECENT_SAVEFILE=path;
+                    completedHash=job.Hash;
+                    persistPath=path;
+                    Debug.Log("[Galaxy Journal] mainMs="+job.Foreground+" totalMs="+job.Time.ElapsedMilliseconds+" tx="+id);
+                }else if(persistPath==null){
                     // A parked writer may later resume after a manual save, a different
                     // active file, or a commit on another lane. Bind both sidecars to
                     // these original bytes, never to the state at the time of retry.
                     persistSource370=fourLane && (inbound || writing.Sent!=durable.Sent)?FourSession.ActiveSourceDigest370():"";
-                    path=SaveTransfer(fourLane?"Four-P"+(peerSeat+1):skyWrite!=null?"Sky":mineWrite!=null?"Mining":savingKnowledge?"Knowledge":"Freight",id);
+                    try{
+                        journalKind378=fourLane && writeFailures==0?kind:null;
+                        path=SaveTransfer(fourLane?"Four-P"+(peerSeat+1):skyWrite!=null?"Sky":mineWrite!=null?"Mining":savingKnowledge?"Knowledge":"Freight",id);
+                    }finally{journalKind378=null;}
+                    if(background378!=null)return;
                     persistPoint370=fourLane?four.SnapshotPoint370(path,kind,peerSeat,id):null;
                     persistPath=path;
                 }else path=persistPath;
                 stamp=FlightStamp();
                 string temp=journal+".tmp";
-                fileHash=NativeMod.Digest(path);
+                fileHash=completedHash??NativeMod.Digest(path);
                 if(fourLane){
                     if(persistDigest370!=null && persistDigest370!=fileHash)
                         throw new InvalidDataException("交割备用档写入失败");
