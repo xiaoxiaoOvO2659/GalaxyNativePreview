@@ -569,7 +569,33 @@ namespace GalaxyCoop.Native
                 resumeAux[slot]=Time.realtimeSinceStartup+3;
                 PairRoom.ViewWarning(task,error);
             }
+            private float savePausedAt=-1;
+            private bool warnedSavePause;
+            private void UpdatePresence(){
+                if(Group==null)return;
+                bool connected=false;
+                if(instance!=Guid.Empty)for(int i=0;i<Size;i++)
+                    if(i!=me && Online(i)){connected=true;break;}
+                Group.Online=connected;
+                if(!connected || Game.Instance==null || Game.Instance.CanSave()){
+                    if(connected && warnedSavePause)Group.Notify("游戏已允许保存，交割可继续核对。");
+                    savePausedAt=-1;warnedSavePause=false;return;
+                }
+                float now=Time.realtimeSinceStartup;
+                if(savePausedAt<0)savePausedAt=now;
+                if(!warnedSavePause && now-savePausedAt>=15f){
+                    warnedSavePause=true;
+                    string reason=LocalUnsafe370 ? "本地交割中断，请重读安全档" :
+                        committing!=null || Assigning || finishingScene!=null ? "正在处理交割或改派，暂时无法保存。" :
+                        Mark.ImpactPlaying || Mark.StoryPlaying>0 ? "公共剧情尚未结束，暂时无法保存，交割等待写盘。" :
+                        Applying ? "正在应用只读订阅，暂时无法保存。" :
+                        "游戏暂时不允许保存，交割等待写盘。请检查火箭舱转换或其他模组。";
+                    Debug.LogWarning("[GT] Save blocked for 15s. "+reason);
+                    Group.Notify(LocaleGT.T(reason));
+                }
+            }
             internal void Tick(){
+                UpdatePresence();
                 try{ServiceAssists();}catch(Exception ex){Debug.LogWarning("[GT Assist] "+ex.Message);}
                 if(change==null){
                     if(Time.realtimeSinceStartup>=resumeAux[0])try{SaveLink();}catch(Exception fault){DelayAux(0,"SaveLink",fault);}
@@ -626,8 +652,16 @@ namespace GalaxyCoop.Native
                 if(me!=0 && !peersOnly && Time.realtimeSinceStartup>=resumeAux[10])try{HostedTick();}catch(Exception ex){if(committing!=null)throw;DelayAux(10,"HostedTick",ex);}
                 if(Time.realtimeSinceStartup>=resumeAux[6])try{DigTick();}catch(Exception fault){DelayAux(6,"DigTick",fault);}
                 if(Time.realtimeSinceStartup>=resumeAux[7])try{CompleteViews();}catch(Exception fault){DelayAux(7,"CompleteViews",fault);}
-                if(retiring>=0 || Codec.FourStaged || !Game.Instance.CanSave() || activeSave!=null)return;
-                try{if(TradeTick())return;}catch{if(committing!=null)damaged=true;throw;}
+                if(retiring>=0 || Codec.FourStaged || activeSave!=null)return;
+                // A save blocker alone does not invalidate read-only snapshots. Never
+                // sample a world while its grid is being freed, or advance a trade here.
+                bool canCheckpoint=Game.Instance.CanSave();
+                if(!canCheckpoint){
+                    var cluster=ClusterManager.Instance;
+                    if(cluster==null || !cluster.isSpawned || cluster.PendingRocketInteriorDestructionCount!=0 ||
+                       committing!=null || LocalUnsafe370 || Assigning || finishingScene!=null || !Game.Instance.GameStarted())return;
+                }
+                try{if(canCheckpoint && TradeTick())return;}catch{if(committing!=null)damaged=true;throw;}
                 if(Time.realtimeSinceStartup>=resumeAux[8])try{CaptureView();}catch(Exception fault){DelayAux(8,"CaptureView",fault);}
                 if(decode!=null){
                     if(!decode.IsCompleted)return;

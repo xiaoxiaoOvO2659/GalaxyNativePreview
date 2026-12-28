@@ -1,4 +1,9 @@
-# Galaxy Together · 0.3.79
+# Galaxy Together · 0.3.80
+
+## V0.3.80 联机与存档 / Connectivity and saving
+
+- 队友在线状态独立更新。游戏暂时禁止保存时，稳定世界仍可交换只读订阅。火箭舱清理期间等待世界稳定，交割继续等待安全存档。长时间不能保存时查看通知历史。
+- Presence updates independently. Stable worlds keep exchanging read-only views while saving is blocked. Views wait during rocket interior removal. Transfers still require safe saves. Prolonged blocks appear in notification history.
 
 ## V0.3.79 跨玩家火箭降落 / Landing on a teammate’s planet
 

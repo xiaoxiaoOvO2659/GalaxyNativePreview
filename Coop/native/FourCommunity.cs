@@ -277,7 +277,6 @@ namespace GalaxyCoop.Native {
                 if(SeatOf(Mark,row.Key)==me && !clashes.ContainsKey(row.Key) &&
                    (Mark.PublicStories==null || !Mark.PublicStories.ContainsKey(row.Key) || Mark.PublicStories[row.Key]!=row.Value))
                     Codec.FourStory(row.Key,row.Value);
-            Group.Online=Enumerable.Range(0,Size).Any(i=>i!=me && Online(i));
             if(me==0){
                 Plan(me,Mine());
                 // A provisional report is not a grant. If its seat leaves before
