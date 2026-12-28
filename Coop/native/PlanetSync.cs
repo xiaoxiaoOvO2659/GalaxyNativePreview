@@ -577,6 +577,8 @@ namespace GalaxyCoop.Native
                             Mass = reader.ReadSingle(), Temperature = fine?reader.ReadSingle():Grid.Temperature[cell],
                             Disease = fine?reader.ReadByte():Grid.DiseaseIdx[cell], DiseaseCount = fine?reader.ReadInt32():Grid.DiseaseCount[cell] };
                         if(!transferring && ElementLoader.FindElementByHash(change.Element)==null){SkipView(change.Element.ToString());continue;}
+                        if(!transferring)Cell382(ref change);
+                        else CleanGerms382(ref change.Disease,ref change.DiseaseCount);
                         if (!(change.Mass >= 0 && change.Mass <= float.MaxValue) || change.DiseaseCount < 0 ||
                             ElementLoader.FindElementByHash(change.Element) == null ||
                             (change.Disease!=255 && change.Disease>=Db.Get().Diseases.resources.Count)){

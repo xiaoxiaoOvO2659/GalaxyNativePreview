@@ -733,7 +733,7 @@ namespace GalaxyCoop.Native
                     int world = pending.Target.World;
                     if (pending.Kind == WorldRequestKind.View)
                     {
-                        var samples = WorldProtocol.ReadView(bytes, world, pending.Index);
+                        var samples = WorldProtocol.ReadView(bytes, world, pending.Index, true);
                         var viewed = ClusterManager.Instance.activeWorld;
                         if (viewed != null && viewed.id == world)
                         {

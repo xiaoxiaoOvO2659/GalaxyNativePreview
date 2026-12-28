@@ -102,6 +102,7 @@ namespace GalaxyCoop.Native
                 if(s.Custom!=null)StateFields(prefab,s.Custom);
                 else if(StateFields(prefab,null,false,true)!=null)throw new InvalidDataException("缺少扩展组件状态 "+s.Tag);
                 NormalizeStack(v);
+                CleanGerms382(ref v.Disease,ref v.Count);
                 CheckMaterial(prefab,v);
                 if(s.RegisteredParcel && !ParcelDefinition(prefab))
                     throw new InvalidDataException("物品定义不匹配 "+s.Tag);

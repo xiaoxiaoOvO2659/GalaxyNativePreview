@@ -232,6 +232,7 @@ namespace GalaxyCoop.Native
             private static void CheckBody(StackView v)
             {
                 NormalizeStack(v);
+                if(v!=null)CleanGerms382(ref v.Disease,ref v.Count);
                 if(v==null || v.Extra!=null || !(v.Mass>0 && v.Mass<=1e7f) ||
                     v.Count<0 || (v.Disease!=255 && v.Disease>=Db.Get().Diseases.resources.Count) ||
                     ElementLoader.FindElementByHash(v.Element)==null)throw new InvalidDataException("特殊载荷物质错误");

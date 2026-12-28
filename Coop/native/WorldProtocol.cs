@@ -328,7 +328,7 @@ namespace GalaxyCoop.Native
             });
         }
 
-        internal static AsteroidView ReadView(byte[] bytes, int world, int slice)
+        internal static AsteroidView ReadView(byte[] bytes, int world, int slice, bool previewRecovery=false)
         {
             using (var reader = ReadResult(bytes))
             {
@@ -341,7 +341,7 @@ namespace GalaxyCoop.Native
                 {
                     var person = new DuplicantView { Id = reader.ReadInt32(), X = reader.ReadSingle(), Y = reader.ReadSingle(),
                         Animation = reader.ReadInt32(), Elapsed = reader.ReadSingle(), FlipX = reader.ReadBoolean() };
-                    if (person.Id < 0 || !Finite(person.X) || !Finite(person.Y) || !Finite(person.Elapsed) || person.Elapsed < 0f)
+                    if (!previewRecovery && (person.Id < 0 || !Finite(person.X) || !Finite(person.Y) || !Finite(person.Elapsed) || person.Elapsed < 0f))
                         throw new InvalidDataException("Invalid duplicant view entry");
                     people[index] = person;
                 }
@@ -351,11 +351,11 @@ namespace GalaxyCoop.Native
                 for (int i = 0; i < count; i++)
                 {
                     var target = new WorldCell(world, reader.ReadInt32(), reader.ReadInt32());
-                    if (target.X < 0 || target.Y < 0 || MaterialSlice(target.X) != slice)
+                    if (!previewRecovery && (target.X < 0 || target.Y < 0 || MaterialSlice(target.X) != slice))
                         throw new InvalidDataException("Loose material lies outside the requested slice");
                     var change = new WorldChange { Kind = WorldChangeKind.LooseMaterial, Target = target };
-                    ReadElement(reader, change);
-                    if (change.Mass == 0f) throw new InvalidDataException("Empty loose material view entry");
+                    ReadElement(reader, change, previewRecovery);
+                    if (!previewRecovery && change.Mass == 0f) throw new InvalidDataException("Empty loose material view entry");
                     materials[i] = change;
                 }
                 End(reader);
@@ -374,14 +374,14 @@ namespace GalaxyCoop.Native
             writer.Write(change.DiseaseCount);
         }
 
-        private static void ReadElement(BinaryReader reader, WorldChange change)
+        private static void ReadElement(BinaryReader reader, WorldChange change, bool previewRecovery=false)
         {
             change.Element = reader.ReadInt32();
             change.Mass = reader.ReadSingle();
             change.Temperature = reader.ReadSingle();
             change.Disease = reader.ReadByte();
             change.DiseaseCount = reader.ReadInt32();
-            if (!Finite(change.Mass) || change.Mass < 0f || change.DiseaseCount < 0)
+            if (!previewRecovery && (!Finite(change.Mass) || change.Mass < 0f || change.DiseaseCount < 0))
                 throw new InvalidDataException("Invalid element values");
         }
 

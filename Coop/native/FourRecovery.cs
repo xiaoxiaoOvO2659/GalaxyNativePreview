@@ -287,8 +287,7 @@ namespace GalaxyCoop.Native {
             if(lines[2]!=token || lines[10]!=vectors[token])throw new IOException("独立档已改变");
             Directory.CreateDirectory(Groups);
             var copy=Path.Combine(Groups,token.Substring(0,32)+".sav");
-            if(!File.Exists(copy)){File.Copy(path,copy,false);FlushSave(copy);}
-            if(Digest(copy)!=lines[3])throw new IOException("恢复副本已变化");
+            PublishCopy386(path,copy,lines[3],".ok","恢复副本已变化");
             Atomic(copy+".ok",lines.Take(10).ToArray());
         }
         // A prepared seat is evidence for a single exact post-assignment save,

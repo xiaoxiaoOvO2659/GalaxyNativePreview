@@ -169,15 +169,33 @@ namespace GalaxyCoop.Native {
                 throw new IOException("本席存档凭据无效");
             return a;
         }
+        // Older builds could leave an unsealed, truncated .sav after a failed copy.
+        // Only replace that prefix after the full staged file matches the expected hash.
+        private static void PublishCopy386(string raw,string copy,string digest,string seal,string error){
+            bool exists=File.Exists(copy);
+            if(exists){
+                if(!PlainPath(copy))throw new IOException(error);
+                if(Digest(copy)==digest){FlushSave(copy);return;}
+                if(new FileInfo(copy).Length>=new FileInfo(raw).Length)throw new IOException(error);
+            }
+            if(File.Exists(copy+seal))throw new IOException(error);
+            var temp=Path.Combine(Path.GetDirectoryName(copy),Path.GetRandomFileName()+".partial");
+            try{
+                File.Copy(raw,temp,false);
+                FlushSave(temp);
+                if(Digest(temp)!=digest || File.Exists(copy+seal))throw new IOException(error);
+                if(exists)File.Replace(temp,copy,null);
+                else File.Move(temp,copy);
+            }finally{
+                try{File.Delete(temp);}catch(IOException){}catch(UnauthorizedAccessException){}
+            }
+        }
         internal void CaptureTransfer(string raw,string digest,int peer,Guid tx,string kind,string[] snapshot=null){
             if(!TicketName.IsMatch(Path.GetFileName(raw)) || !PlainPath(raw))throw new IOException("交割存档位置无效");
             Directory.CreateDirectory(Transfers);
             if(!PlainPath(Transfers))throw new IOException("本席交割目录无效");
             string copy=Path.Combine(Transfers,Path.GetFileName(raw));
-            if(!File.Exists(copy))File.Copy(raw,copy,false);
-            else if(!PlainPath(copy) || Digest(copy)!=digest)throw new IOException("交割备用档写入失败");
-            FlushSave(copy);
-            if(Digest(copy)!=digest)throw new IOException("交割备用档写入失败");
+            PublishCopy386(raw,copy,digest,".point","交割备用档写入失败");
             Describe(copy,raw,digest,kind,peer,tx,snapshot);
             pendingCleanup=true;
         }

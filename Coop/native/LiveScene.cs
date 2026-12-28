@@ -40,7 +40,7 @@ namespace GalaxyCoop.Native
                 public string Tag;
                 [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public Special Extra;
                 [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public SpecialUnit Unit;
-                [JsonIgnore] public bool RecoveredHeat;
+                [JsonIgnore] public bool RecoveredHeat,KeepGerms;
                 public float Mass, Temp, Rot=-1, Incubation=-1;
                 public SimHashes Element;
                 public byte Disease=255;
@@ -179,7 +179,7 @@ namespace GalaxyCoop.Native
      Debug.LogWarning("[Galaxy View] 缺少兼容的本地定义，仅跳过只读显示 "+id);
    }
    private static bool VisibleStack(StackView v){
-    try{ValidateCargoStack(v,true);return true;}
+    try{PreviewStack382(v);ValidateCargoStack(v,true);return true;}
     catch(Exception ex){
         if(!ViewFault(ex))throw;
         WarnItem(v==null?"?":v.Tag??v.Element.ToString(),ex);return false;
@@ -239,8 +239,8 @@ namespace GalaxyCoop.Native
      for(int i=0;i<d.Stores.Length;i++)
       if(d.Stores[i]!=null && !d.Stores[i].All(VisibleStack))d.Stores[i]=d.Stores[i].Where(VisibleStack).ToArray();
     }
-    if(d.Rail!=null && !VisibleStack(d.Rail))d.Rail=null;
-    if(d.Pipe!=null && !VisibleStack(d.Pipe))d.Pipe=null;
+    if(d.Rail!=null && !VisibleStack(d.Rail)){d.SkipRail=true;d.Rail=null;}
+    if(d.Pipe!=null && (!VisibleStack(d.Pipe) || d.Pipe.Tag!=null)){d.SkipPipe=true;d.Pipe=null;}
     return true;
    }
             private static StackView PreviewStack(GameObject obj)
@@ -535,6 +535,7 @@ namespace GalaxyCoop.Native
                     if(e==null || !InWorld(world,e.Cell) || !(e.X>=0 && e.X<Grid.WidthInCells && e.Y>=0 && e.Y<Grid.HeightInCells) ||
                         Grid.PosToCell(new Vector3(e.X,e.Y,0))!=e.Cell)
                         throw new InvalidDataException("场景位置越界 W"+world.id+(e==null?"":(" "+e.Tag+" cell="+e.Cell+" xy="+e.X+","+e.Y)));
+                    if(!transferring && !world.IsModuleInterior)Preview382(e,world);
                     if(IsViewSite(e)){
                         var source=Prefab(e.Tag);
                         if(world.IsModuleInterior || transferring || source==null || SiteViewKind(source)!=e.Kind || e.Pose==null)
@@ -784,6 +785,7 @@ namespace GalaxyCoop.Native
                 [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public PanelView Panel;
                 public bool? Enabled;
                 public Dictionary<string,int> Orders;
+                [JsonIgnore] public bool SkipProgress,SkipPipe,SkipRail;
                 public float Progress;
                 public float? Charge, Threshold, Flow;
                 public bool Above;
@@ -924,7 +926,8 @@ namespace GalaxyCoop.Native
                 if(toggle!=null && data.SwitchOn.HasValue && toggle.IsSwitchedOn!=data.SwitchOn.Value)toggle.ToggledByPlayer();
                 if(inventory && stores.Length!=data.Stores.Length)throw new InvalidDataException("库存组件不匹配 "+row.Tag);
                 var hp=obj.GetComponent<BuildingHP>();
-                RestoreHealth(data,hp);
+                if(readOnly && hp!=null && (data.HP>hp.MaxHitPoints || (hp.destroyOnDamaged && (data.HP==0 || data.Broken==true))))Repair382("health range");
+                else RestoreHealth(data,hp);
                 var button=obj.GetComponent<BuildingEnabledButton>();
                 if(button!=null && data.Enabled.HasValue && button.IsEnabled!=data.Enabled.Value)button.IsEnabled=data.Enabled.Value;
                 var machine=data.Orders!=null?obj.GetComponent<ComplexFabricator>():null;
@@ -934,25 +937,30 @@ namespace GalaxyCoop.Native
                         if(data.Orders.TryGetValue(recipe.id,out n) && n>=-1 && n<=100000 && n!=machine.GetRecipeQueueCount(recipe))
                             machine.SetRecipeQueueCount(recipe,n);
                     }
-                    machine.OrderProgress=data.Progress;
+                    if(!data.SkipProgress)machine.OrderProgress=data.Progress;
                 }
                 for(int i=0;inventory && i<stores.Length;i++){
                     if(row.Cabin!=null)FillCabinStore(stores[i],row.Cell,data.Stores[i]);
                     else FillBin(row,stores[i],data.Stores[i],readOnly);
                 }
                 if(obj.GetComponent<SolidConduit>()!=null){
-                    try{ApplyRail(row.Cell,data.Rail);}
+                    try{if(!data.SkipRail)ApplyRail(row.Cell,data.Rail);}
                     catch(Exception ex){if(!readOnly || !ViewFault(ex))throw;WarnItem(row.Tag+" rail",ex);}
                 }
                 if(data.Reaction!=null)RestoreReactor(obj,data.Reaction);
                 if(data.Machine!=null)RestoreMachine(obj,data.Machine,row.Cabin!=null);
                 var pipe=obj.GetComponent<Conduit>();
-                if(pipe!=null){
+                if(pipe!=null && !data.SkipPipe){
                     var c=data.Pipe;
-                    if(c!=null && ElementLoader.FindElementByHash(c.Element).IsGas!=(pipe.type==ConduitType.Gas))
+                    if(c!=null && ElementLoader.FindElementByHash(c.Element).IsGas!=(pipe.type==ConduitType.Gas)){
+                        if(readOnly){Repair382("pipe phase");return;}
                         throw new InvalidDataException("管道相态错误");
+                    }
                     var flow=pipe.GetFlowManager();
                     var current=flow.GetContents(row.Cell);
+                    if(c!=null && c.KeepGerms && current.element==c.Element && current.mass>0 && Germs382(current.diseaseIdx,current.diseaseCount)){
+                        c.Disease=current.diseaseIdx;c.Count=current.diseaseCount;
+                    }
                     if(c!=null && c.RecoveredHeat && current.element==c.Element && current.mass>0 && Heat381.Valid(current.temperature))c.Temp=current.temperature;
                     if(c==null?current.mass>0:current.element!=c.Element || current.mass!=c.Mass ||
                         current.temperature!=c.Temp || current.diseaseIdx!=c.Disease || current.diseaseCount!=c.Count)
@@ -981,6 +989,7 @@ namespace GalaxyCoop.Native
             private static void ValidateStack(StackView s)
             {
                 NormalizeStack(s);
+                if(s!=null)CleanGerms382(ref s.Disease,ref s.Count);
                 if(s==null || !(s.Mass>0 && s.Mass<=1e7f && s.Rot>=-1 && s.Rot<1e10f) ||
                     s.Count<0 || (s.Disease!=255 && s.Disease>=Db.Get().Diseases.resources.Count))
                     throw new InvalidDataException("物品状态错误");
@@ -1007,7 +1016,7 @@ namespace GalaxyCoop.Native
                 if(!fresh && s.Extra!=null && s.Extra.Bank!=null)WriteBank(obj,s.Extra.Bank);
                 if(!fresh && s.RecoveredHeat && Heat381.Valid(p.Temperature))s.Temp=p.Temperature;
                 p.Temperature=Heat381.Restore(s.Temp,p,"inventory");
-                if(p.DiseaseIdx!=s.Disease || p.DiseaseCount!=s.Count){
+                if(!s.KeepGerms && (p.DiseaseIdx!=s.Disease || p.DiseaseCount!=s.Count)){
                     if(p.DiseaseCount>0)p.ModifyDiseaseCount(-p.DiseaseCount,"Galaxy");
                     if(s.Count>0 && s.Disease!=255)p.AddDisease(s.Disease,s.Count,"Galaxy");
                 }

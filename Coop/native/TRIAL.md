@@ -1,4 +1,29 @@
-# Galaxy Together · 0.3.81
+# Galaxy Together · 0.3.86
+
+## V0.3.86 正式版前稳定性审查 / Pre-release stability review
+
+- 交割备份与独立存档恢复时先校验临时副本，再写入目标位置。重试可修复未签封的截短副本，已签封的冲突存档保留。TCP 建连期间对方提前退出时，继续等待后续连接。
+- Transfer backups and independent recovery copies are verified before publication. Retries can repair truncated unsealed copies without replacing conflicting sealed saves. The TCP listener keeps accepting connections if a peer leaves during setup.
+
+## V0.3.85 双向传送器交割合并存档 / Shared saves for two-way teleporter transfers
+
+- 同一对玩家的物质传送器在正常收货时，如返程也有可发送的货物，可共用一次交割存档。收发各有编号及回执，持久化成功后才对外确认。不等待凑单，单向运输和人员、载具交割仍按原流程处理。
+- When receiving a shipment, an eligible return load on the same pair of material teleporters can share its checkpoint. Each direction keeps its own ID and acknowledgement. Both wait for durable storage, with no delay to fill a batch. One-way shipments, crew and vehicles retain their existing flow.
+
+## V0.3.84 交割存档字段读取优化 / Faster field access in transfer saves
+
+- 对多人交割存档中高频读取的原版字段复用读取方法，每次仍保存当前值。扩展模组字段和无法加速的字段沿用原版读取流程。交割编号、后台写盘及双方确认顺序不变。
+- Multiplayer transfer saves reuse accessors for frequently read game fields and always serialize live values. Mod fields and unsupported fields use the original reflection path. Transfer IDs, background writes and acknowledgement order are unchanged.
+
+## V0.3.83 交割存档优化 / Transfer save optimization
+
+- 在同一次多人交割存档中复用组件类型的序列化标记和名称编码，减少主线程卡顿。仍按原版顺序逐个保存对象，保持交割编号、写盘和确认流程不变。
+- Multiplayer transfer saves reuse component type flags and encoded names within a single save to reduce main-thread stalls. Objects are still saved individually in the original order. Transfer IDs, disk writes and acknowledgements are unchanged.
+
+## V0.3.82 只读数据容错 / Read-only recovery
+
+- 异常的耐久、进度、病菌、动植物状态及火箭预览尽量按字段处理。只读修正不改变所有者的模拟，不推算交割数量。
+- Invalid health, progress, germ, plant, critter and rocket preview data are handled per field where possible. Preview recovery never changes the owner's simulation or estimates transfer quantities.
 
 ## V0.3.81 温度异常恢复 / Temperature recovery
 

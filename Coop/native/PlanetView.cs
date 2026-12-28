@@ -57,16 +57,19 @@ namespace GalaxyCoop.Native
             var positions = new Dictionary<int, DuplicantView>();
             foreach (var person in view.People)
             {
-                if (person.X < 0f || person.Y < 0f || person.X >= world.WorldSize.x || person.Y >= world.WorldSize.y)
-                    throw new InvalidDataException("Duplicant view position is outside its asteroid");
-                if (positions.ContainsKey(person.Id)) throw new InvalidDataException("Duplicant view contains a duplicate ID");
-                positions.Add(person.Id, person);
+                if (person.Id<0 || !(person.X>=0 && person.Y>=0 && person.X<world.WorldSize.x && person.Y<world.WorldSize.y) ||
+                    positions.ContainsKey(person.Id)){NativeMod.ViewRepair382("legacy crew");continue;}
+                var sample=person;
+                if(!(sample.Elapsed>=0 && sample.Elapsed<=86400)){sample.Elapsed=0;NativeMod.ViewRepair382("legacy pose");}
+                positions.Add(sample.Id, sample);
             }
 
             int moved = 0;
             foreach (var identity in Components.LiveMinionIdentities.Items)
             {
                 if (identity == null) continue;
+                int current=Grid.PosToCell(identity);
+                if(!Grid.IsValidCell(current) || Grid.WorldIdx[current]!=world.id)continue;
                 DuplicantView sample;
                 if (!positions.TryGetValue(identity.GetComponent<KPrefabID>().InstanceID, out sample)) continue;
                 Vector3 previous = identity.transform.position;
@@ -110,18 +113,22 @@ namespace GalaxyCoop.Native
         private static void ApplyMaterials(WorldContainer world, int slice, WorldChange[] materials)
         {
             var desired = new Dictionary<MaterialKey, WorldChange>();
+            var preserve = new HashSet<MaterialKey>();
             foreach (var stack in materials)
             {
                 int x = stack.Target.X;
                 int y = stack.Target.Y;
-                if (x < 0 || y < 0 || x >= world.WorldSize.x || y >= world.WorldSize.y)
-                    throw new InvalidDataException("Loose material is outside its asteroid");
+                if (x < 0 || y < 0 || x >= world.WorldSize.x || y >= world.WorldSize.y || WorldProtocol.MaterialSlice(x)!=slice){
+                    NativeMod.ViewRepair382("legacy material coordinates");continue;
+                }
                 int cell = Grid.XYToCell(world.WorldOffset.x + x, world.WorldOffset.y + y);
                 var material = ElementLoader.FindElementByHash((SimHashes)stack.Element);
                 if (Grid.WorldIdx[cell] != world.id || material == null || !material.IsSolid)
-                    throw new InvalidDataException("Unknown loose material or cell");
+                    {NativeMod.ViewRepair382("legacy material");continue;}
                 var key = new MaterialKey(cell, stack.Element);
-                if (desired.ContainsKey(key)) throw new InvalidDataException("Duplicate loose material stack");
+                if (desired.ContainsKey(key)){NativeMod.ViewRepair382("legacy duplicate");continue;}
+                if(!(stack.Mass>0 && stack.Mass<=float.MaxValue)){preserve.Add(key);NativeMod.ViewRepair382("legacy mass");continue;}
+                NativeMod.ViewGerms382(ref stack.Disease,ref stack.DiseaseCount);
                 desired.Add(key, stack);
             }
 
@@ -154,6 +161,7 @@ namespace GalaxyCoop.Native
                         continue;
                     }
                 }
+                if(!desired.ContainsKey(group.Key) && preserve.Contains(group.Key))continue;
                 foreach (var primary in group.Value) Util.KDestroyGameObject(primary.gameObject);
             }
             foreach (var entry in desired)

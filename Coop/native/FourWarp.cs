@@ -479,7 +479,50 @@ namespace GalaxyCoop.Native {
             try{DrainCargo(bin);all.RemoveRange(0,128);}
             finally{bin.items=all;}
         }
+        // Both directions already have separate counters, ids and proofs in the
+        // lane book. Share the upcoming snapshot, never the acknowledgement.
+        private float lastDeparture385=-100,lastPaired385=-100;
+        // One reverse slot per incoming UUID in this lane. A crash before
+        // publishing the book can leave a different temperature on reload.
+        // Derive identity from the operation, never from transient attributes.
+        private Guid ReturnId385(Ledger next){
+            using(var stream=new MemoryStream())
+            using(var writer=new BinaryWriter(stream)){
+                writer.Write("GalaxyTogether/return385");
+                writer.Write(binding.Local.ToByteArray());
+                writer.Write(binding.Peer.ToByteArray());
+                writer.Write(next.Previous.ToByteArray());
+                writer.Write(next.Sent);
+                writer.Write(next.Receipt.ToByteArray());
+                writer.Write(next.Received);
+                writer.Write(next.ReceiptHash);
+                writer.Flush();
+                return new Guid(HashPlanet(stream.ToArray()).Take(16).ToArray());
+            }
+        }
+        private void PairReturn385(){
+            if(!fourLane || !Buffered375 || !delivered || waiting==null || !IsPipe(waiting.Cargo) ||
+                pendingReply!=null || savedOffer!=null || waitingOffer!=null || ownershipDirty ||
+                mineInbox!=null || skyInbox!=null || move!=null || staged!=null || departures.Count!=0 ||
+                queueShipment || onlyDeferred || discarding || deferredRows!=null || reviewToken!=null ||
+                SpeedControlScreen.Instance.IsPaused || Time.realtimeSinceStartup-lastDeparture385<3)return;
+            bool draining=false;
+            try{
+                var route=ReadRoute(waiting.Cargo,true);
+                var node=four.NodeAt(route.To);
+                int flags=OnlinePorts(node);
+                if((flags&2)==0 || node.To!=route.From || !Studied(node.Sender))return;
+                DispatchFrom(node,flags,writing,ref draining);
+            }catch(Exception ex){
+                if(draining || !ViewFault(ex))throw;
+                Debug.LogWarning("[Galaxy Warp] return deferred "+ex.Message);
+            }
+        }
         private void DispatchFrom(FourSession.WarpNode n,int flags){
+            bool draining=false;
+            DispatchFrom(n,flags,null,ref draining);
+        }
+        private void DispatchFrom(FourSession.WarpNode n,int flags,Ledger receipt,ref bool draining){
             var a=n.Sender;var bins=new[]{a.gasStorage,a.liquidStorage,a.solidStorage};
             var take=new bool[3];
             for(int i=0;i<3;i++)take[i]=(flags&(8<<i))!=0 && bins[i].MassStored()>0;
@@ -496,7 +539,19 @@ namespace GalaxyCoop.Native {
                 int requested;
                 requestedBins.TryGetValue(n.From,out requested);
                 for(int i=0;i<3;i++)if(take[i] && (requested&(1<<i))!=0)viaPull=true;
-                if(!viaPull && now-start<timeout && !full && (now-start<4 || four.PipePulse(n.To)<start))return;
+                // Do not break a growing load into tiny returns. A recent
+                // paired send can otherwise be followed by an immediate pull
+                // for the next few packets. Keep the normal deadline and
+                // always release a full bin. Never stall the incoming write.
+                if(receipt==null && !full && now-start<timeout && now-lastPaired385<12f &&
+                   now-lastDeparture385<5f)return;
+                if(!full && now-start<Math.Min(4f,timeout) && receipt!=null){
+                    bool useful=false;
+                    for(int i=0;i<3;i++)
+                        if(take[i] && bins[i].MassStored()>=PipeLimit[i]*.18f)useful=true;
+                    if(!useful)return;
+                }
+                if(receipt==null && !viaPull && now-start<timeout && !full && (now-start<4 || four.PipePulse(n.To)<start))return;
             }else{
                 for(int i=0;i<3;i++)if(take[i] && bins[i].MassStored()>NativeLimit[i]+.001f){
                     take[i]=false;
@@ -531,6 +586,13 @@ namespace GalaxyCoop.Native {
             if(next.Cargo.Length>PairProtocol.FreightLimit-64)throw new IOException("传送物品属性超限");
             UnpackPipe(next.Cargo,route);
             if(CurrentHead()!=head)throw new IOException("传送记录已分叉");
+            if(receipt!=null){
+                next.Received=receipt.Received;
+                next.Receipt=receipt.Receipt;
+                next.ReceiptHash=receipt.ReceiptHash;
+                next.Id=ReturnId385(next);
+            }
+            draining=true;
             committing=this;
             int pending;
             requestedBins.TryGetValue(n.From,out pending);
@@ -539,7 +601,11 @@ namespace GalaxyCoop.Native {
                 pending&=~(1<<i);
             }
             if(pending==0)requestedBins.Remove(n.From);else requestedBins[n.From]=pending;
-            OutgoingOffer=null;delivered=false;BeginWrite(next);pipeWait.Remove(n.From);nextPipe=Time.realtimeSinceStartup+(Buffered375 ? .25f : 4f);
+            OutgoingOffer=null;
+            if(receipt==null)delivered=false;
+            else lastPaired385=now;
+            lastDeparture385=now;
+            BeginWrite(next);pipeWait.Remove(n.From);nextPipe=Time.realtimeSinceStartup+(Buffered375 ? .25f : 4f);
             Debug.Log("[Galaxy Warp] pipes sent "+next.Id+" "+route+(viaPull?" subscription":""));
         }
         private bool ArrivePipe(byte[] bytes){

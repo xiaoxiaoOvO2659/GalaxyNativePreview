@@ -291,7 +291,7 @@ namespace GalaxyCoop.Native
                             background378=job;
                             return path;
                         }
-                    }finally{capture378=null;writingJournal376=null;internalSave=false;}
+                    }finally{Journal383.End();capture378=null;writingJournal376=null;internalSave=false;}
                     using(var file=new FileStream(output,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)){
                         if(file.Length<1024)throw new IOException("交割存档不完整");
                         file.Flush(true);

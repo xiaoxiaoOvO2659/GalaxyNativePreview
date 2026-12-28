@@ -19,7 +19,7 @@ $sources = Resolve-Path -LiteralPath "$nativeSource/NativeMod.cs","$nativeSource
     Select-Object -ExpandProperty Path
 $sources+=Resolve-Path -LiteralPath "$nativeSource/Assignment370.cs","$nativeSource/Ledger370.cs","$nativeSource/Commit370.cs"
 $sources+=Resolve-Path -LiteralPath "$nativeSource/WarpPairs.cs"
-$sources+=Resolve-Path -LiteralPath "$nativeSource/Rebuild372.cs","$nativeSource/RebuildPanel372.cs","$nativeSource/Heat381.cs"
+$sources+=Resolve-Path -LiteralPath "$nativeSource/Rebuild372.cs","$nativeSource/RebuildPanel372.cs","$nativeSource/Heat381.cs","$nativeSource/Recovery382.cs","$nativeSource/Journal383.cs","$nativeSource/Journal384.cs"
 if($PartyLab){
     $sources+=@(Get-ChildItem "$nativeSource/../multiplayer" -Filter '*.cs'|Select-Object -ExpandProperty FullName)
     $references+='/define:PARTY_LAB'

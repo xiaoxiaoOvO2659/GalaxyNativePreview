@@ -328,9 +328,10 @@ namespace GalaxyCoop.Native {
                     int revision=r.ReadInt32(),size=r.ReadUInt16();
                     long next=r.BaseStream.Position+size;
                     if(next>end)throw new InvalidDataException("人物外观截断");
+                    if(!(at>=0 && at<=86400)){at=0;Repair382("crew animation");}
+                    if(!(Mathf.Abs(angle)<=36000)){angle=0;Repair382("crew rotation");}
                     if(!(x>=bounds.WorldOffset.x && x<bounds.WorldOffset.x+bounds.WorldSize.x &&
-                        y>=bounds.WorldOffset.y && y<bounds.WorldOffset.y+bounds.WorldSize.y &&
-                        at>=0 && at<=86400 && Mathf.Abs(angle)<=36000)){r.BaseStream.Position=next;continue;}
+                        y>=bounds.WorldOffset.y && y<bounds.WorldOffset.y+bounds.WorldSize.y)){Repair382("crew position");r.BaseStream.Position=next;continue;}
                     Vector3 pos=new Vector3(x,y,Grid.GetLayerZ(Grid.SceneLayer.Move));
                     Portrait p=null;
                     try{

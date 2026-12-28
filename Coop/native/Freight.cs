@@ -684,6 +684,7 @@ namespace GalaxyCoop.Native
                     }
                     Debug.Log("[Galaxy Transit] receive "+ReadRoute(IsTicket(waiting.Cargo)?IncomingCabin.Skip(16).ToArray():waiting.Cargo,true)+" "+waiting.Id);
                     BeginWrite(next);
+                    PairReturn385();
                     return;
                 }
                 if(Time.realtimeSinceStartup<saveAfter || staged!=null)return;
@@ -712,7 +713,8 @@ namespace GalaxyCoop.Native
                 Directory.CreateDirectory(Path.GetDirectoryName(journal));
                 if(fourLane && persistPath==null && (inbound || writing.Sent!=durable.Sent)){
                     string intent=journal+"."+id.ToString("N")+".pending";
-                    if(!File.Exists(intent)){
+                    bool refresh385=inbound && writing.Sent!=durable.Sent && File.Exists(intent) && !File.Exists(intent+".ready");
+                    if(refresh385 || !File.Exists(intent)){
                         string stage=intent+".tmp";
                         using(var stream=new FileStream(stage,FileMode.Create,FileAccess.Write,FileShare.None))
                         using(var output=new BinaryWriter(stream)){
@@ -722,7 +724,8 @@ namespace GalaxyCoop.Native
                             PutBytes(output,inbound?laneCabin:null);
                             output.Flush();stream.Flush(true);
                         }
-                        File.Move(stage,intent);
+                        if(refresh385)File.Replace(stage,intent,null);
+                        else File.Move(stage,intent);
                     }
                 }
                 string kind=skyWrite!=null?"公共事件":mineWrite!=null?"资源结算":savingKnowledge?"知识交接":inbound?"到站":"离站";
@@ -798,7 +801,13 @@ namespace GalaxyCoop.Native
                     ownershipDirty=false;forcePublication=true;
                 }
                 if(inbound)TrackTransfer(waiting,true,discarding?"已丢弃货物":queueShipment?"已搁置货物":(onlyDeferred || deferredRows!=null && deferredRows.Count>0)?"已暂存货物":"到站已保存");
-                else if(writing.Sent!=durable.Sent)TrackTransfer(writing,false,"待对方签收");
+                if(writing.Sent!=durable.Sent){
+                    if(inbound){
+                        delivered=false;
+                        Debug.Log("[Galaxy Journal] paired receipt="+writing.Receipt+" departure="+writing.Id);
+                    }
+                    TrackTransfer(writing,false,"待对方签收");
+                }
                 durable=writing;
                 savedOffer=OutgoingOffer;savedReply=ReturnOffer;
                 committing=null;

@@ -230,11 +230,16 @@ namespace GalaxyCoop.Native
                     {
                         client.NoDelay = true;
                         client.ReceiveTimeout = client.SendTimeout = socketWaitMs;
-                        var stream = client.GetStream();
+                        // A peer can reset immediately after accept, before GetStream.
+                        var remote=client.Client.RemoteEndPoint as IPEndPoint;
+                        if(remote==null)continue;
+                        NetworkStream stream;
+                        try{stream=client.GetStream();}
+                        catch(InvalidOperationException){continue;}
                         byte[] nonce = Wire.Nonce();
                         stream.Write(nonce, 0, nonce.Length);
                         byte[] responseNonce = Wire.Read(stream, 32);
-                        var request = new Request { Address=((IPEndPoint)client.Client.RemoteEndPoint).Address, Bytes = Wire.Receive(stream, secret, nonce, maxRequest) };
+                        var request = new Request { Address=remote.Address, Bytes = Wire.Receive(stream, secret, nonce, maxRequest) };
                         Interlocked.Exchange(ref pending,request);
                         if (closed || !request.Result.Task.Wait(ReplyWaitMs)){
                             Interlocked.CompareExchange(ref pending,null,request);

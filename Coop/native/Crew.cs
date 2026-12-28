@@ -292,7 +292,7 @@ namespace GalaxyCoop.Native
                     r.SkipBytes(12);
                     int cell=r.ReadInt32();
                     var temp=r.ReadSingle();byte disease=r.ReadByte();int germs=r.ReadInt32();
-                    if(germs<0)throw new InvalidDataException("载人舱状态无效");
+                    CleanGerms382(ref disease,ref germs);
                     var stored=ReadPerson(r,true);
                     var id=stored.GetComponent<StoredMinionIdentity>();
                     GameObject pod=null;
