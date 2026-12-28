@@ -40,6 +40,7 @@ namespace GalaxyCoop.Native
                 public string Tag;
                 [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public Special Extra;
                 [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public SpecialUnit Unit;
+                [JsonIgnore] public bool RecoveredHeat;
                 public float Mass, Temp, Rot=-1, Incubation=-1;
                 public SimHashes Element;
                 public byte Disease=255;
@@ -261,7 +262,7 @@ namespace GalaxyCoop.Native
                 var rot=obj.GetSMI<Rottable.Instance>();
                 var hatch=Db.Get().Amounts.Incubation.Lookup(obj);
                 return new StackView { Tag = p.Element.IsSolid?obj.GetComponent<KPrefabID>().PrefabTag.Name:null,
-                    Mass=p.Mass, Temp=p.Temperature, Element=p.ElementID, Disease=p.DiseaseIdx, Count=p.DiseaseCount,
+                    Mass=p.Mass, Temp=Heat381.Read(p), Element=p.ElementID, Disease=p.DiseaseIdx, Count=p.DiseaseCount,
                     Incubation=hatch==null?-1:hatch.value,
                     Rot=rot==null?-1:rot.RotValue };
             }
@@ -355,7 +356,7 @@ namespace GalaxyCoop.Native
                         entry.Tag = building.Def.PrefabID;
                         entry.Rotation = (int)building.Orientation;
                         var primary = obj.GetComponent<PrimaryElement>();
-                        entry.Temp = primary.Temperature;
+                        entry.Temp = Heat381.Read(primary);
                         var mats = decon.constructionElements;
                         if(single!=null && (mats==null || mats.Length<=1)){
                             var name=mats==null || mats.Length==0?primary.Element.tag.Name:mats[0].Name;
@@ -568,7 +569,7 @@ namespace GalaxyCoop.Native
                         if(e.Parked!=null)CheckParked(e,def,world);
                         if(IsSite(e))ValidateSite(e,def);
                         if((!Buildable(def) && !(world.IsModuleInterior && CabinBuildable(def))) || e.Materials==null || e.Materials.Length==0 || e.Materials.Length>16 ||
-                            !Enum.IsDefined(typeof(Orientation),(Orientation)e.Rotation) || !(e.Temp>=0 && e.Temp<=10000) ||
+                            !Enum.IsDefined(typeof(Orientation),(Orientation)e.Rotation) ||
                             e.Materials.Any(m=>string.IsNullOrEmpty(m) || m.Length>160 || Assets.TryGetPrefab(new Tag(m))==null))
                             throw new InvalidDataException("无效的建筑或建材 "+e.Tag);
                         def.RunOnArea(e.Cell,(Orientation)e.Rotation,c=>{
@@ -746,6 +747,7 @@ namespace GalaxyCoop.Native
 
             private static GameObject SpawnItem(int cell,StackView stack)
             {
+                NormalizeStack(stack);
                 var pos=Grid.CellToPosCCC(cell,Grid.SceneLayer.Ore);
                 if(stack.Tag==null){
                     if(ElementLoader.FindElementByHash(stack.Element).IsGas)
@@ -879,7 +881,7 @@ namespace GalaxyCoop.Native
                 var pipe=obj.GetComponent<Conduit>();
                 if(pipe!=null && pipe.GetFlowManager().HasConduit(cell)){
                     var c=pipe.GetFlowManager().GetContents(cell);
-                    if(c.mass>0)data.Pipe=new StackView{Element=c.element,Mass=c.mass,Temp=c.temperature,
+                    if(c.mass>0)data.Pipe=new StackView{Element=c.element,Mass=c.mass,Temp=Heat381.Matter(c.temperature,c.element,c.mass),
                         Disease=c.diseaseIdx,Count=c.diseaseCount};
                 }
                 return data;
@@ -951,6 +953,7 @@ namespace GalaxyCoop.Native
                         throw new InvalidDataException("管道相态错误");
                     var flow=pipe.GetFlowManager();
                     var current=flow.GetContents(row.Cell);
+                    if(c!=null && c.RecoveredHeat && current.element==c.Element && current.mass>0 && Heat381.Valid(current.temperature))c.Temp=current.temperature;
                     if(c==null?current.mass>0:current.element!=c.Element || current.mass!=c.Mass ||
                         current.temperature!=c.Temp || current.diseaseIdx!=c.Disease || current.diseaseCount!=c.Count)
                         flow.SetContents(row.Cell,c==null?ConduitFlow.ConduitContents.Empty:
@@ -970,9 +973,15 @@ namespace GalaxyCoop.Native
                     (!element.IsSolid || !p.Element.IsSolid || p.Element.tag==prefab.GetComponent<KPrefabID>().PrefabTag || prefab.GetComponent<SpaceArtifact>()!=null)))
                     throw new InvalidDataException("物品与材质不匹配 "+(s.Tag??(s.Extra==null?"?":s.Extra.Tag))+" "+s.Element);
             }
+            private static void NormalizeStack(StackView s){
+                if(s==null || Heat381.Valid(s.Temp))return;
+                s.RecoveredHeat=true;
+                s.Temp=Heat381.Resolve(s.Temp,ElementLoader.FindElementByHash(s.Element),"stack "+s.Element);
+            }
             private static void ValidateStack(StackView s)
             {
-                if(s==null || !(s.Mass>0 && s.Mass<=1e7f && s.Temp>=0 && s.Temp<=10000 && s.Rot>=-1 && s.Rot<1e10f) ||
+                NormalizeStack(s);
+                if(s==null || !(s.Mass>0 && s.Mass<=1e7f && s.Rot>=-1 && s.Rot<1e10f) ||
                     s.Count<0 || (s.Disease!=255 && s.Disease>=Db.Get().Diseases.resources.Count))
                     throw new InvalidDataException("物品状态错误");
                 var element=ElementLoader.FindElementByHash(s.Element);
@@ -996,7 +1005,8 @@ namespace GalaxyCoop.Native
                     p.SetElement(s.Element,false);p.Mass=s.Mass;
                 }
                 if(!fresh && s.Extra!=null && s.Extra.Bank!=null)WriteBank(obj,s.Extra.Bank);
-                p.Temperature=s.Temp;
+                if(!fresh && s.RecoveredHeat && Heat381.Valid(p.Temperature))s.Temp=p.Temperature;
+                p.Temperature=Heat381.Restore(s.Temp,p,"inventory");
                 if(p.DiseaseIdx!=s.Disease || p.DiseaseCount!=s.Count){
                     if(p.DiseaseCount>0)p.ModifyDiseaseCount(-p.DiseaseCount,"Galaxy");
                     if(s.Count>0 && s.Disease!=255)p.AddDisease(s.Disease,s.Count,"Galaxy");
@@ -1137,6 +1147,7 @@ namespace GalaxyCoop.Native
                                 if(move!=null && move.Importing)throw new InvalidDataException("交接位置被占用 "+e.Tag+" @"+e.Cell);
                                 continue;
                             }
+                            if(!IsSite(e) && !Heat381.Valid(e.Temp))e.Temp=Heat381.Building(e.Temp,def,new Tag(e.Materials[0]));
                             obj=IsSite(e)?SpawnSite(e,def):def.Build(e.Cell,(Orientation)e.Rotation,null,e.Materials.Select(m=>new Tag(m)).ToList(),e.Temp,false);
                         }
                         else if(e.Kind=="item")
@@ -1145,6 +1156,7 @@ namespace GalaxyCoop.Native
                             else{
                                 var p=obj.GetComponent<PrimaryElement>();
                                 if(!slicedPreview || p.Mass!=e.Items[0].Mass)p.Mass=e.Items[0].Mass;
+                                if(e.Items[0].RecoveredHeat && Heat381.Valid(p.Temperature))e.Items[0].Temp=p.Temperature;
                                 if(!slicedPreview || p.Temperature!=e.Items[0].Temp)p.Temperature=e.Items[0].Temp;
                             }
                         }
@@ -1176,7 +1188,8 @@ namespace GalaxyCoop.Native
                         else if(IsSite(e))RestoreSite(e);
                         else if(e.Kind=="building"){
                             var material=obj.GetComponent<PrimaryElement>();
-                            if(material!=null && e.Temp>0 && !obj.GetComponent<BuildingComplete>().Def.IsFoundation){
+                            if(material!=null && !obj.GetComponent<BuildingComplete>().Def.IsFoundation){
+                                if(!Heat381.Valid(e.Temp))e.Temp=Heat381.Restore(e.Temp,material,"existing "+e.Tag);
                                 if(material.Temperature!=e.Temp)material.Temperature=e.Temp;
                                 material.InternalTemperature=e.Temp;
                             }

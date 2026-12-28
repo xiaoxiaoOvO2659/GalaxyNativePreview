@@ -577,8 +577,7 @@ namespace GalaxyCoop.Native
                             Mass = reader.ReadSingle(), Temperature = fine?reader.ReadSingle():Grid.Temperature[cell],
                             Disease = fine?reader.ReadByte():Grid.DiseaseIdx[cell], DiseaseCount = fine?reader.ReadInt32():Grid.DiseaseCount[cell] };
                         if(!transferring && ElementLoader.FindElementByHash(change.Element)==null){SkipView(change.Element.ToString());continue;}
-                        if (!(change.Mass >= 0 && change.Mass <= float.MaxValue && change.Temperature >= 0 &&
-                            change.Temperature <= float.MaxValue) || change.DiseaseCount < 0 ||
+                        if (!(change.Mass >= 0 && change.Mass <= float.MaxValue) || change.DiseaseCount < 0 ||
                             ElementLoader.FindElementByHash(change.Element) == null ||
                             (change.Disease!=255 && change.Disease>=Db.Get().Diseases.resources.Count)){
                             var invalid=new InvalidDataException("星球格子数据无效");
@@ -591,6 +590,8 @@ namespace GalaxyCoop.Native
                             change.Temperature=ElementLoader.FindElementByHash(change.Element).defaultValues.temperature;
                             change.Disease=255;change.DiseaseCount=0;
                         }
+                        if(!Heat381.Valid(change.Temperature) && (change.Mass>0 || change.Temperature!=0))
+                            change.Temperature=Heat381.Matter(change.Temperature,change.Element,change.Mass,Grid.Element[cell].id==change.Element?Grid.Temperature[cell]:0f);
                         if (!foundation && !Grid.Foundation[cell]){
                             examinedCells++;
                             if(Grid.Element[cell].id!=change.Element || Grid.Mass[cell]!=change.Mass ||

@@ -111,9 +111,9 @@ namespace GalaxyCoop.Native
             private static float Read(PrimaryElement element)
             {
                 float value=element.Temperature;
-                if(value>0 || !Remote(element) || element.GetComponent<BuildingComplete>()==null)return value;
+                if(Heat381.Valid(value) || !Remote(element) || element.GetComponent<BuildingComplete>()==null)return value;
                 float cached=element.InternalTemperature;
-                return cached>0 && !float.IsInfinity(cached)?cached:element.Element.defaultValues.temperature;
+                return Heat381.Resolve(value,element.Element,"remote save",cached);
             }
             private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions)
             {

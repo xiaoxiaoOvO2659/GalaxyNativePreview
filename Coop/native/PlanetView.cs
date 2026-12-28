@@ -41,7 +41,7 @@ namespace GalaxyCoop.Native
                     Grid.CellToXY(cell, out x, out y);
                     stack = new WorldChange { Kind = WorldChangeKind.LooseMaterial, Element = element,
                         Target = new WorldCell(world.id, x - world.WorldOffset.x, y - world.WorldOffset.y),
-                        Temperature = primary.Temperature, Disease = primary.DiseaseIdx };
+                        Temperature = Heat381.Read(primary), Disease = primary.DiseaseIdx };
                     stacks.Add(key, stack);
                 }
                 stack.Mass += primary.Mass;
@@ -161,7 +161,7 @@ namespace GalaxyCoop.Native
                 var stack = entry.Value;
                 var material = ElementLoader.FindElementByHash((SimHashes)stack.Element);
                 material.substance.SpawnResource(Grid.CellToPosCCC(entry.Key.Cell, Grid.SceneLayer.Ore), stack.Mass,
-                    stack.Temperature, stack.Disease, stack.DiseaseCount, true);
+                    Heat381.Resolve(stack.Temperature,material,"loose"), stack.Disease, stack.DiseaseCount, true);
             }
         }
 

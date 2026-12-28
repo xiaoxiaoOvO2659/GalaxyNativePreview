@@ -1,4 +1,9 @@
-# Galaxy Together · 0.3.80
+# Galaxy Together · 0.3.81
+
+## V0.3.81 温度异常恢复 / Temperature recovery
+
+- 联机还原建筑、库存、管道与火箭时，异常温度自动使用有效缓存、材料默认值或备用值。仅记录日志，无需确认。保留真空格零温度和交割存档保护。
+- Invalid temperatures in synchronized buildings, inventories, pipes and rockets use cached, material-default or fallback values. Recovery is logged without prompting. Vacuum cells and transfer checkpoint safeguards are preserved.
 
 ## V0.3.80 联机与存档 / Connectivity and saving
 

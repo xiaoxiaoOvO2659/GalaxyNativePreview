@@ -381,8 +381,7 @@ namespace GalaxyCoop.Native
             change.Temperature = reader.ReadSingle();
             change.Disease = reader.ReadByte();
             change.DiseaseCount = reader.ReadInt32();
-            if (!Finite(change.Mass) || change.Mass < 0f || !Finite(change.Temperature) ||
-                change.Temperature < 0f || change.DiseaseCount < 0)
+            if (!Finite(change.Mass) || change.Mass < 0f || change.DiseaseCount < 0)
                 throw new InvalidDataException("Invalid element values");
         }
 

@@ -59,7 +59,7 @@ namespace GalaxyCoop.Native
                 bool parcel=!KnownSpecial(obj);
                 if(parcel && !(IsItem(obj,true) && (obj.GetComponent<Storage>()!=null || StateFields(obj,null,false,true)!=null)))return StackOf(obj);
                 var p=obj.GetComponent<PrimaryElement>();
-                var v=new StackView{Tag=obj.GetComponent<KPrefabID>().PrefabTag.Name,Mass=p.Mass,Temp=p.Temperature,
+                var v=new StackView{Tag=obj.GetComponent<KPrefabID>().PrefabTag.Name,Mass=p.Mass,Temp=Heat381.Read(p),
                     Element=p.ElementID,Disease=p.DiseaseIdx,Count=p.DiseaseCount,Extra=CaptureSpecial(obj,worn,seen,depth)};
                 v.Extra.RegisteredParcel=parcel;
                 if(depth==0)ValidateCargoStack(v,true);
@@ -249,7 +249,7 @@ namespace GalaxyCoop.Native
             {
                 var s=new CabinSettings();
                 var p=obj.GetComponent<PrimaryElement>();
-                if(p!=null)s.Body=new StackView{Mass=p.Mass,Temp=p.Temperature,Disease=p.DiseaseIdx,Count=p.DiseaseCount};
+                if(p!=null)s.Body=new StackView{Mass=p.Mass,Temp=Heat381.Read(p),Disease=p.DiseaseIdx,Count=p.DiseaseCount};
                 if(obj.GetComponent<Uprootable>()!=null){
                     foreach(var b in Components.BuildingCompletes.GetWorldItems(obj.GetMyWorldId())){
                         if(b==null)continue;
@@ -273,7 +273,7 @@ namespace GalaxyCoop.Native
                 }
                 if(s!=null && s.Body!=null){
                     var p=obj.GetComponent<PrimaryElement>();
-                    if(p==null || !(s.Body.Mass>=0 && s.Body.Mass<1e7f && s.Body.Temp>=0 && s.Body.Temp<1e4f) ||
+                    if(p==null || !(s.Body.Mass>=0 && s.Body.Mass<1e7f) ||
                         s.Body.Count<0 || (s.Body.Disease!=255 && s.Body.Disease>=Db.Get().Diseases.resources.Count))
                         throw new InvalidDataException("舱内生物状态错误");
                     p.Mass=s.Body.Mass;

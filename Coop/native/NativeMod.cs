@@ -793,6 +793,7 @@ namespace GalaxyCoop.Native
                 }
                 var element = ElementLoader.FindElementByHash((SimHashes)change.Element);
                 if (element == null) throw new InvalidDataException("Unknown terrain element");
+                change.Temperature=Heat381.Matter(change.Temperature,element.id,change.Mass,Grid.Element[cell].id==element.id?Grid.Temperature[cell]:0f);
                 SimMessages.ReplaceElement(cell, element.id, null, change.Mass, change.Temperature,
                     change.Disease, change.DiseaseCount);
                 if (pendingTerrain.Count == 0) terrainDeadline = Time.realtimeSinceStartup + 5f;

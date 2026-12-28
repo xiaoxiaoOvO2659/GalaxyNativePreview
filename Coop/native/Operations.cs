@@ -270,8 +270,10 @@ namespace GalaxyCoop.Native
                 if(v.Steam!=null){
                     var t=obj.GetComponent<SteamTurbine>();
                     var b=v.Steam;
-                    if(t==null || !(b.Mass>=0 && b.Mass<=1e6f && b.Temp>=0 && b.Temp<=10000) ||
+                    if(t==null || !(b.Mass>=0 && b.Mass<=1e6f) ||
                         b.Count<0 || (b.Disease!=255 && b.Disease>=Db.Get().Diseases.resources.Count))throw invalid;
+                    if(b.Mass>0 && !Heat381.Valid(b.Temp))b.Temp=Heat381.Matter(b.Temp,SimHashes.Steam,b.Mass,ControlField<float>(t,"storedTemperature"));
+                    if(b.Mass==0 && !Heat381.Valid(b.Temp))b.Temp=0;
                     ControlSet(t,"storedMass",b.Mass);ControlSet(t,"storedTemperature",b.Temp);
                     ControlSet(t,"diseaseIdx",b.Disease);ControlSet(t,"diseaseCount",b.Count);
                 }

@@ -106,7 +106,8 @@ namespace GalaxyCoop.Native {
                     }else if(Grid.Element[c].id==u.Element && Grid.Temperature[c]>0){
                         u.Temperature=Grid.Temperature[c];u.Disease=Grid.DiseaseIdx[c];u.DiseaseCount=Grid.DiseaseCount[c];
                     }else{u.Temperature=element.defaultValues.temperature;u.Disease=255;}
-                    if(!(u.Temperature>=0 && u.Temperature<=10000) || u.DiseaseCount<0 ||
+                    if(!Heat381.Valid(u.Temperature))u.Temperature=Heat381.Matter(u.Temperature,u.Element,u.Mass,Grid.Element[c].id==u.Element?Grid.Temperature[c]:0f);
+                    if(u.DiseaseCount<0 ||
                         (u.Disease!=255 && u.Disease>=Db.Get().Diseases.resources.Count))throw new IOException("实时物质数值异常");
                     raw.Add(u);
                 }

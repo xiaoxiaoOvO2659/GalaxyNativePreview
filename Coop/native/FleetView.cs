@@ -417,8 +417,9 @@ namespace GalaxyCoop.Native
                             if(id!=watch){r.SkipBytes(17);continue;}
                             var cell=new StackView{Element=(SimHashes)r.ReadInt32(),Mass=r.ReadSingle(),Temp=r.ReadSingle(),
                                 Disease=r.ReadByte(),Count=r.ReadInt32()};
-                            if(!(cell.Mass>=0 && cell.Mass<=1e8f && cell.Temp>=0 && cell.Temp<1e5f))
+                            if(!(cell.Mass>=0 && cell.Mass<=1e8f))
                                 throw new InvalidDataException("舱内物质无效");
+                            cell.Temp=Heat381.Matter(cell.Temp,cell.Element,cell.Mass);
                             deck.Cells[deck.Key(x,y)]=cell;
                         }
                         int outline=r.ReadInt32();

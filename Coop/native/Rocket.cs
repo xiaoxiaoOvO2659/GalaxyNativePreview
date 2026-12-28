@@ -576,7 +576,7 @@ namespace GalaxyCoop.Native
                         if(mats==null || mats.Length==0)mats=new[]{e.Element.tag};
                         w.Write(mats.Length);
                         foreach(var mat in mats)w.Write(mat.Name);
-                        w.Write(e.Temperature);
+                        w.Write(Heat381.Read(e));
                         var device=CaptureEquipment(m.gameObject,Grid.PosToCell(m));
                         if(device.Custom==null)device.Custom=StateFields(m.gameObject);
                         device.Stores=CabinStores(m.gameObject);
@@ -700,7 +700,7 @@ namespace GalaxyCoop.Native
                             mats.Add(new Tag(mat));
                         }
                         var temp=r.ReadSingle();
-                        if(!(temp>0 && temp<10000))throw new InvalidDataException("模块温度错误");
+                        if(!Heat381.Valid(temp))temp=Heat381.Building(temp,def,mats[0]);
                         var obj=def.Build(pos,Orientation.Neutral,null,mats,temp,false);
                         craft.AddModule(obj.GetComponent<RocketModuleCluster>());
                         var device=ReadDetail<Equipment>(r);
@@ -809,9 +809,9 @@ namespace GalaxyCoop.Native
                         float mass=r.ReadSingle(),temp=r.ReadSingle();
                         var disease=r.ReadByte();int germs=r.ReadInt32();
                         if(!InWorld(room,c) || ElementLoader.FindElementByHash(element)==null ||
-                            !(mass>=0 && mass<=1e8f && temp>=0 && temp<1e5f) || germs<0)
+                            !(mass>=0 && mass<=1e8f) || germs<0)
                             throw new InvalidDataException("舱内物质错误");
-                        if(!Grid.Foundation[c])SimMessages.ReplaceElement(c,element,null,mass,temp,disease,germs);
+                        if(!Grid.Foundation[c])SimMessages.ReplaceElement(c,element,null,mass,Heat381.Matter(temp,element,mass),disease,germs);
                     }
                     foreach(var row in roomRows){
                         if(row.Kind=="building"){
@@ -829,7 +829,7 @@ namespace GalaxyCoop.Native
                             }
                             row.Local=row.Cabin.Planned?
                                 InstantiateSite(row,def,mats):
-                                def.Build(row.Cell,(Orientation)row.Rotation,null,mats,row.Temp,false);
+                                def.Build(row.Cell,(Orientation)row.Rotation,null,mats,Heat381.Building(row.Temp,def,mats[0]),false);
                         }else if(row.Kind=="item")row.Local=SpawnItem(row.Cell,row.Items[0]);
                         else{
                             var prefab=Prefab(row.Tag);

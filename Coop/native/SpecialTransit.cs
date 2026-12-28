@@ -177,7 +177,7 @@ namespace GalaxyCoop.Native
             private static StackView BodyOf(GameObject obj)
             {
                 var p=obj.GetComponent<PrimaryElement>();
-                return new StackView{Tag=obj.GetComponent<KPrefabID>().PrefabTag.Name,Temp=p.Temperature,Mass=p.Mass,
+                return new StackView{Tag=obj.GetComponent<KPrefabID>().PrefabTag.Name,Temp=Heat381.Read(p),Mass=p.Mass,
                     Element=p.ElementID,Disease=p.DiseaseIdx,Count=p.DiseaseCount};
             }
             private static byte[] StoredPerson(GameObject obj)
@@ -231,7 +231,8 @@ namespace GalaxyCoop.Native
             }
             private static void CheckBody(StackView v)
             {
-                if(v==null || v.Extra!=null || !(v.Temp>0 && v.Temp<=10000 && v.Mass>0 && v.Mass<=1e7f) ||
+                NormalizeStack(v);
+                if(v==null || v.Extra!=null || !(v.Mass>0 && v.Mass<=1e7f) ||
                     v.Count<0 || (v.Disease!=255 && v.Disease>=Db.Get().Diseases.resources.Count) ||
                     ElementLoader.FindElementByHash(v.Element)==null)throw new InvalidDataException("特殊载荷物质错误");
             }

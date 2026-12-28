@@ -100,7 +100,7 @@ namespace GalaxyCoop.Native {
                         var pos=obj.transform.position;
                         if(pos.x!=row.X || pos.y!=row.Y || Grid.PosToCell(obj)!=row.Cell || obj.GetMyWorldId()!=world.id)return false;
                         var item=row.Items[0];
-                        item.Mass=material.Mass;item.Temp=material.Temperature;item.Disease=material.DiseaseIdx;item.Count=material.DiseaseCount;
+                        item.Mass=material.Mass;item.Temp=Heat381.Read(material);item.Disease=material.DiseaseIdx;item.Count=material.DiseaseCount;
                         if(row.Pose!=null)row.Pose=SampleDisplay(obj,row.Kind,null,false);
                         index.ReusedItems++;
                     }else{
@@ -112,7 +112,7 @@ namespace GalaxyCoop.Native {
                         }
                         // Flows, damage and temperatures can change without structural events.
                         if(pipe!=null)RefreshPipe(row.Device);
-                        CaptureHealth(row.Device,hp);row.Temp=material.Temperature;
+                        CaptureHealth(row.Device,hp);row.Temp=Heat381.Read(material);
                         index.ReusedBuildings++;
                     }
                     rows.Add(row);return true;

@@ -299,7 +299,7 @@ namespace GalaxyCoop.Native
                     else if (entity == null || entity.GetComponent<Constructable>() != null)
                     {
                         if (entity != null) Util.KDestroyGameObject(entity);
-                        entity = definition.Build(cell, Orientation.Neutral, null, materials, definition.Temperature, false);
+                        entity = definition.Build(cell, Orientation.Neutral, null, materials, Heat381.Valid(definition.Temperature)?definition.Temperature:293.15f, false);
                     }
                 }
                 if (entity == null) throw new InvalidDataException("Could not mirror work at " + change.Target);

@@ -258,12 +258,12 @@ namespace GalaxyCoop.Native
                             if(!InWorld(w,cell) || obj.GetMyWorldId()!=w.id)return false;
                             row.Cell=cell;row.X=pos.x;row.Y=pos.y;
                             var stack=row.Items[0];
-                            stack.Mass=material.Mass;stack.Temp=material.Temperature;
+                            stack.Mass=material.Mass;stack.Temp=Heat381.Read(material);
                             stack.Disease=material.DiseaseIdx;stack.Count=material.DiseaseCount;
                         }else{
                             if(building==null || Grid.PosToCell(obj)!=row.Cell || (int)building.Orientation!=row.Rotation)return false;
                             if(!InWorld(w,row.Cell))return true;
-                            row.Temp=material.Temperature;
+                            row.Temp=Heat381.Read(material);
                             // Cutting a link does not change either neighbour's prefab or contents.
                             if(row.Links.HasValue)row.Links=CabinConnections(obj,row.Cell,-1,true);
                             var d=row.Device;
@@ -305,7 +305,7 @@ namespace GalaxyCoop.Native
                         if(old!=null && old.Element==c.element && old.Mass==c.mass && old.Temp==c.temperature &&
                             old.Disease==c.diseaseIdx && old.Count==c.diseaseCount)return;
                         if(old==null)old=d.Pipe=new StackView();
-                        old.Element=c.element;old.Mass=c.mass;old.Temp=c.temperature;
+                        old.Element=c.element;old.Mass=c.mass;old.Temp=Heat381.Matter(c.temperature,c.element,c.mass);
                         old.Disease=c.diseaseIdx;old.Count=c.diseaseCount;index.PipeChanges++;
                     }
                     private void RefreshStores(Equipment d)
@@ -321,7 +321,7 @@ namespace GalaxyCoop.Native
                                     dirty=true;return;
                                 }
                                 if(stack.Rot<0 && stack.Incubation<0 && stack.Tag==p.Element.tag.Name){
-                                    stack.Mass=p.Mass;stack.Temp=p.Temperature;
+                                    stack.Mass=p.Mass;stack.Temp=Heat381.Read(p);
                                     stack.Disease=p.DiseaseIdx;stack.Count=p.DiseaseCount;
                                     continue;
                                 }

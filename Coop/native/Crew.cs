@@ -278,7 +278,7 @@ namespace GalaxyCoop.Native
                 using(var s=new MemoryStream())
                 using(var w=new BinaryWriter(s)){
                     w.Write(source);w.Write(target);w.Write(PioneerCode);w.Write(Grid.PosToCell(pod));
-                    w.Write(primary.Temperature);w.Write(primary.DiseaseIdx);w.Write(primary.DiseaseCount);
+                    w.Write(Heat381.Read(primary));w.Write(primary.DiseaseIdx);w.Write(primary.DiseaseCount);
                     w.Write(PersonBytes(identity,true));
                     var bytes=s.ToArray();
                     ValidateTransfer(bytes,source,target);
@@ -292,14 +292,14 @@ namespace GalaxyCoop.Native
                     r.SkipBytes(12);
                     int cell=r.ReadInt32();
                     var temp=r.ReadSingle();byte disease=r.ReadByte();int germs=r.ReadInt32();
-                    if(!(temp>0 && temp<10000) || germs<0)throw new InvalidDataException("载人舱状态无效");
+                    if(germs<0)throw new InvalidDataException("载人舱状态无效");
                     var stored=ReadPerson(r,true);
                     var id=stored.GetComponent<StoredMinionIdentity>();
                     GameObject pod=null;
                     try{
                         pod=Util.KInstantiate(Assets.GetPrefab(PioneerLanderConfig.ID),Grid.CellToPosCBC(cell,Grid.SceneLayer.Building));
                         var e=pod.GetComponent<PrimaryElement>();
-                        e.Temperature=temp;
+                        e.Temperature=Heat381.Restore(temp,e,"lander");
                         if(germs>0)e.AddDisease(disease,germs,"Pioneer");
                         pod.GetComponent<MinionStorage>().SetStoredMinionInfo(new List<MinionStorage.Info>{
                             new MinionStorage.Info(id.storedName,new Ref<KPrefabID>(stored.GetComponent<KPrefabID>()))});
