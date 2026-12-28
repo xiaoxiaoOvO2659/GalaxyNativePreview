@@ -1,16 +1,79 @@
-# Galaxy Together · 0.3.89 实验版 / Experimental
+# Galaxy Together · 0.3.99 实验版 / Experimental
+
+## V0.3.99 星球列表周期 / Cycles in the asteroid list
+- 恢复原房间成员布局，在右上角星球列表的玩家名后显示各自周期。
+- Restore the previous room layout and show cycles beside player names in the asteroid list.
+
+## V0.3.98 成员周期 / Player cycles
+- 房间成员行显示个人周期，订阅设置移除重复的成员栏。
+- Each room member now shows their own cycle. Subscription settings no longer repeat the roster.
+
+## V0.3.97 绿叶星传送器 / Forest warp facilities
+- 绿叶星必需传送设施选址失败时，逐步扩大搜索范围，保留原版地形和安全检查。
+- Retry required Forest Moonlet warp facilities farther from spawn only after vanilla placement fails. Keep biome and safety checks.
+
+## V0.3.96 开局操作 / Setup controls
+
+- 开局使用与经营时一致的联机状态、延迟、拖动柄和聊天入口。队友确认后房主可以直接点击原版开始游戏，保留原有分档时序。
+- Setup now shares the colony status and chat controls. Once guests confirm, the host can use the vanilla Start button directly. The initial save sequence is unchanged.
+
+## V0.3.95 独立选星 / Individual starter selection
+
+- 星群由房主确定。副机原版随机按钮只刷新自己的初始星特质。保留每个席位已选星球的特质，距离或共同规则改变时重新确认。
+- The host chooses the cluster. Guests use the vanilla shuffle button for their own starter traits. Each seat retains its selected traits. Changes to shared rules or distances require confirmation again.
+
+## V0.3.94 预留星球列表 / Reserved planet list
+
+- 主机在开局的「预留」页展开可滚动的星球列表，选定类型后点 + 添加。可重复添加同款，按 W 编号点 × 单独删除。移除后编号依次前移，其他完整配对保留。
+- Hosts can scroll through available starter types in the Reserve tab. Pick a type and press + to add it, including duplicates. Use × beside a world number to remove just that entry. Later IDs shift down and intact pairs stay together.
+
+## V0.3.93 古迹星灾星计时 / Demolior flight clock
+
+- 灾星以目标星球经营者的模拟时间推进。主人暂停或离线时航程暂停，重连不补算断线空档。房主负责公共星图，房主与目标星球主人恢复通信后继续同步。
+- 时间倒退、跳变或长时间没有有效采样时重新对时，单独的时钟异常不再触发公共资源覆盖。已有的资源、交割及事件记录仍按原规则核对。
+- Demolior follows the target owner's simulation clock. Pausing or disconnecting freezes the remote flight. Travel resumes without offline catch-up once the owner and host communicate again.
+- Clock resets, discontinuities and long gaps rebase timing without requesting a resource overwrite. Resource and event ledgers retain their existing checks.
+
+## V0.3.92 开局聊天、重连与 DLC 选星 / Setup chat, reconnection and DLC starts
+
+- 进房后按 Enter 或点聊天，拖动左侧手柄调整位置。大厅、选星和选人共用本次开局的聊天记录。建议房主与玩家全部更新。
+- 开局中断线时保留当前选择并重试，请保持游戏和原房间开启。恢复后核对并重新确认。退出游戏、主动离房或房主关闭原房间不能靠这项功能续接。
+- 各席可选大家共有的 DLC 初始星球，不要求房主先打开对应的混搭选项。原版混搭仍控制其余星图内容。
+- 进图后清除增员选人页的残留引用。中文选词时区分提交文字和发送，补收输入法整词提交，避免重复输入。
+- 右侧名单统一订阅状态样式，收到有效订阅后可展开并查看新增席位的初始星球。
+- Clear the late-join crew screen reference after selection. Handle IME word commits separately from sending and avoid duplicate input.
+- Keep subscription labels consistent and reveal late joiners’ starting worlds after receiving their snapshots.
+- 公共结算差异改在房间页底部处理，展开后仍保留成员及延迟。已结束的同一撞击体的旧航迹不再触发核对，陨石航迹显示失败单独重试，保留事件交割及公共结算检查。
+- Review public settlement differences below the roster without hiding player latency. Ignore late tracks for the same resolved impactor and isolate meteor track errors while retaining event ledger checks.
+- Press Enter or click Chat after joining. Drag the left grip to move it. Lobby, asteroid and crew selection share a temporary history. Update all clients.
+- Leave the game and original room open during connection loss. Verify and reconfirm your choices on reconnect. Quitting, leaving or closing the room ends automatic setup recovery.
+- Shared DLC starters are selectable independently of the host's mixing options. Vanilla mixing still applies to the rest of the cluster.
+
+## V0.3.91 开局特质与联机界面 / Starting traits and multiplayer panels
+
+- 共同开局时，副机可在确认前点击「随机特质」，只重抽自己的初始星球。已经确认时先取消确认。固定特质星球可能没有其他组合。该选择不包含在原版星图坐标里，请各端使用 0.3.91。
+- 游泳特质按各自星球的水生标签判断，保留原版仿生人例外。房主可切换间距、传送器和预留设置。TCP 大厅默认只展示下一个空席位，点击「全部席位码」可展开。
+- Before confirming, guests can reroll traits for their own starting asteroid. Undo confirmation first if needed. Some worlds have no alternate set. Vanilla coordinates do not encode personal rerolls. Use 0.3.91 on all clients.
+- Swimming follows each player's aquatic start, with the vanilla bionic exception. Host settings use separate tabs for spacing, teleporters and reserves. The TCP lobby shows one open seat by default. Expand the code list to see the others.
+
+## V0.3.90 断点续传和旧档恢复 / Resume and recovery
+
+- 房主分配后，新人确认选人前星球继续休眠。房主可在「房间与改派」二次确认撤销，再重新分配。断线后请在同一台电脑的主菜单重新加入原房间，使用原席位码并再次请求分配。已保存选人结果的玩家请读取自己的最新档。
+- 保留 GalaxyFreight/Four/Enrollment 与 Invites，勿公开其中的身份信息。房主读取旧档时，只在原有席位、归属和历史分支均相符时补入已确认的席位。不会恢复其他玩家的本地进度。旧版没有的增员记录无法补建。
+- Reserves stay dormant until crew confirmation. The host can revoke a pending offer in the room panel with a second click. After an interruption, rejoin from the same profile and request the seat again using the original invitation. Once the crew is saved, load your latest personal save.
+- Keep GalaxyFreight/Four/Enrollment and Invites private and intact. Loading an older host save restores committed seats only when the previous roster, ownership and branch match. This does not restore other players’ local progress or reconstruct records from earlier versions.
 
 ## V0.3.87–89 预留星球与在线增员 / Reserve worlds and live enrollment
 
 - 建图时添加预留星球并按世界编号设置传送器配对。已有存档不能凭空新增预留星球。
-- 在线分配预留星球只需要房主和新玩家。其他玩家可继续经营，离线玩家下次连接房主时自动补齐新增席位。使用此功能的玩家请先更新至 0.3.89。房主在「房间与改派」邀请 Steam 好友，或点击「复制新玩家席位码」并单独提供 TCP 地址和新码。
+- 在线分配预留星球只需要房主和新玩家。其他玩家可继续经营，离线玩家下次连接房主时自动补齐新增席位。使用此功能的玩家请先更新至 0.3.90。房主在「房间与改派」邀请 Steam 好友，或点击「复制新玩家席位码」并单独提供 TCP 地址和新码。
 - 新玩家从主菜单加入后点击「没有本人存档 · 等待房主分配星球」。房主核对访客名称，点击「分配预留星球」，选择 W 编号并确认。房主等待本机保存完成。新玩家留在房间中，收到存档后自动载入，再独立选人。
-- 若自动发档中断，请保留各自的增员档，核对批次后由房主只向新玩家提供相应席位文件。不要将房主档或席位码公开。未选择在线访客的手工增员仍沿用原分档流程。
+- 若自动发档中断，按上方步骤重连。不要将房主档或席位码公开。未选择在线访客的手工增员仍沿用原分档流程。
 
 - At world creation, add reserve worlds and pair teleporters by world ID. Existing maps need an unused reserve.
-- Live reserve assignment requires only the host and newcomer. Other players can keep playing. Offline members receive missing seats when they reconnect to the host. Use 0.3.89 on all clients for this feature. Invite the newcomer via Steam or privately share the TCP address and new player code from the room panel.
+- Live reserve assignment requires only the host and newcomer. Other players can keep playing. Offline members receive missing seats when they reconnect to the host. Use 0.3.90 on all clients for this feature. Invite the newcomer via Steam or privately share the TCP address and new player code from the room panel.
 - Join from the main menu and request a planet. The host checks the visitor name, chooses Assign reserve, selects the world ID and confirms. Keep the room open while the game saves. Only the newcomer loads a file and selects a crew.
-- If delivery fails, retain the matching enrollment saves. Share only the new seat's file privately. Manual enrollment without a visitor still uses the earlier file-based flow.
+- If delivery fails, follow the reconnection steps above. Manual enrollment without a visitor still uses the earlier file-based flow.
 
 ## V0.3.86 正式版前稳定性审查 / Pre-release stability review
 

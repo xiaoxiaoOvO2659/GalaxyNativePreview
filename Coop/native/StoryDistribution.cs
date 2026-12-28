@@ -97,7 +97,36 @@ namespace GalaxyCoop.Native
             [ThreadStatic] private static bool searching;
             private static void Postfix(ref TerrainCell __result,Rule rule,bool guarantee,
                 WorldGenSettings settings,System.Reflection.MethodBase __originalMethod,object[] __args){
-                if(searching || __result!=null || !guarantee || !IsStoryRule(settings,rule))return;
+                if(searching || __result!=null || !guarantee)return;
+                if(draw!=null && draw.Facilities.Contains(settings) &&
+                    settings.world.filePath=="expansion1::worlds/ForestMoonlet" &&
+                    rule.names!=null && rule.names.Count>0 &&
+                    rule.names.All(n=>n!=null && n.StartsWith("expansion1::poi/warp/",StringComparison.Ordinal)) &&
+                    rule.allowedCellsFilter!=null){
+                    var ring=rule.allowedCellsFilter.FirstOrDefault(f=>f.command==Filter.Command.Replace &&
+                        f.tagcommand==Filter.TagCommand.DistanceFromTag && f.tag=="AtStart" && f.maxDistance==2);
+                    if(ring==null)return;
+                    var duplicate=AccessTools.Method(typeof(object),"MemberwiseClone");
+                    var local=(Rule)duplicate.Invoke(rule,null);
+                    var wider=(Filter)duplicate.Invoke(ring,null);
+                    var list=new List<Filter>(rule.allowedCellsFilter);
+                    list[list.IndexOf(ring)]=wider;
+                    AccessTools.Property(typeof(Rule),"allowedCellsFilter").SetValue(local,list,null);
+                    var retry=(object[])__args.Clone();
+                    retry[1]=local;
+                    searching=true;
+                    try{
+                        foreach(int radius in new[]{3,4,8,99}){
+                            AccessTools.Property(typeof(Filter),"maxDistance").SetValue(wider,radius,null);
+                            __result=(TerrainCell)__originalMethod.Invoke(null,retry);
+                            if(__result==null)continue;
+                            Debug.Log("[Galaxy Warp] Forest fallback radius="+radius+" seat="+(Array.IndexOf(draw.Facilities,settings)+1)+" template="+__args[0]);
+                            break;
+                        }
+                    }finally{searching=false;}
+                    return;
+                }
+                if(!IsStoryRule(settings,rule))return;
                 var clone=AccessTools.Method(typeof(object),"MemberwiseClone");
                 var copy=(Rule)clone.Invoke(rule,null);
                 var args=(object[])__args.Clone();

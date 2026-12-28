@@ -19,9 +19,8 @@ namespace GalaxyCoop.Native
         // Do not expose other worlds or reveal neighboring star chart cells.
         private static WorldContainer committedView;
         private static void ShowCommittedWorld(SubscribedPlanet mark,WorldContainer world,int publisher){
-            int owner;
-            if(world==null || world.IsDiscovered || world.IsModuleInterior || publisher==mark.FourSeat ||
-                mark.FourOwners==null || !mark.FourOwners.TryGetValue(world.id,out owner) || owner!=publisher ||
+            if(mark==null || world==null || world.IsDiscovered || world.IsModuleInterior || publisher<0 || publisher==mark.FourSeat ||
+                SeatOf(mark,world.id)!=publisher || Reserved387(mark,world.id) ||
                 !PeerPlanet(mark,world.id))return;
             try{committedView=world;world.SetDiscovered(false);}
             catch(Exception e){if(!PairRoom.ViewFault(e))throw;PairRoom.ViewWarning("selector W"+world.id,e);}

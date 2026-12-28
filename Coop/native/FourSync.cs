@@ -606,6 +606,7 @@ namespace GalaxyCoop.Native
                     Group.Notify(LocaleGT.T(reason));
                 }
             }
+            private float resume390;
             internal void Tick(){
                 UpdatePresence();
                 try{ServiceAssists();}catch(Exception ex){Debug.LogWarning("[GT Assist] "+ex.Message);}
@@ -640,7 +641,9 @@ namespace GalaxyCoop.Native
                 if(change==null && committing==null && !Applying && activeSave==null && Game.Instance.CanSave())CommunityTick();
                 if(Time.realtimeSinceStartup>=resumeAux[4])try{RestoreStored();}catch(Exception fault){DelayAux(4,"RestoreStored",fault);}
                 if(instance==Guid.Empty)return;
-                if(me==0 && pending389!=null)CommitReserve389();
+                if(me==0){if(pending389!=null)CommitReserve389();Finalize390();
+                    if(Time.realtimeSinceStartup>=resume390){resume390=Time.realtimeSinceStartup+3;try{CloseOffers390();}catch(Exception e){Debug.LogWarning("[Galaxy Join] "+e.Message);}}
+                }
                 CheckGroupSave();
                 if(change==null && Time.realtimeSinceStartup>=resumeAux[5])try{ViewTick();}catch(Exception fault){DelayAux(5,"ViewTick",fault);}
                 if(ResumePrimary())return;

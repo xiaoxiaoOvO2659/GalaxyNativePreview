@@ -160,6 +160,7 @@ namespace GalaxyCoop.Native
                 }
                 pad.ScheduleNewBaseEvents();w.SetDupeVisited();
                 CameraController.Instance.SnapTo(pad.transform.position,9);
+                m.InitialPopulation=m.Candidates387.Length;
                 m.ReserveChoosing=false;m.Candidates387=null;return true;
             }
             private static void PlaceBionicSupplies(int cell)

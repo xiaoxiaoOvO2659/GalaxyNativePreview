@@ -107,7 +107,7 @@ namespace GalaxyCoop.Native
             if(!Ready){Error="等待连接恢复";return;}
             if(!PairProtocol.ValidMessage(text)){Error="请输入有效的单行文字";return;}
             if(Broadcast!=null){
-                if(!NativeMod.AssistanceInput(this,text) && !Broadcast(text)){Error="请等待好友连接或上一条消息送达";return;}
+                if((this==NativeMod.SetupChat392 || !NativeMod.AssistanceInput(this,text)) && !Broadcast(text)){Error="请等待好友连接或上一条消息送达";return;}
                 Draft="";Error=null;Follow=true;return;
             }
             if(outgoing.Count>=8){Error="有消息等待确认，请稍后再发";return;}
@@ -266,6 +266,36 @@ namespace GalaxyCoop.Native
                 finally{if(restore)savedWindow=savedContext=IntPtr.Zero;}
             }
         }
+        private int commitFrame392=-1;
+        private string commit392="",early392="";
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static string FrameCommit392(){
+            var raw=Application.isFocused?Input.inputString:null;
+            if(string.IsNullOrEmpty(raw))return "";
+            var result=new System.Text.StringBuilder();
+            foreach(char ch in raw){
+                if(result.Length>=PairProtocol.ChatLimit)break;
+                if(ch>=128 && !char.IsControl(ch))result.Append(ch);
+            }
+            return result.ToString();
+        }
+        private void CheckCommit392(){
+            if(commitFrame392==Time.frameCount)return;
+            commitFrame392=Time.frameCount;early392="";
+            commit392=typing?FrameCommit392():"";
+            if(commit392.Length>0)imeFrame=Time.frameCount;
+        }
+        private static string Insert392(string draft,TextEditor editor,string value){
+            int a=editor==null?draft.Length:Mathf.Clamp(editor.cursorIndex,0,draft.Length);
+            int b=editor==null?a:Mathf.Clamp(editor.selectIndex,0,draft.Length);
+            int start=Math.Min(a,b),end=Math.Max(a,b);
+            int length=Math.Min(value.Length,PairProtocol.ChatLimit-draft.Length+end-start);
+            if(length>0 && char.IsHighSurrogate(value[length-1]))length--;
+            if(length<=0)return draft;
+            var result=draft.Substring(0,start)+value.Substring(0,length)+draft.Substring(end);
+            if(editor!=null){editor.text=result;editor.cursorIndex=editor.selectIndex=start+length;}
+            return result;
+        }
         private string ReadDraft(Rect box,string draft){
             if(!editorChecked){
                 editorChecked=true;
@@ -277,8 +307,22 @@ namespace GalaxyCoop.Native
             if(chatStyle==null)chatStyle=new GUIStyle(field){fontSize=16};
             EditMode(true);
             if(Input.imeCompositionMode!=IMECompositionMode.On)Input.imeCompositionMode=IMECompositionMode.On;
+            // A committed word may be present without any character events. Consume it
+            // before Enter is processed, then suppress matching events in this frame.
+            var ev=Event.current;
+            string insert="";
+            if(!composing && commit392.Length>0){
+                early392=insert=commit392;
+                commit392="";
+            }
+            if(ev.type==EventType.KeyDown && ev.character>=128 && !char.IsControl(ev.character) && !char.IsSurrogate(ev.character)){
+                if(early392.Length>0 && early392[0]==ev.character)early392=early392.Substring(1);
+                else insert+=ev.character;
+                imeFrame=Time.frameCount;ev.Use();
+            }
             GUI.SetNextControlName(Composer);
             if(chatEditor==null){
+                if(insert.Length>0)draft=Insert392(draft,null,insert);
                 string raw=GUI.TextField(box,draft,PairProtocol.ChatLimit,chatStyle);
                 GUI.FocusControl(Composer);
                 if(Event.current.type==EventType.Repaint)AnchorIme(box,chatStyle.GetCursorPixelPosition(box,new GUIContent(raw),raw.Length).x);
@@ -291,6 +335,7 @@ namespace GalaxyCoop.Native
             if((focusDraft || (draft.Length==0 && !composing)) &&
                (editor.cursorIndex>draft.Length || editor.selectIndex>draft.Length))
                 editor.cursorIndex=editor.selectIndex=draft.Length;
+            if(insert.Length>0)draft=Insert392(draft,editor,insert);
             var content=new GUIContent(draft);
             chatEditor(box,composerId,content,false,PairProtocol.ChatLimit,chatStyle);
             if(Event.current.type==EventType.Repaint){
@@ -337,7 +382,7 @@ namespace GalaxyCoop.Native
                 layer.transform.SetParent(transform,false);
                 var canvas=layer.GetComponent<Canvas>();
                 canvas.renderMode=RenderMode.ScreenSpaceOverlay;canvas.sortingOrder=32760;
-                shields=new RectTransform[5];
+                shields=new RectTransform[7];
                 for(int i=0;i<shields.Length;i++){
                     var o=new GameObject("Panel hit area",typeof(RectTransform),typeof(UnityEngine.UI.Image));
                     var rt=(RectTransform)o.transform;rt.SetParent(layer.transform,false);
@@ -346,6 +391,8 @@ namespace GalaxyCoop.Native
                     shields[i]=rt;
                 }
             }
+            SizeShield(shields[5],draftRoom392!=null?grip392:default(Rect));
+            SizeShield(shields[6],open392?box392:default(Rect));
             SizeShield(shields[0],launcher);
             SizeShield(shields[1],quickChat?transcript:expanded?pane:default(Rect));
             SizeShield(shields[2],toast);
@@ -386,7 +433,7 @@ namespace GalaxyCoop.Native
                 if(mouse){
                     var p=Input.mousePosition;
                     var at=new Vector2(p.x,Screen.height-p.y)/ui.zoom;
-                    if(!(ui.quickChat && ui.transcript.Contains(at)) && !ui.launcher.Contains(at) && !ui.toast.Contains(at) && !(ui.expanded && ui.pane.Contains(at)))return true;
+                    if(!(ui.draftRoom392!=null && (ui.grip392.Contains(at) || ui.open392 && ui.box392.Contains(at))) && !(ui.quickChat && ui.transcript.Contains(at)) && !ui.launcher.Contains(at) && !ui.toast.Contains(at) && !(ui.expanded && ui.pane.Contains(at)))return true;
                 }else if(!ui.typing && !(NativeMod.SubscriptionAvailable &&
                     (__0==(KKeyCode)KeyCode.Return || __0==(KKeyCode)KeyCode.KeypadEnter) && ChatKey()))return true;
                 __result=false;return false;
@@ -548,8 +595,8 @@ namespace GalaxyCoop.Native
         private void RecentChat(RoomChat room){
             if(Event.current.type!=EventType.Repaint)return;
             float x=launcher.x,y=ChatTop(room),width=launcher.width;
-            var hint=NativeMod.HudMessage;
-            if(room!=null && NativeMod.SafetyReason==null && !NativeMod.HasRetry){
+            var hint=room==draftRoom392?null:NativeMod.HudMessage;
+            if(room!=null && room!=draftRoom392 && NativeMod.SafetyReason==null && !NativeMod.HasRetry){
                 if(room.InHistory(hint))hint=null;
                 hint=room.Toast??hint;
             }
@@ -616,10 +663,7 @@ namespace GalaxyCoop.Native
                !(quickChat?transcript:pane).Contains(Event.current.mousePosition) && !launcher.Contains(Event.current.mousePosition)){
                 quickChat=false;LeaveField();
             }
-            if(colony){
-                Block(new Rect(launcher.x,launcher.y,24,40),tile);
-                for(int i=0;i<3;i++)Block(new Rect(launcher.x+6,launcher.y+14+i*5,12,2),muted);
-            }
+            if(colony)DockGrip396(launcher);
             var launch=launcher;launch.xMin+=grip;
             launch.width-=chatWidth+reconnectWidth+(pinWidth>0?pinWidth+2:0);
             var state=NativeMod.FourSave?(NativeMod.FourActive?(room!=null && room.Online?room.Ping:"等待队友"):"本地离线"):
@@ -648,7 +692,7 @@ namespace GalaxyCoop.Native
                 toast=new Rect(launcher.x,ChatTop(room)-40,launcher.width,36);
                 if(Hit(toast,NativeMod.UpgradeInvitation?"保留双人档   ·   同意升级多人":"房主请求共同保存   ·   同意并保存",mint,ink,14))NativeMod.QueuePoint();
             }
-            if(!expanded){CloseRebuild372();hiddenSafety=confirmGoods=hiddenReview=confirmReview=null;deferredReviews370.Clear();safetyScroll=Vector2.zero;diagnosticOpen=false;LeaveField();ClearTcp();return;}
+            if(!expanded){inspectPublic392=null;CloseRebuild372();hiddenSafety=confirmGoods=hiddenReview=confirmReview=null;deferredReviews370.Clear();safetyScroll=Vector2.zero;diagnosticOpen=false;LeaveField();ClearTcp();return;}
             if(room==null)quickChat=authorityTab=false;
             GUI.BeginGroup(pane);
             try{
@@ -889,17 +933,17 @@ namespace GalaxyCoop.Native
         }
         private void DrawChat(RoomChat room){
             Band(100,noticeHistory?"通知历史":room.Broadcast!=null?"房间聊天":"双人聊天","");
-            if(Hit(new Rect(394,102,126,28),noticeHistory?"返回聊天":"通知历史",noticeHistory?plum:tile,light,14)){
+            if(room!=draftRoom392 && Hit(new Rect(394,102,126,28),noticeHistory?"返回聊天":"通知历史",noticeHistory?plum:tile,light,14)){
                 noticeHistory=!noticeHistory;
                 if(noticeHistory){LeaveField();room.NoticeScroll=Vector2.zero;}
                 else{focusDraft=true;EditMode(true);}
             }
             if(noticeHistory){DrawNotices(room);return;}
-            var action=room.Broadcast!=null && room.Ready?NativeMod.AssistAction:null;
+            var action=room!=draftRoom392 && room.Broadcast!=null && room.Ready?NativeMod.AssistAction:null;
             if(action!=null && Hit(new Rect(146,102,116,28),action,tile,light,14))
                 NativeMod.AssistanceInput(room,action=="请求协作"?"/assist":action=="退出协作"?"/leaveassist":"/endassist");
             float start=action!=null?267:150;
-            Text(new Rect(start,100,384-start,32),room.Ready?(NativeMod.PeerMode?"好友直连":room.Ping):"等待好友连接",muted,13,TextAnchor.MiddleRight);
+            Text(new Rect(start,100,384-start,32),room.Ready?(room==draftRoom392?"已连接":NativeMod.PeerMode?"好友直连":room.Ping):"等待好友连接",muted,13,TextAnchor.MiddleRight);
             const float view=253;
             Block(new Rect(16,136,510,view),well);
             if(room.Revision!=logRevision){
@@ -934,6 +978,7 @@ namespace GalaxyCoop.Native
             if(!room.Follow && Hit(new Rect(363,354,137,30),room.Unread==0?"回到最新":room.Unread+" 条新消息",mint,ink,13))room.Follow=true;
             var e=Event.current;
             composing=!string.IsNullOrEmpty(Input.compositionString);
+            CheckCommit392();
             if(composing)imeFrame=Time.frameCount;
             bool enter=e.type==EventType.KeyDown && (e.keyCode==KeyCode.Return || e.keyCode==KeyCode.KeypadEnter);
             bool send=typing && enter && !composing && Time.frameCount-imeFrame>1;
@@ -943,13 +988,14 @@ namespace GalaxyCoop.Native
             if(text!=room.Draft){room.Draft=text;room.Error=null;}
             bool ok=room.Ready && PairProtocol.ValidMessage(room.Draft);
             bool click=Hit(new Rect(442,403,84,42),"发送",ok?mint:tile,ok?ink:muted);
-            if((click || send) && !string.IsNullOrWhiteSpace(room.Draft)){
+            if((click && !composing && commit392.Length==0 || send) && !string.IsNullOrWhiteSpace(room.Draft)){
                 room.Submit();GUI.FocusControl(null);focusDraft=true;
                 if(room.Draft.Length==0){
                     if(chatEditor!=null && composerId!=0){
                         var editor=(TextEditor)GUIUtility.GetStateObject(typeof(TextEditor),composerId);
                         editor.cursorIndex=editor.selectIndex=0;
                     }
+                    if(open392){open392=false;LeaveField();}
                     if(quickChat){quickChat=false;LeaveField();}
                 }
             }
@@ -1101,10 +1147,81 @@ namespace GalaxyCoop.Native
             ExportButton();return true;
         }
         internal void CloseBuildPanel(){expanded=false;}
+        private RoomChat draftRoom392;
+        private void DockGrip396(Rect r){
+            Block(new Rect(r.x,r.y,24,40),tile);
+            for(int i=0;i<3;i++)Block(new Rect(r.x+6,r.y+14+i*5,12,2),muted);
+        }
+        private static string SetupDelay396(RoomChat room){
+            if(!room.Ready)return room.Ping;
+            if(NativeMod.FourGuest)return NativeMod.GuestDelay;
+            var host=NativeMod.Opening;
+            int ping=0;
+            if(host!=null && NativeMod.FourHost){
+                for(int i=0;i<NativeMod.RoomSize-1 && i<NativeMod.LobbyPing.Length;i++)
+                    if(host.HasSeat(i))ping=Math.Max(ping,NativeMod.LobbyPing[i]);
+            }
+            return ping>0?ping+" ms":room.Ping;
+        }
+        private Vector2? dock392;
+        private Rect grip392,box392;
+        private bool open392;
+        private void OpeningChat392(RoomChat room,bool setup){
+            var ev=Event.current;
+            float w=Screen.width/zoom,h=Screen.height/zoom;
+            float width=setup?Mathf.Clamp((w-h*1.06f)*.5f-16,196,232):232;
+            var pos=new Rect(12,h-128,width,40);
+            if(!setup && !dock392.HasValue)pos.x=Mathf.Max(12,w-width-12);
+            grip392=StartMap.FloatPanel(pos,ref dock392,724039,24);
+            grip392.x=Mathf.Clamp(grip392.x,4,w-width-4);
+            grip392.y=Mathf.Clamp(grip392.y,92,h-(setup?98:44));
+            box392=new Rect(Mathf.Clamp(grip392.x,5,w-547),Mathf.Clamp(grip392.y-400,4,h-400),542,395);
+            DockGrip396(grip392);
+            var state396=new Rect(grip392.x+24,grip392.y,width-86,40);
+            if(Hit(state396,"",tile,light)){
+                if(setup)StartMap.ToggleSetup396();
+                else expanded=!expanded;
+                if(open392){open392=false;LeaveField();}
+            }
+            DockStatus(state396,room,false,SetupDelay396(room));
+            bool click=Hit(new Rect(grip392.xMax-62,grip392.y,62,40),room.Unread>0?"聊天 "+room.Unread:"聊天",
+                room.Unread>0?mint:tile,room.Unread>0?ink:light);
+            bool enter=ev.type==EventType.KeyDown && (ev.keyCode==KeyCode.Return || ev.keyCode==KeyCode.KeypadEnter);
+            if(open392){
+                if(click || ev.type==EventType.KeyDown && ev.keyCode==KeyCode.Escape && !composing ||
+                    ev.type==EventType.MouseDown && !box392.Contains(ev.mousePosition) && !grip392.Contains(ev.mousePosition)){
+                    if(ev.type==EventType.KeyDown)ev.Use();
+                    open392=false;LeaveField();
+                }
+            }else if(click || enter && !TextInputActive() && !typing){
+                if(enter)ev.Use();
+                open392=focusDraft=true;noticeHistory=false;room.Follow=true;
+            }
+            if(open392)Transcript374(room,box392);
+            else{
+                var old=launcher;launcher=grip392;
+                try{RecentChat(room);}finally{launcher=old;}
+            }
+        }
+        private void Init392(){
+            if(label!=null)return;
+            label=new GUIStyle(GUI.skin.label){richText=false,wordWrap=true,clipping=TextClipping.Clip,padding=new RectOffset(0,0,0,0)};
+            body=new GUIStyle(label){fontSize=16,alignment=TextAnchor.UpperLeft,padding=new RectOffset(1,1,0,0)};body.normal.textColor=light;
+            field=new GUIStyle(GUI.skin.textField){richText=false,fontSize=16,alignment=TextAnchor.MiddleLeft,padding=new RectOffset(9,9,3,3)};
+        }
         private void OnGUI(){
             if(NativeMod.ClosingRoom)return;
+            var draftChat=NativeMod.SetupChat392;
+            if(draftRoom392!=draftChat){
+                if(open392)LeaveField();
+                open392=false;draftRoom392=draftChat;logRevision=-1;
+            }
             if(NativeMod.CrewOpen388 || NativeMod.OpeningGui()){
-                uiFrame=-10;LeaveField();
+                uiFrame=-10;zoom=1;
+                if(draftChat!=null){
+                    Init392();uiFrame=Time.frameCount;
+                    OpeningChat392(draftChat,true);
+                }else LeaveField();
                 if(Event.current.type==EventType.Repaint){
                     zoom=1;Shield();
                     for(int i=0;i<3;i++)SizeShield(shields[i],default(Rect));
@@ -1120,11 +1237,7 @@ namespace GalaxyCoop.Native
                 }
                 visibleRoom=room;logRevision=-1;quickChat=false;LeaveField();
             }
-            if(label==null){
-                label=new GUIStyle(GUI.skin.label){richText=false,wordWrap=true,clipping=TextClipping.Clip,padding=new RectOffset(0,0,0,0)};
-                body=new GUIStyle(label){fontSize=16,alignment=TextAnchor.UpperLeft,padding=new RectOffset(1,1,0,0)};body.normal.textColor=light;
-                field=new GUIStyle(GUI.skin.textField){richText=false,fontSize=16,alignment=TextAnchor.MiddleLeft,padding=new RectOffset(9,9,3,3)};
-            }
+            Init392();
             zoom=Mathf.Min(Mathf.Clamp(Screen.height/960f,1f,1.6f),Screen.height/720f,Screen.width/760f);
             if(zoom<=0)return;
             uiFrame=Time.frameCount;
@@ -1137,7 +1250,11 @@ namespace GalaxyCoop.Native
                     if(Event.current.type==EventType.Repaint){Shield();SizeShield(shields[1],new Rect(0,0,Screen.width/zoom,Screen.height/zoom));}
                     return;
                 }
-                PickPin(room);PaintPin(room);if(choosing!=null)return;Dash(room,Screen.width/zoom,Screen.height/zoom);
+                if(draftChat!=null && open392)OpeningChat392(draftChat,false);
+                else{
+                    PickPin(room);PaintPin(room);if(choosing!=null)return;Dash(room,Screen.width/zoom,Screen.height/zoom);
+                    if(draftChat!=null)OpeningChat392(draftChat,false);
+                }
                 if(NativeMod.GroupNotice!=null){
                     float cx=Screen.width/zoom/2-235;
                     Block(new Rect(cx,6,470,40),plum);

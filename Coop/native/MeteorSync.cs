@@ -111,7 +111,11 @@ namespace GalaxyCoop.Native
             {
                 if(drivingSky)return true;
                 var mark=__instance.GetComponent<ShowerIdentity>();
-                if(mark!=null)return !GuestChart() && !PeerPlanet(SkyMarker(),mark.Target);
+                if(mark!=null){
+                    if(__instance.GetComponent<LargeImpactorCrashStamp>()!=null)
+                        return LocalImpactClock393(mark.Target);
+                    return !GuestChart() && !PeerPlanet(SkyMarker(),mark.Target);
+                }
                 if(__instance.GetComponent<ClusterMapLongRangeMissileGridEntity>()==null)return true;
                 return !PeerInterceptor(__instance.GetSMI<ClusterMapLongRangeMissile.StatesInstance>());
             }

@@ -90,6 +90,36 @@ namespace GalaxyCoop.Native
             return SteamManager.Initialized && SteamUser.BLoggedOn();
         }
 
+        // Keep the original client, map/crew draft and owner through a Steam interruption.
+        private OpeningGuest retryDraft392;
+        private CSteamID retryOwner392,retryUser392;
+        private float retryAt392;
+        private bool HoldDraft392(){
+            var guest=NativeMod.SteamDraft392;
+            if(guest==null || guest.Steam!=this || guest.Lobby==0 || directScope!=0)return false;
+            if(retryDraft392==guest)return true;
+            if(!steamFour || IsHost || owner==CSteamID.Nil || guest.Lobby!=LobbyId)return false;
+            retryDraft392=guest;retryOwner392=owner;retryUser392=local;
+            ResetRoom("等待房主恢复响应，正在重新读取开局状态…",false,true);
+            retryAt392=Time.realtimeSinceStartup+2;
+            return true;
+        }
+        private bool RejoinDraft392(float now){
+            if(retryDraft392==null)return false;
+            if(retryDraft392!=NativeMod.SteamDraft392 || SteamUser.GetSteamID()!=retryUser392){
+                LeaveOpeningRoom();return true;
+            }
+            if(HasLobby)return false;
+            if(working){
+                if(now>=operationDeadline)ResetRoom("Steam 建房或加入超时，可重新尝试",true,true);
+                return true;
+            }
+            if(now>=retryAt392){
+                retryAt392=now+8;
+                Join(new CSteamID(retryDraft392.Lobby),true);
+            }
+            return true;
+        }
         internal void FourFailure(string why){CloseFour();SetStatus(why);}
         private void Update()
         {
@@ -103,6 +133,7 @@ namespace GalaxyCoop.Native
             {
                 if (!SteamReady())
                 {
+                    if(HoldDraft392()){wasOffline=true;return;}
                     if (HasLobby || working){if(steamFour)NativeMod.LostSteam();else NativeMod.RetrySteamFailure();ResetRoom("Steam 已离线，请登录后重新建房", false);}
                     else if (!wasOffline) SetStatus("Steam 未连接，恢复在线后可以重新建房");
                     wasOffline = true;
@@ -112,6 +143,7 @@ namespace GalaxyCoop.Native
                 if (!started) Initialize();
                 else if (wasOffline) SetStatus("Steam 已恢复，可重新建房或接受邀请");
                 wasOffline = false;
+                if(RejoinDraft392(entered))return;
                 TickReclaim(entered);
                 DiscoveryTick();
                 if (working && Time.realtimeSinceStartup >= operationDeadline){
@@ -125,6 +157,7 @@ namespace GalaxyCoop.Native
                 }
                 if (directScope==0 && !AllowOwnerLookup(SteamMatchmaking.GetLobbyOwner(lobby),entered))
                 {
+                    if(HoldDraft392())return;
                     if(testingReturn)ResetRoom("房主或存档不匹配，正在重新查找",true);
                     else if(steamFour && NativeMod.ContinueSteam())DetachLobby();
                     else {if(steamFour)NativeMod.LostSteam();ResetRoom("原房间不可用。已配对的玩家会重试，也可接受新邀请。", true);}
@@ -198,6 +231,7 @@ namespace GalaxyCoop.Native
                     if(entered-updateFaultSince<12)return;
                 }
                 TraceNet("update exception "+error.GetType().Name);
+                if(HoldDraft392())return;
                 if (HasLobby || working){if(steamFour)NativeMod.LostSteam();else NativeMod.RetrySteamFailure();ResetRoom(error.Message, started && !wasOffline);}
                 else SetStatus(error.Message);
             }
@@ -314,7 +348,7 @@ namespace GalaxyCoop.Native
             {
                 working = true;
                 operationDeadline = Time.realtimeSinceStartup + 20f;
-                testingReturn=background;
+                testingReturn=background && retryDraft392==null;
                 joining = requested;
                 SetStatus("正在加入邀请的房间");
                 var call = SteamMatchmaking.JoinLobby(requested);
@@ -344,7 +378,12 @@ namespace GalaxyCoop.Native
             }
             lobby = entered;
             owner = SteamMatchmaking.GetLobbyOwner(lobby);
-            steamFour=SteamMatchmaking.GetLobbyData(lobby,LobbyKey)==FourVersion && (Game.Instance==null || NativeMod.FourSave) && !NativeMod.PairConfigured;
+            if(retryDraft392!=null && (retryDraft392!=NativeMod.SteamDraft392 || entered.m_SteamID!=retryDraft392.Lobby ||
+                !expected || owner!=retryOwner392 || SteamUser.GetSteamID()!=retryUser392 || SteamMatchmaking.GetLobbyData(lobby,LobbyKey)!=FourVersion)){
+                ResetRoom("房间阶段或配置码不符。续玩请先载入本机联机档，并核对双方版本和 DLC。",true,true);return;
+            }
+            steamFour=SteamMatchmaking.GetLobbyData(lobby,LobbyKey)==FourVersion && (Game.Instance==null || NativeMod.FourSave || retryDraft392!=null) && !NativeMod.PairConfigured;
+            if(retryDraft392!=null){retryDraft392=null;BeginCheck(Time.realtimeSinceStartup);return;}
             if(!CheckDiscovery()){NativeMod.RetrySteamFailure();ResetRoom("房主或存档不匹配，正在重新查找",true);return;}
             if (!expected || owner == CSteamID.Nil || owner == local ||
                 SteamMatchmaking.GetLobbyData(lobby, LobbyKey) != (steamFour?FourVersion:RoomVersion))
@@ -595,7 +634,8 @@ namespace GalaxyCoop.Native
 
         internal void LeaveOpeningRoom()
         {
-            if (HasLobby && !IsHost) ResetRoom("Left Steam room", true);
+            if(retryDraft392!=null){retryDraft392=null;ResetRoom("Left Steam room",SteamReady(),true);}
+            else if (HasLobby && !IsHost) ResetRoom("Left Steam room", true);
         }
 
         private void ResetRoom(string message, bool contactSteam,bool retainPeers=false)
@@ -644,7 +684,7 @@ namespace GalaxyCoop.Native
             showFriends = false;
             friends.Clear();
             FailPending(message);
-            if (old != 0) NativeMod.SteamRoomClosed(old);
+            if (old != 0 && retryDraft392==null) NativeMod.SteamRoomClosed(old);
             SetStatus(message);
         }
 

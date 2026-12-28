@@ -32,6 +32,17 @@ namespace GalaxyCoop.Native
         {
             private double lastStormTime=-1,stormRemainder;
             private int contactTicks;
+            private float lastSample393=-1,nextClockWarning393;
+            private void ResetOwnerClock393(){
+                lastStormTime=-1;lastSample393=-1;
+                stormRemainder=0;contactTicks=0;
+            }
+            private void ClockWarning393(string reason){
+                float now=Time.realtimeSinceStartup;
+                if(now<nextClockWarning393)return;
+                nextClockWarning393=now+30;
+                Debug.LogWarning("[Galaxy OwnerClock] P"+(peerSeat+1)+" "+reason+"; waiting for consecutive samples");
+            }
             private void RegisterSeason(Guid id,int world,string order)
             {
                 var parts=order.Substring(SeasonPrefix.Length).Split('/');
@@ -56,12 +67,23 @@ namespace GalaxyCoop.Native
 
             private void ReceiveStormTime(double time)
             {
-                if(!(time>=0 && time<double.PositiveInfinity))throw new InvalidDataException("无效星球时间");
-                double elapsed=lastStormTime<0?0:time-lastStormTime;
-                if(elapsed< -0.001 || elapsed>120)
-                    throw new InvalidDataException("星球时间跳变，请重新连接并核对存档");
-                lastStormTime=Math.Max(lastStormTime,time);
-                if(elapsed<=0 || !freightReady)return;
+                // This sample is not a resource receipt. A reload, long gap or
+                // disconnected clock must never start a resource settlement.
+                float now=Time.realtimeSinceStartup;
+                if(!(time>=0 && time<double.PositiveInfinity)){
+                    ResetOwnerClock393();ClockWarning393("invalid sample");return;
+                }
+                if(!freightReady || (fourLane && (four==null || !four.SettlementOnline(peerSeat)))){
+                    ResetOwnerClock393();return;
+                }
+                double elapsed=time-lastStormTime;
+                if(lastStormTime<0 || lastSample393<0 || now-lastSample393>10f || elapsed< -0.001 || elapsed>120){
+                    if(lastStormTime>=0)ClockWarning393("resync delta="+elapsed);
+                    ResetOwnerClock393();lastStormTime=time;lastSample393=now;return;
+                }
+                lastSample393=now;
+                if(elapsed<=0)return;
+                lastStormTime=time;
                 stormRemainder+=elapsed;
                 int ticks=(int)Math.Floor((stormRemainder+0.0001)/0.2);
                 if(ticks==0)return;
@@ -69,8 +91,11 @@ namespace GalaxyCoop.Native
                 var storms=ActiveStorms().Where(e=>PeerDestination(e.worldId)).Select(Cloud)
                     .Where(o=>o!=null).Select(o=>o.GetComponent<ClusterTraveler>()).ToList();
                 var impact=ImpactObject();
-                if(impact!=null && replica.ImpactResult==0 && PeerDestination(replica.ImpactWorld))
-                    storms.Add(impact.GetComponent<ClusterTraveler>());
+                if(impact!=null && replica.ImpactResult==0 && PeerDestination(replica.ImpactWorld)){
+                    var route=impact.GetSMI<ClusterMapLargeImpactor.Instance>();
+                    if(route!=null && route.DestinationWorldID==replica.ImpactWorld)
+                        storms.Add(impact.GetComponent<ClusterTraveler>());
+                }
                 if(storms.Count==0)return;
                 var missiles=ClusterGrid.Instance.cellContents.Values.SelectMany(c=>c)
                     .OfType<ClusterMapLongRangeMissileGridEntity>().Where(o=>o!=null)

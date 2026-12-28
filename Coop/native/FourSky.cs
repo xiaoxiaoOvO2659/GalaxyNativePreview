@@ -174,7 +174,7 @@ namespace GalaxyCoop.Native {
         }
         private void ClearPublic(){
             HasStock=false;skyReady=skyAck=false;
-            sentCells.Clear();effort.Clear();lastStormTime=-1;stormRemainder=0;
+            sentCells.Clear();effort.Clear();ResetOwnerClock393();
             if(writing==null){skyInbox=null;mineInbox=null;}
         }
         private void StagePublic(BinaryWriter w){

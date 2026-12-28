@@ -34,41 +34,30 @@ namespace GalaxyCoop.Native {
         editing=NativeMod.Preferences;viewId=id;draftRule=editing.Rule(id).Copy();
         ruleNumber=draftRule.Every.ToString();viewNote=null;viewEditor=true;LeaveField();
     }
-    private Vector2 cycleScroll;
     private void DrawViews(SubscribedPlanet m){
         if(NativeMod.Preferences==null){Text(new Rect(16,105,510,42),status,light,15);return;}
-        float step=514f/Math.Min(4,m.FourHomes.Length);
-        if(m.FourHomes.Length>4)cycleScroll=GUI.BeginScrollView(new Rect(16,90,514,54),cycleScroll,new Rect(16,95,step*m.FourHomes.Length,38));
-        for(int i=0;i<m.FourHomes.Length;i++){
-            float x=16+i*step;
-            Block(new Rect(x,95,step-4,38),well);
-            Block(new Rect(x,95,3,38),SeatColor(i));
-            Text(new Rect(x+4,95,step-10,19),NativeMod.Player(i,9),SeatColor(i),14,TextAnchor.MiddleCenter,true);
-            Text(new Rect(x+4,113,step-10,19),NativeMod.SeatCycle(i),light,13,TextAnchor.MiddleCenter);
-        }
-        if(m.FourHomes.Length>4)GUI.EndScrollView();
         var targets=new List<int>{-1};
         for(int i=0;i<m.FourHomes.Length;i++)if(i!=m.FourSeat)targets.AddRange(NativeMod.Published(m,i));
         if(!viewEditor || editing!=NativeMod.Preferences || !targets.Contains(viewId))EditView(-1);
         int ix=targets.IndexOf(viewId);
         var world=viewId<0?null:ClusterManager.Instance.GetWorld(viewId);
-        Block(new Rect(16,137,510,37),well);
-        if(Hit(new Rect(16,137,38,37),"‹",tile,light,21)) {EditView(targets[(ix+targets.Count-1)%targets.Count]);return;}
-        if(Hit(new Rect(488,137,38,37),"›",tile,light,21)){EditView(targets[(ix+1)%targets.Count]);return;}
+        Block(new Rect(16,98,510,37),well);
+        if(Hit(new Rect(16,98,38,37),"‹",tile,light,21)) {EditView(targets[(ix+targets.Count-1)%targets.Count]);return;}
+        if(Hit(new Rect(488,98,38,37),"›",tile,light,21)){EditView(targets[(ix+1)%targets.Count]);return;}
         string scope=viewId<0?"默认设置  ·  所有未单独设置的星球":
             (world==null?"W"+viewId:world.GetProperName()+"  W"+viewId)+(editing.Custom(viewId)?"   ·   独立设置":"   ·   跟随默认");
-        if(world!=null)WorldArt(world,new Rect(63,138,37,35));
-        Text(new Rect(93,137,360,37),scope,light,16,TextAnchor.MiddleCenter,true);
+        if(world!=null)WorldArt(world,new Rect(63,99,37,35));
+        Text(new Rect(93,98,360,37),scope,light,16,TextAnchor.MiddleCenter,true);
         var rule=draftRule;
         for(int n=0;n<Rule.CustomTier;n++){
-            var slot=new Rect(16+85*n,178,82,33);
+            var slot=new Rect(16+85*n,143,82,33);
             if(Hit(slot,Rule.Names[n],rule.Tier==n?focus:tile,light,14)){rule.Preset(n);viewNote=null;}
             if(Event.current.type==EventType.Repaint && slot.Contains(Event.current.mousePosition))
                 fullText=LocaleGT.T(costHints[n])+"\n"+LocaleGT.T("按预计负载从左到右递增，实际帧率取决于对象数量和刷新间隔。");
         }
         for(int j=0;j<displayOrder.Length;j++){
             int i=displayOrder[j],bit=1<<i;
-            float x=j%2==0?16:273,y=214+34*(j/2);
+            float x=j%2==0?16:273,y=184+40*(j/2);
             bool on=i==7?rule.Hz!=0:(rule.Mask&bit)!=0;
             Block(new Rect(x,y,252,33),well);
             if(Hit(new Rect(x,y,38,33),on?"开":"关",on?plum:ink,on?light:muted,14)){
@@ -95,12 +84,12 @@ namespace GalaxyCoop.Native {
             }
             GUI.enabled=prior;
         }
-        Text(new Rect(20,352,84,34),"刷新间隔",light,14);
-        if(Hit(new Rect(103,352,102,34),timeNames[rule.Mode],tile,light,14)){
+        Text(new Rect(20,346,84,34),"刷新间隔",light,14);
+        if(Hit(new Rect(103,346,102,34),timeNames[rule.Mode],tile,light,14)){
             rule.Mode=(rule.Mode+1)%3;ruleNumber=rule.Mode==1?"1":"10";LeaveField();viewNote=null;
         }
-        if(rule.Mode!=2)ruleNumber=GUI.TextField(new Rect(211,354,57,30),ruleNumber,4);
-        if(Hit(new Rect(274,352,252,34),awayNames[rule.Away],tile,light,14))rule.Away=(rule.Away+1)%3;
+        if(rule.Mode!=2)ruleNumber=GUI.TextField(new Rect(211,348,57,30),ruleNumber,4);
+        if(Hit(new Rect(274,346,252,34),awayNames[rule.Away],tile,light,14))rule.Away=(rule.Away+1)%3;
         if(Hit(new Rect(16,389,140,30),rule.RealTime?"实时事件   开":"实时事件   关",rule.RealTime?plum:tile,light,14)){
             rule.RealTime=!rule.RealTime;viewNote=null;
         }

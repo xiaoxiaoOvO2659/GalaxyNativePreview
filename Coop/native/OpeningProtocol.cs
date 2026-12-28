@@ -100,7 +100,8 @@ namespace GalaxyCoop.Native
                     Value = ReadText(reader, TeamBudget),Nickname = ReadText(reader, 16),Ping=reader.ReadUInt16()
                 };
                 End(reader);
-                if ((edit.Value.Length>128 && (edit.Action!=OpeningAction.Ready || edit.Key!="roster")) || edit.Client == Guid.Empty || edit.Action > OpeningAction.Ready || edit.Revision < 0 ||
+                if(edit.Value.Length>128 && !(edit.Action==OpeningAction.Read && edit.Key.StartsWith("chat392/",StringComparison.Ordinal) && PairProtocol.ValidMessage(edit.Value)) && (edit.Action!=OpeningAction.Ready || edit.Key!="roster"))throw new InvalidDataException("Opening text exceeds the field limit");
+                if (edit.Client == Guid.Empty || edit.Action > OpeningAction.Ready || edit.Revision < 0 ||
                     (edit.Action != OpeningAction.Read && edit.Draft == Guid.Empty))
                     throw new InvalidDataException("Invalid opening edit");
                 return edit;
@@ -282,7 +283,7 @@ namespace GalaxyCoop.Native
     {
         private readonly Guid id = Guid.NewGuid();
         private byte[] contents;
-        private string context;
+        private string context,personalVote395;
         private int revision;
         private int guestReady = -1, hostReady = -1;
         private string receipt;
@@ -325,12 +326,15 @@ namespace GalaxyCoop.Native
             guestReady = hostReady = -1;
         }
 
-        internal OpeningSnapshot Observe(OpeningSnapshot view, string currentContext = null)
+        internal OpeningSnapshot Observe(OpeningSnapshot view, string currentContext = null, string vote395 = null)
         {
             byte[] next = OpeningProtocol.Reply(view);
             if (contents == null || context != currentContext || !next.SequenceEqual(contents))
             {
+                bool keep=vote395!=null && vote395==personalVote395 && guestReady==revision;
                 Invalidate();
+                if(keep)guestReady=revision;
+                personalVote395=vote395;
                 contents = next;
                 context = currentContext;
             }

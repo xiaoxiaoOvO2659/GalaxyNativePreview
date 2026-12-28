@@ -21,6 +21,7 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int[] ReserveIds;
         [KSerialization.Serialize] public int RosterBase389;
         [KSerialization.Serialize] public bool ReserveChoosing;
+        [KSerialization.Serialize] public string Enrollment390;
         [KSerialization.Serialize] public int[] ReservePairs;
         internal MinionStartingStats[] Candidates387;
         internal bool Confirm387;

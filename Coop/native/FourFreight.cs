@@ -12,6 +12,7 @@ namespace GalaxyCoop.Native
         internal static void ReviewPublic(){four.ReviewDeferred();}
         internal static void DeferPublic(){var p=four.PendingPublic;if(p!=null)p.DeferSettlement();}
         internal static string PublicPartner {get{var p=four.PendingPublic;return p==null?"":p.Partner;}}
+        internal static object SettlementTarget392 {get{return four==null?null:four.PendingPublic;}}
         internal static bool PublicApproval {get{return four!=null && FourHost && four.PendingPublic!=null;}}
         internal static void ApprovePublic(){var p=four==null?null:four.PendingPublic;if(p!=null)p.Approve();}
         internal static string IdentityNotice {get{return four==null || four.choices.Count==0?null:four.choices.Peek().Key;}}

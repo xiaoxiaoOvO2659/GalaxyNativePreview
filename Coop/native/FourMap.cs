@@ -83,11 +83,22 @@ namespace GalaxyCoop.Native
             if(primary!=null)primary.Summary=index.ToString();
             foreach(var row in view.Rows.Where(r=>!r.Key.StartsWith("@") && r.Slot!=1)){
                 row.Slot=row.Key==picks[index-1]?2:0;
+                if(row.Slot==2)row.Summary=(traitSeeds391[index-1]>0?traitSeeds391[index-1]:int.Parse(view.Seed)+Layout.worldPlacements.Count+index-1).ToString();
             }
             // Simultaneous first picks cannot invalidate another guest's pending
             // choice. Once all seats have chosen, approvals bind the entire lineup.
             string roster=Complete(view)?string.Join("|",picks.Take(NativeMod.RoomSize-1).ToArray()):"";
-            return "|"+roster+"|"+NativeMod.RoomSize+"|"+WarpMask()+(reserves.Count==0?"":"|R|"+string.Join("|",reserves.ToArray())+"|"+string.Join(",",ReserveOrder()));
+            return "|"+roster+"|"+string.Join(",",traitSeeds391.Take(NativeMod.RoomSize-1))+"|"+NativeMod.RoomSize+"|"+WarpMask()+(reserves.Count==0?"":"|R|"+string.Join("|",reserves.ToArray())+"|"+string.Join(",",ReserveOrder()));
+        }
+        internal static string Vote395(OpeningSnapshot view,int index){
+            var mine=view.Rows.FirstOrDefault(r=>r.Slot==2);
+            if(mine==null)return null;
+            // Approve this seat and the shared rules. A different carousel position
+            // elsewhere must not withdraw an already acknowledged personal choice.
+            var origin=view.Rows.First(r=>r.Key=="@origin");
+            return index+"|"+view.Common+"|"+mine.Key+"|"+mine.Summary+"|"+origin.Summary+
+                "|"+low+"|"+high+"|"+NativeMod.RoomSize+"|"+WarpMask()+
+                (reserves.Count==0?"":"|"+string.Join("|",reserves.ToArray())+"|"+string.Join(",",ReserveOrder()));
         }
         private static int[] edgeOrder;
         private static int edgePage;
@@ -112,15 +123,49 @@ namespace GalaxyCoop.Native
             var row=Choices(Layout).FirstOrDefault(t=>t.Key==key);
             return "W"+world+" "+(row==null?"…":row.Label);
         }
+        private static int setupTab391;
+        private static bool reserveMenu394;
+        private static Vector2 reserveScroll394,choiceScroll394;
+        private static void AddReserve394(string key){
+            if(reserves.Count==0)edgeOrder=null;
+            var order=ReserveOrder();
+            edgeOrder=order.Concat(new[]{order.Length}).ToArray();
+            reserves.Add(key);
+            reserveScroll394.y=reserves.Count*31;
+        }
+        private static void RemoveReserve394(int index){
+            int slot=NativeMod.RoomSize+index;
+            var order=ReserveOrder().ToList();
+            int pos=order.IndexOf(slot);
+            int partner=pos^1;
+            // Keep intact pairs adjacent. Pair the orphan with any previous odd slot.
+            if(partner<order.Count){
+                int orphan=order[partner];
+                order.RemoveRange(pos&~1,2);
+                order.Add(orphan);
+            }else order.RemoveAt(pos);
+            reserves.RemoveAt(index);
+            edgeOrder=order.Select(k=>k>slot?k-1:k).ToArray();
+            edgePage=Math.Min(edgePage,(order.Count-1)/2);
+        }
         private static void DrawFour(OpeningHost host,Rect area){
             var view=host.Capture();
             var settings=CustomGameSettings.Instance;
             var config=Klei.CustomSettings.CustomGameSettingConfigs.Teleporters;
             bool on=settings.GetCurrentQualitySetting(config).id=="Enabled";
-            float x=area.x,w=area.width,y=area.y+62;
-            if(GUI.Button(new Rect(x,y,w,27),LocaleGT.T(!on?"传送器已关":NativeMod.RoomSize==4?"传送器已开 · 全员需 0.3.70+":"传送器已开")))
-                settings.SetQualitySetting(config,on?"Disabled":"Enabled");
+            float x=area.x,w=area.width,y=area.y+35;
+            for(int i=0;i<3;i++){
+                float col=w/3;
+                if(GUI.Button(new Rect(x+i*col,area.y,col-2,29),LocaleGT.T(i==0?"间距":i==1?"传送器":"预留"))){setupTab391=i;reserveMenu394=false;}
+                if(i==setupTab391)PanelFill(new Rect(x+i*col,area.y+26,col-2,3),new Color(.97f,.76f,.86f));
+            }
             int count=NativeMod.RoomSize;
+            if(setupTab391==0){
+                SideRange(new Rect(x,y+7,w,70),low,high,Limit(Layout),SetDistance);
+                GUI.Label(new Rect(x,y+76,w,28),LocaleGT.T(on?"传送器已开":"传送器已关")+"   ·   "+LocaleGT.T("预留")+" "+reserves.Count);
+            }else if(setupTab391==1){
+            if(GUI.Button(new Rect(x,y,w,27),LocaleGT.T(!on?"传送器已关":"传送器已开")))
+                settings.SetQualitySetting(config,on?"Disabled":"Enabled");
             if(on && reserves.Count>0){
                 var order=ReserveOrder();
                 int pages=(order.Length+1)/2;
@@ -147,16 +192,49 @@ namespace GalaxyCoop.Native
                     GUI.Label(new Rect(x,y+60,w,26),WarpPairName(2)+"   "+NativeMod.Player(first,5)+"  ↔  "+NativeMod.Player(last,5));
                 }
             }
+            }else{
             var available=Choices(Layout).Where(r=>r.Slot==0 || r.Slot==2).ToArray();
             if(available.Length>0){
                 reservePick%=available.Length;
                 var option=available[reservePick];
-                float top=area.yMax-96;
-                if(GUI.Button(new Rect(x,top,w-42,27),option.Label+"  ›"))reservePick=(reservePick+1)%available.Length;
-                if(GUI.Button(new Rect(x+w-40,top,40,27),"+"))reserves.Add(option.Key);
-                var last=reserves.Count==0?"":MapLabel387(count+reserves.Count-1);
-                GUI.Label(new Rect(x,top+30,w-40,27),(LocaleGT.T("预留")+" ")+reserves.Count+"  "+last);
-                if(reserves.Count>0 && GUI.Button(new Rect(x+w-40,top+30,40,27),"−"))reserves.RemoveAt(reserves.Count-1);
+                var button=new GUIStyle(GUI.skin.button){wordWrap=false,clipping=TextClipping.Clip,fontSize=13};
+                if(GUI.Button(new Rect(x,y,w-44,29),option.Label+(reserveMenu394?"  ▲":"  ▼"),button))
+                    reserveMenu394=!reserveMenu394;
+                if(GUI.Button(new Rect(x+w-41,y,41,29),"+")){
+                    AddReserve394(option.Key);
+                    reserveMenu394=false;
+                }
+                bool menu=reserveMenu394;
+                int size=menu?available.Length:reserves.Count;
+                float top=y+32;
+                if(!menu){
+                    GUI.Label(new Rect(x,top,w,24),LocaleGT.T("预留")+"  "+size);
+                    top+=24;
+                }
+                float h=area.yMax-39-top;
+                float rowWidth=w-(size*31>h?20:0);
+                var scroll=GUI.BeginScrollView(new Rect(x,top,w,h),menu?choiceScroll394:reserveScroll394,
+                    new Rect(0,0,rowWidth,size*31));
+                int remove=-1;
+                for(int j=0;j<size;j++){
+                    if(menu){
+                        if(GUI.Button(new Rect(0,j*31,rowWidth,29),available[j].Label,button)){
+                            reservePick=j;
+                            reserveMenu394=false;
+                        }
+                        if(j==reservePick)PanelFill(new Rect(0,j*31,3,29),new Color(.97f,.76f,.86f));
+                    }else{
+                        var entry=available.FirstOrDefault(a=>a.Key==reserves[j]);
+                        string name="W"+(Layout.worldPlacements.Count+count+j-1)+"  "+(entry==null?reserves[j]:entry.Label);
+                        GUI.Label(new Rect(0,j*31,rowWidth-34,29),new GUIContent(name,name),
+                            new GUIStyle(GUI.skin.label){fontSize=13,wordWrap=false,clipping=TextClipping.Clip,alignment=TextAnchor.MiddleLeft});
+                        if(GUI.Button(new Rect(rowWidth-31,j*31,31,29),"×"))remove=j;
+                    }
+                }
+                GUI.EndScrollView();
+                if(menu)choiceScroll394=scroll;else reserveScroll394=scroll;
+                if(remove>=0)RemoveReserve394(remove);
+            }
             }
             bool prior=GUI.enabled;
             GUI.enabled=prior && Complete(view) && displayedRevision==view.Revision && host.AllOnline();

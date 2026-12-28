@@ -56,6 +56,11 @@ namespace GalaxyCoop.Native
             }
         }
         private bool rosterBlocked,localCards;
+        internal string CrewHome391 {get{
+            if(!starting || view==null)return null;
+            var home=view.Rows.FirstOrDefault(r=>r.Key=="@home");
+            return home==null?confirmedKey??assignedKey:home.Label;
+        }}
         private string submitted;
         private readonly GuestCards cards=new GuestCards();
         internal bool Busy {get{return firstFailure!=0 || queued!=null || pending!=null && !reading;}}
@@ -106,6 +111,42 @@ namespace GalaxyCoop.Native
             Debug.Log("[Galaxy UI] Guest opened vanilla destination screen");
         }
 
+        [HarmonyPatch(typeof(ColonyDestinationAsteroidBeltData),"GetWorldTraits")]
+        private static class Preview391 {
+            private static bool Prefix(ColonyDestinationAsteroidBeltData __instance,ProcGen.World __0,ref List<WorldTrait> __result){
+                var g=Active;
+                if(g==null || g.starting || !NativeMod.FourGuest || g.view==null || g.view.Phase!=OpeningPhase.Map ||
+                   __0==null || __instance.GetStartWorld!=__0)return true;
+                var row=g.view.Rows.FirstOrDefault(r=>r.Slot==2 && r.Key==__0.filePath);
+                int seed;
+                if(row==null || !int.TryParse(row.Summary,out seed) || seed<=0)return true;
+                __result=SettingsCache.GetRandomTraits(seed,__0).Select(id=>SettingsCache.GetCachedWorldTrait(id,true)).ToList();
+                return false;
+            }
+        }
+        [HarmonyPatch(typeof(ColonyDestinationSelectScreen),"ShuffleClicked")]
+        private static class PersonalShuffle395 {
+            private static bool Prefix(ColonyDestinationSelectScreen __instance){
+                var g=Active;
+                if(g==null || !NativeMod.FourGuest || g.map!=__instance || g.starting ||
+                   g.view==null || g.view.Phase!=OpeningPhase.Map)return true;
+                if(!g.initializing)g.Roll391();
+                return false;
+            }
+        }
+        private static string PreviewSeed395(){
+            if(!NativeMod.FourGuest)return "";
+            var settings=CustomGameSettings.Instance;
+            var layout=settings.GetCurrentClusterLayout();
+            int seed=settings.GetCurrentWorldgenSeed();
+            if(seed<=0)return "";
+            int pos=layout.worldPlacements.FindIndex(p=>p.world==layout.GetStartWorld());
+            return "preview395/"+(seed+Math.Max(0,pos));
+        }
+        private void Roll391(){
+            if(!Locked && map!=null && !starting && view.Phase==OpeningPhase.Map)
+                Send(OpeningAction.ToggleWorld,CustomGameSettings.Instance.GetCurrentClusterLayout().GetStartWorld(),"roll391");
+        }
         private void ApplyMap(bool generate){
             var o=Origin;
             if(o==null || map==null)return;
@@ -122,10 +163,11 @@ namespace GalaxyCoop.Native
             if(generate)layout=o.Label;
             else if((initializing || !worlds.ContainsKey(layout) || NativeMod.FourGuest && second!=null && second.Key!=assignedKey) && second!=null)
                 layout=worlds.FirstOrDefault(e=>e.Value==second.Key).Key;
-            assignedKey=second==null?null:second.Key;
+            if(!generate)assignedKey=second==null?null:second.Key;
             if(string.IsNullOrEmpty(layout) || !worlds.ContainsKey(layout))layout=panel.GetDefaultAsteroid();
             settings.SetQualitySetting(CustomGameSettingConfigs.ClusterLayout,layout,false);
-            settings.SetQualitySetting(CustomGameSettingConfigs.WorldgenSeed,o.Detail);
+            if(generate || initializing || !NativeMod.FourGuest)
+                settings.SetQualitySetting(CustomGameSettingConfigs.WorldgenSeed,o.Detail);
             GuestOptions.Change(o.Summary);
             map.RefreshRowsAndDescriptions();
             ((NewGameSettingsPanel)Field(map,"newGameSettingsPanel")).Refresh();
@@ -151,7 +193,12 @@ namespace GalaxyCoop.Native
                 else if(!Busy){
                     var seed=CustomGameSettings.Instance.GetCurrentWorldgenSeed().ToString();
                     var code=GuestOptions.Code();
-                    if(code!=localCode)Send(OpeningAction.Options,seed==localSeed?"":seed,code);
+                    if(NativeMod.FourGuest && seed!=localSeed){
+                        // Pasting a coordinate in the vanilla field must never rewrite the host cluster.
+                        localSeed=seed;
+                        if(!Locked)Send(OpeningAction.ToggleWorld,CustomGameSettings.Instance.GetCurrentClusterLayout().GetStartWorld(),PreviewSeed395());
+                        else ApplyMap(false);
+                    }else if(code!=localCode)Send(OpeningAction.Options,seed==localSeed?"":seed,code);
                     else if(seed!=localSeed)Send(OpeningAction.Seed,"",seed);
                 }
                 var launch=(KButton)Field(map,"launchButton");
@@ -206,7 +253,7 @@ namespace GalaxyCoop.Native
                 if(g.localCode!=GuestOptions.Code() || g.localSeed!=CustomGameSettings.Instance.GetCurrentWorldgenSeed().ToString())return true;
                 var id=CustomGameSettings.Instance.GetCurrentClusterLayout().GetStartWorld();
                 if(g.view.GuestReady)g.Send(OpeningAction.Withdraw);
-                else if(!g.view.Rows.Any(r=>r.Slot==2 && r.Key==id))g.Send(OpeningAction.ToggleWorld,id);
+                else if(!g.view.Rows.Any(r=>r.Slot==2 && r.Key==id))g.Send(OpeningAction.ToggleWorld,id,PreviewSeed395());
                 else g.Send(OpeningAction.Ready);
             }
             return true;
@@ -305,6 +352,8 @@ namespace GalaxyCoop.Native
                 crew==null?"正在准备原版选人界面":view.GuestReady?"已确认名单，等待房主出发":"请选择自己的复制人";
             if(view!=null && view.Phase==OpeningPhase.Crew && !string.IsNullOrEmpty(confirmedLabel))
                 state="我的初始星  "+confirmedLabel+"   ·   "+state;
+            if(view!=null && view.Rows.Count(r=>r.Key.StartsWith("@progress/"))>=2 &&
+                ((view.Phase==OpeningPhase.Map && chosen!=null) || (view.Phase==OpeningPhase.Crew && crew!=null)))state=null;
             if(rosterBlocked && crew!=null)state=OpeningCompatibility.Mismatch;
             bool map=view!=null && view.Phase==OpeningPhase.Map;
             if(view!=null && view.Phase==OpeningPhase.Waiting)state+="    ·    "+NativeMod.GuestDelay;
@@ -317,6 +366,8 @@ namespace GalaxyCoop.Native
                     var enabled=GUI.enabled;GUI.enabled=enabled && !Busy;
                     StartMap.SideRange(area,int.Parse(range.Label),int.Parse(range.Detail),range.Slot,
                         (a,b)=>Send(OpeningAction.Distance,a.ToString(),b.ToString()));
+                    GUI.enabled=enabled && !Locked;
+                    if(NativeMod.FourGuest && GUI.Button(StartMap.SideButton(area,false),LocaleGT.T("随机特质")))Roll391();
                     GUI.enabled=enabled;
                 }
             }

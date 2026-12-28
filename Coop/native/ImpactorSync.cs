@@ -145,6 +145,14 @@ namespace GalaxyCoop.Native
                 __result.transform.SetPosition(p);
             }
         }
+        // If an owner is missing during reassignment, do not silently turn
+        // the host into the clock source. Mirrors only advance from owner samples.
+        private static bool LocalImpactClock393(int world){
+            var mark=SkyMarker();
+            if(mark==null || !mark.Crewless)return true;
+            if(GuestChart() || world<0)return false;
+            return mark.FourHomes==null?!PeerPlanet(mark,world):SeatOf(mark,world)==mark.FourSeat;
+        }
         [HarmonyPatch(typeof(LargeImpactorStatus),"CheckArrivalUpdate")]
         private static class ImpactArrival
         {
@@ -152,8 +160,7 @@ namespace GalaxyCoop.Native
             {
                 if(!SplitFlight())return true;
                 var sm=__0.GetSMI<RouteSM>();
-                return !GuestChart() && sm!=null && sm.DestinationWorldID>=0 &&
-                    !PeerPlanet(SkyMarker(),sm.DestinationWorldID);
+                return sm!=null && LocalImpactClock393(sm.DestinationWorldID);
             }
         }
         [HarmonyPatch(typeof(Rock),"DealDamage")]
@@ -270,6 +277,10 @@ namespace GalaxyCoop.Native
                 int world=r.ReadInt32();var hex=ReadHex(r);
                 float speed=r.ReadSingle(),energy=r.ReadSingle();
                 int hp=r.ReadInt32();float eta=r.ReadSingle();
+                // Terminal outcomes live in the durable event stream. A delayed flight
+                // for that exact rock cannot restart it or invalidate public stock.
+                if(replica.ImpactResult!=0 && id!=Guid.Empty && replica.ImpactId==id.ToString() &&
+                   replica.ImpactWorld==world)return;
                 if(!Game.IsDlcActiveForCurrentSave("DLC4_ID") || (!PeerDestination(world) && !LocalPlanet(world) && !(fourLane && !binding.Host && PeerPlanet(replica,world))) ||
                     !(speed>0 && speed<float.PositiveInfinity && energy>=0 && energy<=600 && hp>0 &&
                       hp<=LargeImpactorConfig.HEALTH && eta>=0 && eta<float.PositiveInfinity) || replica.ImpactResult!=0)

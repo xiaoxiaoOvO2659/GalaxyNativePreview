@@ -273,7 +273,11 @@ namespace GalaxyCoop.Native
                     if(!m.Confirm387 && TryCrew388(m)){c.Started=Time.realtimeSinceStartup;c.Next=c.Started+.2f;return;}
                     if(m.Candidates387==null)m.Candidates387=Enumerable.Range(0,3).Select(i=>new MinionStartingStats(GameTags.Minions.Models.Standard,true)).ToArray();
                     if(game.GetComponent<StatusBadge>()==null)game.gameObject.AddComponent<StatusBadge>();
-                    if(!m.Confirm387 || !ExtraColony.NewColonies.Arrive387(m)){c.Next=Time.realtimeSinceStartup+.2f;return;}
+                    if(!m.Confirm387 || !Approve390(m) || !ExtraColony.NewColonies.Arrive387(m)){c.Next=Time.realtimeSinceStartup+.2f;return;}
+                }
+                if(!string.IsNullOrEmpty(m.Enrollment390) &&
+                    (Components.LiveMinionIdentities.GetWorldItems(cm.GetStartWorld().id).Count!=m.InitialPopulation || !game.CanSave())){
+                    c.Wait(LocaleGT.T("正在等待新席位复制人登记并保存"));return;
                 }
                 bool fromMenu=MenuRoom;
                 if(loadingFour){
@@ -288,7 +292,18 @@ namespace GalaxyCoop.Native
                     cm.SetActiveWorld(cm.GetStartWorld().id);CameraController.Instance.CameraGoHome();
                     loadingFour=false;guest=null;seatFiles=null;
                 }
-                four=new FourSession(m);four.ResumeSeat();
+                four=new FourSession(m);four.Recover390();four.ResumeSeat();
+                if(!string.IsNullOrEmpty(m.Enrollment390) && !m.ReserveChoosing){
+                    m.Enrollment390=null;
+                    try{
+                        string saved=four.Checkpoint("Manual");
+                        SaveLoader.SetActiveSaveFilePath(saved);four.Remember(saved,"安全",true);
+                        Debug.Log("[Galaxy Join] local crew saved P"+(m.FourSeat+1));
+                    }catch(Exception fault){
+                        Show(LocaleGT.T("选人后自动保存失败，请手动保存")+" "+fault.Message);
+                        Debug.LogWarning("[Galaxy Join] "+fault);
+                    }
+                }
                 localCheck=null;fourIssue=null;
                 four.FinishRestore();
                 if(fromMenu)ContinueInRoom(m);

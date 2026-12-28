@@ -51,7 +51,7 @@ namespace GalaxyCoop.Native
             private sealed class Heading
             {
                 internal RectTransform Root;
-                internal TextMeshProUGUI Title,Count,State;
+                internal TextMeshProUGUI Title,Count;
                 internal Image Chevron;
                 internal bool Folded;
             }
@@ -131,12 +131,6 @@ namespace GalaxyCoop.Native
                 Bar(mark,"L",tint,-2,0,7,2,-45);Bar(mark,"R",tint,2,0,7,2,45);
                 h.Title=TextFor(rect,"Owner",sample,30,41);
                 h.Title.color=Color.white;
-                if(total>5 && group<total-1){
-                    h.Title.rectTransform.anchorMax=new Vector2(.59f,1);h.Title.rectTransform.offsetMax=new Vector2(-2,0);
-                    h.State=TextFor(rect,"State",sample,0,33);
-                    h.State.rectTransform.anchorMin=new Vector2(.59f,0);h.State.rectTransform.offsetMin=Vector2.zero;
-                    h.State.alignment=TextAlignmentOptions.MidlineRight;h.State.fontSizeMax=13;
-                }
                 h.Count=TextFor(rect,"Count",sample,0,11);
                 h.Count.alignment=TextAlignmentOptions.MidlineRight;h.Count.color=tint;
                 button.onClick.AddListener(delegate{h.Folded=!h.Folded;refresh();});
@@ -170,16 +164,30 @@ namespace GalaxyCoop.Native
                     if(selector!=view){
                         selector=view;headings=new Heading[ValidFour(mark)?mark.FourHomes.Length+1:3];chartRows.Clear();ClearCabinRows();sorted=-1;
                     }
-                    if(ValidFour(mark) && headings.Length<mark.FourHomes.Length+1){
-                        var unclaimed=headings[headings.Length-1];
-                        if(unclaimed!=null && unclaimed.Root!=null)UnityEngine.Object.Destroy(unclaimed.Root.gameObject);
-                        headings[headings.Length-1]=null;
+                    if(ValidFour(mark) && headings.Length!=mark.FourHomes.Length+1){
+                        for(int j=Math.Min(headings.Length-1,mark.FourHomes.Length);j<headings.Length;j++){
+                            var old=headings[j];
+                            if(old!=null && old.Root!=null){old.Root.gameObject.SetActive(false);Destroy(old.Root.gameObject);}
+                            headings[j]=null;
+                        }
                         System.Array.Resize(ref headings,mark.FourHomes.Length+1);
                         sorted=-1;
                     }
                     bool dirty=changedOwners!=mark.Flipped || sorted!=OwnerSort.Revision || offlineMine!=mark.OfflineClaims || mine!=mark.Claims || theirs!=mark.PeerClaims || grants!=mark.Grants;
                     if(!dirty && Time.unscaledTime<nextListCheck)return;
                     nextListCheck=Time.unscaledTime+2f;
+                    // Old saves may contain a committed reserve snapshot without a native selector row.
+                    if(ValidFour(mark) && mark.ReceivedByWorld!=null){
+                        foreach(int id in mark.FourHomes){
+                            int version;
+                            if(id<0 || !mark.ReceivedByWorld.TryGetValue(id,out version) || version<=0)continue;
+                            var home=ClusterManager.Instance.GetWorld(id);
+                            if(home!=null && !home.IsDiscovered && PeerPlanet(mark,id)){
+                                ShowCommittedWorld(mark,home,SeatOf(mark,id));
+                                if(home.IsDiscovered)dirty=true;
+                            }
+                        }
+                    }
                     if(RefreshCabinLabels() || dirty || ChartChanged()){
                         changedOwners=mark.Flipped;offlineMine=mark.OfflineClaims;mine=mark.Claims;theirs=mark.PeerClaims;grants=mark.Grants;
                         RefreshGroups(mark);
@@ -190,14 +198,10 @@ namespace GalaxyCoop.Native
                         if(ValidFour(mark)){
                             if(i==mark.FourHomes.Length)name=LocaleGT.T("未占领星球");
                             else{
-                                name=SeatLabel(mark,i,9)+(i==0?"  "+LocaleGT.T("房主"):"")+(i==mark.FourSeat?LocaleGT.T("（我）"):"");
-                                var state=headings[i].State;
-                                string value=LocaleGT.T(GroupStatus(mark,i));
-                                if(state==null)name+=" · "+value;
-                                else{
-                                    if(state.text!=value)state.text=value;
-                                    state.color=i==mark.FourSeat || FourOnline(i)?SteamLobby.SeatColor(i):new Color32(189,196,210,255);
-                                }
+                                int cycle=i==mark.FourSeat?LocalCycle():four!=null && four.Mark==mark && i<four.peerCycle.Length?four.peerCycle[i]:0;
+                                name=SeatLabel(mark,i,9)+" · "+LocaleGT.T("周期")+" "+(cycle>0?cycle.ToString():"—");
+                                name+=(i==0?"  "+LocaleGT.T("房主"):"")+(i==mark.FourSeat?LocaleGT.T("（我）"):"");
+                                name+=" · "+LocaleGT.T(GroupStatus(mark,i));
                             }
                         }else if(i!=2){
                             var lobby=SteamLobby.Instance;

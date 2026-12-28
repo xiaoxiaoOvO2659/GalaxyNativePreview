@@ -53,7 +53,7 @@ if($existing){
 }
 $oldDll=Test-Path -LiteralPath "$targetMod/ClusterTraitGenerationManager.dll"
 if(!$oldDll -and (Test-NativeInstall $targetMod)){
-    Write-Host 'Galaxy Together 0.3.89 is ready. Enable Galaxy Together and the content mods needed for this save, then restart ONI.'
+    Write-Host 'Galaxy Together 0.3.99 is ready. Enable Galaxy Together and the content mods needed for this save, then restart ONI.'
     return
 }
 if($CheckOnly){throw 'Installation incomplete. Run Install.cmd'}

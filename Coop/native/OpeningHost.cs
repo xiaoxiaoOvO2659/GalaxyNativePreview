@@ -251,7 +251,7 @@ namespace GalaxyCoop.Native
             }
             if(group!=null && lockedWorlds!=null && phase!=OpeningPhase.Map && phase!=OpeningPhase.Waiting)
                 view.Rows=view.Rows.Concat(new[]{new OpeningRow{Key="@home",Label=HomeKey(index),Detail=index.ToString(),Slot=-4}}).ToArray();
-            return draft.Observe(view, context);
+            return draft.Observe(view, context, group!=null && phase==OpeningPhase.Map?StartMap.Vote395(view,index):null);
         }
 
         internal bool CanShowDepart {get{return phase==OpeningPhase.Crew && crew!=null;}}

@@ -207,7 +207,7 @@ namespace GalaxyCoop.Native {
                 if(h==null || h[0]!=expected || blocked || restoring)return null;
                 var copy=Path.Combine(Transfers,Path.GetFileName(h[1]));
                 var a=ReadPoint(copy,LocalId);
-                if(a[2]!=Contract || a[3]!=Branch || a[4]!=Epoch.ToString("N") ||
+                if(!ProofContract390(a[2],peer,a[5].Split('|').Length) || a[3]!=Branch || a[4]!=Epoch.ToString("N") ||
                    a[9]!=peer.ToString() || a[6]!=h[3] || a[10]!=Guid.Parse(h[2]).ToString("N") ||
                    a[5].Split('|')[peer]!=expected || !LiveBranch(LocalId,a) ||
                    !PlainPath(copy) || new FileInfo(copy).Length>128*1024*1024 || !ValidCopy(copy,a))return null;
@@ -394,7 +394,7 @@ namespace GalaxyCoop.Native {
             foreach(string file in Points(LocalId).OrderByDescending(File.GetLastWriteTimeUtc)){
                 try{
                     var a=ReadPoint(file,LocalId);
-                    if(a[2]!=Contract || !LiveBranch(LocalId,a))continue;
+                    if(!LocalHistory390(a) || !LiveBranch(LocalId,a))continue;
                     // Independent saves may precede a delivery. Never relax transit or recovery proofs.
                     if((repair || a[9]!="-1") && (!Current(a) || (!repair && a[5]!=vector)))continue;
                     if(a[9]=="-1" && !PlainPath(file+".ok"))continue;
@@ -415,7 +415,7 @@ namespace GalaxyCoop.Native {
             if(seal.Length<3 || seal.Length>5)return false;
             if(!File.Exists(path+".point"))return Digest(path)==seal[1] && CheckFile(Guid.ParseExact(LocalId,"N"),path)!=null;
             var a=ReadPoint(path,LocalId);
-            return a[9]=="-1" && a[2]==Contract && seal[1]==a[6] && LiveBranch(LocalId,a) && ValidCopy(path,a);
+            return a[9]=="-1" && LocalHistory390(a) && seal[1]==a[6] && LiveBranch(LocalId,a) && ValidCopy(path,a);
         }
         internal string Present(string file){
             string stamp=File.GetLastWriteTime(file).ToString("MM-dd HH:mm:ss");

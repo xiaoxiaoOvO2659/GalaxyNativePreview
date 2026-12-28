@@ -135,6 +135,16 @@ namespace GalaxyCoop.Native {
             if(v[1]!="TCP")throw new InvalidDataException("无法识别连接方式");
             if(me==0){
                 var codes=v.Skip(2).ToArray();
+                // Power loss after the committed enrollment row but before SaveLink.
+                if(v[0]==LinkScope && codes.Length>=1 && Mark.RosterBase389>=2 && codes.Length+1>=Mark.RosterBase389){
+                    while(codes.Length<Size-1){
+                        int seat=codes.Length+1;
+                        var row=Row390(seat);
+                        if(row==null || row[8]!="committed" || row[5]!=Mark.FourKeys.Substring(32*seat,32) ||
+                            int.Parse(row[2])!=Mark.FourHomes[seat] || !ValidSeatCode(row[9]) || SeatNumber(row[9])!=seat+1)break;
+                        codes=codes.Concat(new[]{row[9]}).ToArray();
+                    }
+                }
                 if(codes.Length!=Size-1 || codes.Where((c,i)=>!ValidSeatCode(c) || SeatNumber(c)-2!=i).Any())
                     throw new InvalidDataException("席位记录不完整，请新建房间");
                 try{reuseCodes=codes;BeginFour(true);}finally{reuseCodes=null;}

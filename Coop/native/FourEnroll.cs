@@ -53,7 +53,7 @@ namespace GalaxyCoop.Native {
             if(cards.Length==0 || cards.Any(c=>c==null || c.Stats==null))return false;
             mark.Candidates387=cards.Select(c=>c.Stats).ToArray();
             mark.InitialPopulation=cards.Length;mark.Confirm387=true;
-            __instance.Deactivate();return false;
+            __instance.Deactivate();screen388=null;return false;
         }
     }
     private static readonly List<int> picks=new List<int>();
@@ -161,6 +161,7 @@ namespace GalaxyCoop.Native {
                 if(!solo && Reserved387(m,homes[last])){
                     m.ReserveIds=m.ReserveIds.Where(w=>w!=homes[last]).ToArray();
                     m.ReserveChoosing=seat==last;
+                    if(m.ReserveChoosing)m.Enrollment390=online?epoch.ToString("N"):null;
                     if(m.ReserveChoosing)m.InitialPopulation=3;
                     if(m.ReservePairs!=null)m.FourWarpPairs=ActiveEdges387(homes,m.ReservePairs);
                 }
@@ -178,6 +179,11 @@ namespace GalaxyCoop.Native {
                     if(m.ParkedBooks370!=null)Array.Resize(ref m.ParkedBooks370,Math.Max(4,homes.Length));
                 }
                 if(fresh){
+                    m.CrewTransfers=new Dictionary<int,string>();m.DeferredGoods=new Dictionary<string,byte[]>();
+                    m.ParkedBooks370=null;m.Freight=m.OutgoingTech=m.ReturnTech=null;
+                    m.LocalStories=new Dictionary<int,int>();m.OfferedStories=new Dictionary<int,int>();
+                    m.FilmLocal=m.FilmSent=m.FilmReceived=m.FilmHandled=0;
+                    m.PickupFrozen=false;m.HeldKg=0;m.HeldRelics=0;
                     m.FourBooks=new Dictionary<int,byte[]>();m.FourSeen=new string[Math.Max(4,homes.Length)];m.FourClosed=new string[Math.Max(4,homes.Length)];
                     m.FourHistory=FourColony(Room,seat).ToString("N");
                     m.Mining=m.PendingMine=m.OfflineOre=m.HeldPickup=m.SkyPending=null;
@@ -255,7 +261,7 @@ namespace GalaxyCoop.Native {
         int i=Seats-1;
         if(FourCodes.Length<=i){
             Array.Resize(ref FourCodes,i+1);Array.Resize(ref fourServers,i+1);
-            FourCodes[i]=SeatPrefix(i+2,i+2)+"-"+Convert.ToBase64String(Wire.Nonce()).TrimEnd('=').Replace('+','-').Replace('/','_');
+            FourCodes[i]=!string.IsNullOrEmpty(four.PendingCode390)?four.PendingCode390:SeatPrefix(i+2,i+2)+"-"+Convert.ToBase64String(Wire.Nonce()).TrimEnd('=').Replace('+','-').Replace('/','_');
         }
         ListenSeat(i);return FourCodes[i];
     }
@@ -273,7 +279,8 @@ namespace GalaxyCoop.Native {
         private Guid released388;
         private string enrollmentKeys;
         internal void Choose388(int index){
-            if(pending389!=null || !CanAdd388 || me!=0 || index<0 || VisitorIndex!=index || (fourServers!=null && index!=Size-1))return;
+            if(waiting390!=null || pending389!=null || !CanAdd388 || me!=0 || index<0 || VisitorIndex!=index || (fourServers!=null && index!=Size-1))return;
+            if(!visitors[index].Supports390){Show(LocaleGT.T("在线增员需要新玩家更新至 0.3.90 或以上"));return;}
             invited388=visitors[index];chosen=Size;confirmKey=null;
             assignInfo=LocaleGT.T("分配预留星球给")+" "+invited388.Name+" · "+LocaleGT.T("确认后自动发档，无需其他玩家暂停");
         }
@@ -283,7 +290,7 @@ namespace GalaxyCoop.Native {
         private Assignment pending389;
         private Visitor pendingVisitor389;
         private void QueueReserve389(Assignment a){
-            if(!FourHost || !CanEnroll(a) || a.Before!=Epoch || pending389!=null)throw new IOException("请重新选择在线好友和预留星球");
+            if(!FourHost || !CanEnroll(a) || a.Before!=Epoch || waiting390!=null || pending389!=null)throw new IOException("请重新选择在线好友和预留星球");
             a.OnlineReserve=true;
             pending389=a;pendingVisitor389=invited388;
             assignInfo=LocaleGT.T("等待房主本地写盘，其他玩家可继续经营");
@@ -301,10 +308,7 @@ namespace GalaxyCoop.Native {
                Mark.ImpactPlaying || Mark.StoryPlaying>0 || ownershipPending || retiring>=0)return;
             pending389=null;pendingVisitor389=null;
             try{
-                a.File=StageEnroll(a);
-                PublishSeat(InviteFile(room,Size,a.Id));
-                PublishSeat(a.File);
-                Activate388(a);
+                Offer390(a);
             }catch(Exception e){
                 enrollmentKeys=null;
                 assignInfo=LocaleGT.T("增员未完成，请核对新席位档")+" "+e.GetBaseException().Message;
@@ -359,23 +363,7 @@ namespace GalaxyCoop.Native {
             inbox[added]=new Queue<string>();chatOut[added]=new Queue<string>();
             LoadNames();lanes[added]=new PairRoom(Mark,added,this);
             linkSaved=false;next=0;
-            if(pairs!=null && WarpPairs.To(pairs,id)==Mark.FourHomes[me])probe=0;
-        }
-        private void Activate388(Assignment a){
-            int id=-3-a.World,added=Size;
-            AppendSeat389(id);
-            released388=a.Id;chosen=-1;confirmKey=null;
-            SaveLoader.SetActiveSaveFilePath(a.File);
-            Remember(a.File);
-            assignInfo=LocaleGT.T("增员完成，等待新玩家选人");
-            if(me==0){
-                var target=invited388;invited388=null;
-                var path=InviteFile(room,added,a.Id);
-                if(target==null || Array.IndexOf(visitors,target)<0)throw new IOException("新玩家已离开，请手动发送新席位档");
-                SendReserve388(target,path,added,room);
-            }
-            Show(LocaleGT.T("增员完成，已生成新席位档"));
-            Debug.Log("[Galaxy Join] live roster="+Size+" W"+id+" P"+(me+1));
+            if(pairs!=null && SeatOf(Mark,WarpPairs.To(pairs,id))==me)probe=0;
         }
         private bool CanEnroll(Assignment a){
             int id=-3-a.World;

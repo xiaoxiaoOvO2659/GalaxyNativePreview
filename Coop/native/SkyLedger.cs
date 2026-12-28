@@ -18,6 +18,14 @@ namespace GalaxyCoop.Native
             {
                 sky=replica.Sky==null?new Ledger():Ledger.Read(replica.Sky);
             }
+            private float nextFlightWarning392;
+            private void WarnFlight392(string phase,Exception ex){
+                float now=UnityEngine.Time.realtimeSinceStartup;
+                if(now<nextFlightWarning392)return;
+                nextFlightWarning392=now+30;
+                UnityEngine.Debug.LogWarning("[Galaxy Impact] "+phase+" P"+(peerSeat+1)+" "+ex.Message);
+                Show("撞击体航迹暂未同步，等待下次更新");
+            }
             private byte[] SendSky()
             {
                 if(sky==null)return null;
@@ -26,7 +34,22 @@ namespace GalaxyCoop.Native
                     byte[] frame=sky.Encode(!skyAck);
                     w.Write(frame.Length);w.Write(frame);
                     w.Write(OwnPads());
-                    if(binding.Host){WriteStorms(w);WriteImpact(w);}
+                    if(binding.Host){
+                        long start=s.Position;
+                        try{WriteStorms(w);}
+                        catch(Exception e){
+                            if(!fourLane || !ViewFault(e))throw;
+                            s.SetLength(start);s.Position=start;w.Write(-1);
+                            WarnFlight392("storm publish",e);
+                        }
+                        start=s.Position;
+                        try{WriteImpact(w);}
+                        catch(Exception e){
+                            if(!fourLane || !ViewFault(e))throw;
+                            s.SetLength(start);s.Position=start;w.Write(false);
+                            WarnFlight392("publish",e);
+                        }
+                    }
                     else w.Write(GameClock.Instance.GetTimeAsDouble());
                     return s.ToArray();
                 }
@@ -52,7 +75,14 @@ namespace GalaxyCoop.Native
                     }
                     peerPads=r.ReadInt32();
                     if(peerPads<0 || peerPads>4096)throw new InvalidDataException("对方打印舱计数无效");
-                    if(!binding.Host){ReadStorms(r);ReadImpact(r);}
+                    if(!binding.Host){
+                        try{ReadStorms(r);ReadImpact(r);}
+                        catch(Exception e){
+                            if(!fourLane || !ViewFault(e))throw;
+                            // This is the final, optional flight snapshot, after the ledger.
+                            WarnFlight392("apply",e);r.BaseStream.Position=data.Length;
+                        }
+                    }
                     else ReceiveStormTime(r.ReadDouble());
                     if(r.BaseStream.Position!=data.Length)throw new InvalidDataException("星图事件数据多余");
                     skyReady=true;skyAck=ack;

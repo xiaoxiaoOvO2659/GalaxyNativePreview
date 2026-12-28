@@ -77,21 +77,11 @@ namespace GalaxyCoop.Native
                 if(!pending.IsFaulted && !pending.IsCanceled)Ping=Math.Max(1,(int)((Time.realtimeSinceStartup-sentAt)*1000));
                 // Vanilla world generation can block the host thread longer than a TCP read.
                 // Recover by reading the room. Never replay an edit or confirmation.
-                if (view!=null && pending.IsFaulted)
-                {
-                    var cause=pending.Exception.GetBaseException();
-                    if ((cause is IOException && !(cause is InvalidDataException)) || cause is TimeoutException || cause is System.Net.Sockets.SocketException)
-                    {
-                        float now=Time.realtimeSinceStartup;
-                        if(firstFailure==0)firstFailure=now;
-                        queued=null;
-                        if(now-firstFailure<90f){
-                            if(error==null)Debug.Log("[Galaxy Native] Opening poll interrupted, waiting for host: "+cause.Message);
-                            error="等待房主恢复响应，正在重新读取开局状态…";
-                            pending=null;
-                            pollAt=now+1f;
-                            return false;
-                        }
+                if (pending.IsCanceled || pending.IsFaulted){
+                    var cause=pending.Exception==null?null:pending.Exception.GetBaseException();
+                    if(pending.IsCanceled || cause is IOException && !(cause is InvalidDataException) ||
+                        cause is TimeoutException || cause is System.Net.Sockets.SocketException){
+                        Retry392();return false;
                     }
                 }
                 var next = OpeningProtocol.ReadReply(pending.GetAwaiter().GetResult());
@@ -108,6 +98,7 @@ namespace GalaxyCoop.Native
                 if (view != null && (next.Draft != view.Draft || next.Revision < view.Revision))
                     throw new InvalidDataException("开局房间或版本已变化，请重新加入");
                 if(NativeMod.FourGuest)VerifyAssignment(next);
+                if(NativeMod.FourGuest)chat392.Receive(next);
                 view = next;
                 if (view.Error.Length != 0) error = view.Error;
                 else if(!reading)error=null;
@@ -118,7 +109,7 @@ namespace GalaxyCoop.Native
             if ((firstFailure!=0 || queued==null) && Time.realtimeSinceStartup < pollAt) return false;
             reading = firstFailure!=0 || queued==null;
             var request = reading ? new OpeningEdit {
-                Action = firstFailure==0 ? OpeningAction.Read : OpeningAction.Resume,
+                Action = firstFailure==0 || view==null ? OpeningAction.Read : OpeningAction.Resume,
                 Draft = view==null ? Guid.Empty : view.Draft,
                 Revision = view==null ? 0 : view.Revision
             } : queued;
@@ -126,7 +117,13 @@ namespace GalaxyCoop.Native
             if(NativeMod.FourGuest)request.Nickname=NativeMod.LocalNickname;
             pollAt = Time.realtimeSinceStartup + 0.45f;
             request.Ping=Ping;sentAt=Time.realtimeSinceStartup;
-            pending = Exchange(OpeningProtocol.Request(request));
+            if(NativeMod.FourGuest && request.Action==OpeningAction.Read)chat392.Poll(request);
+            var bytes=OpeningProtocol.Request(request);
+            try{pending=Exchange(bytes);}
+            catch(Exception ex){
+                if(!(ex is IOException && !(ex is InvalidDataException) || ex is TimeoutException || ex is System.Net.Sockets.SocketException))throw;
+                Retry392();return false;
+            }
             if(!reading)queued = null;
             return false;
         }

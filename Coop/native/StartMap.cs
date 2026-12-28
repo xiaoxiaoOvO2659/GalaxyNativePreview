@@ -18,10 +18,34 @@ namespace GalaxyCoop.Native
             internal string Id, Extra;
             internal string[] More;
             internal int ReserveCount;
+            internal int[] TraitSeeds391;
             internal int[] Links;
             internal int Min, Max, Count, Seed; internal System.Numerics.BigInteger WarpSeats;
         }
         private static Plan plan;
+        private static readonly int[] traitSeeds391=new int[OpeningProtocol.SeatCapacity-1];
+        [ThreadStatic] private static Plan generating391;
+        [HarmonyPatch(typeof(Cluster),"InitializeWorlds")]
+        private static class Scope391 {
+            private static void Prefix(Cluster __instance,out Plan __state){
+                __state=generating391;
+                var p=plan;
+                generating391=p!=null && p.Id==__instance.Id && p.TraitSeeds391!=null?p:null;
+            }
+            private static void Finalizer(Plan __state){generating391=__state;}
+        }
+        [HarmonyPatch(typeof(SettingsCache),"GetRandomTraits")]
+        private static class PersonalRoll391 {
+            private static void Prefix(ref int __0,ProcGen.World __1){
+                var p=generating391;
+                if(p==null || __1==null)return;
+                int slot=__0-p.Seed-p.Count;
+                if(slot>=0 && slot<p.TraitSeeds391.Length && p.TraitSeeds391[slot]>0 && p.More[slot]==__1.filePath){
+                    __0=p.TraitSeeds391[slot];
+                    Debug.Log("[Galaxy Map] trait roll P"+(slot+2)+" seed="+__0);
+                }
+            }
+        }
         private static readonly List<string> reserves=new List<string>();
         private static int reservePick;
         internal static int[] ResolveLinks(int[] ids){return plan.Links.Select(i=>ids[i]).ToArray();}
@@ -48,7 +72,8 @@ namespace GalaxyCoop.Native
         }
         private static void ResetPicker()
         {
-            reserves.Clear();edgeOrder=null;edgePage=0;reservePick=0;pairs374=false;pairScroll374=progressScroll=Vector2.zero;warpOne=0;warpTwo=1;extra = error = checkedLayout = checkedOptions = null;Array.Clear(picks,0,picks.Length);
+            Array.Clear(traitSeeds391,0,traitSeeds391.Length);setupTab391=0;
+            reserves.Clear();reserveMenu394=false;reserveScroll394=choiceScroll394=Vector2.zero;edgeOrder=null;edgePage=0;reservePick=0;pairs374=false;pairScroll374=progressScroll=Vector2.zero;warpOne=0;warpTwo=1;extra = error = checkedLayout = checkedOptions = null;Array.Clear(picks,0,picks.Length);
             displayedRevision = 0;
             low = 3; high = 6;
             solo = expanded = false;
@@ -105,8 +130,8 @@ namespace GalaxyCoop.Native
                 .Where(c=>c.clusterCategory==ClusterLayout.ClusterCategory.SpacedOutStyle ||
                     c.clusterCategory==ClusterLayout.ClusterCategory.SpacedOutVanillaStyle || c==layout)
                 .Select(c=>c.GetStartWorld()).Distinct().OrderBy(k=>k,StringComparer.Ordinal)){
-                if(id!=layout.GetStartWorld() && id.StartsWith("dlc",StringComparison.OrdinalIgnoreCase) && !enabled.Any(pack=>id.StartsWith(pack.Replace("_ID","")+"::",StringComparison.OrdinalIgnoreCase)))continue;
-                if(!MapContent.PublicPath(id) || (taken.Contains(id) && id!=layout.GetStartWorld()))continue;
+                if(!NativeMod.FourHost && id!=layout.GetStartWorld() && id.StartsWith("dlc",StringComparison.OrdinalIgnoreCase) && !enabled.Any(pack=>id.StartsWith(pack.Replace("_ID","")+"::",StringComparison.OrdinalIgnoreCase)))continue;
+                if(!MapContent.PublicPath(id) || (!NativeMod.FourHost && taken.Contains(id) && id!=layout.GetStartWorld()))continue;
                 var world=SettingsCache.worlds.GetWorldData(id);
                 if(world==null || string.IsNullOrEmpty(world.startingBaseTemplate))continue;
                 bool primary=id==layout.GetStartWorld();
@@ -185,7 +210,11 @@ namespace GalaxyCoop.Native
                 if(edit.Key!="" && (!int.TryParse(edit.Key,out a) || a<=0 || a>=int.MaxValue-100 || Layout.fixedCoordinate>=0))
                     throw new InvalidDataException("当前星群无法使用这个种子");
                 GuestOptions.Change(edit.Value);
-                if(edit.Key!="")CustomGameSettings.Instance.SetQualitySetting(CustomGameSettingConfigs.WorldgenSeed,edit.Key);
+                if(!NativeMod.FourHost && edit.Key!="")CustomGameSettings.Instance.SetQualitySetting(CustomGameSettingConfigs.WorldgenSeed,edit.Key);
+            }
+            else if(edit.Action==OpeningAction.Seed && NativeMod.FourHost){
+                if(picks[guest-1]!=null && int.TryParse(edit.Value,out a) && a>0)traitSeeds391[guest-1]=a;
+                return;
             }
             else if(edit.Action==OpeningAction.Seed && int.TryParse(edit.Value,out a) && a>0 && a<int.MaxValue-100 && Layout.fixedCoordinate<0)
                 CustomGameSettings.Instance.SetQualitySetting(CustomGameSettingConfigs.WorldgenSeed,a.ToString());
@@ -195,6 +224,27 @@ namespace GalaxyCoop.Native
                 if(!Choices(Layout).Any(r=>r.Key==edit.Key && (r.Slot==0 || r.Slot==2)))
                     throw new InvalidDataException("请在原版列表选择双方共有的星群");
                 if(NativeMod.FourHost){
+                    if(edit.Value=="roll391"){
+                        var world=SettingsCache.worlds.GetWorldData(edit.Key);
+                        if(world.disableWorldTraits || world.worldTraitRules==null)throw new InvalidDataException(LocaleGT.T("此星球不支持随机特质"));
+                        int originalSeed=traitSeeds391[guest-1],rolled=0;
+                        if(originalSeed==0 || picks[guest-1]!=edit.Key)originalSeed=CustomGameSettings.Instance.GetCurrentWorldgenSeed()+Layout.worldPlacements.Count+guest-1;
+                        var before=SettingsCache.GetRandomTraits(originalSeed,world);
+                        var rng=new System.Random();
+                        for(int attempt=0;attempt<16;attempt++){
+                            int seed=rng.Next(1,int.MaxValue-1000);
+                            if(new System.Collections.Generic.HashSet<string>(before).SetEquals(SettingsCache.GetRandomTraits(seed,world)))continue;
+                            rolled=seed;break;
+                        }
+                        if(rolled==0)throw new InvalidDataException(LocaleGT.T("本次没有不同的特质组合"));
+                        traitSeeds391[guest-1]=rolled;
+                    }else if(edit.Value.StartsWith("preview395/",StringComparison.Ordinal) &&
+                        int.TryParse(edit.Value.Substring(11),out a) && a>0){
+                        traitSeeds391[guest-1]=a;
+                    }else if(picks[guest-1]!=edit.Key || traitSeeds391[guest-1]==0){
+                        // Freeze the first selection too, including older guests without a preview seed.
+                        traitSeeds391[guest-1]=CustomGameSettings.Instance.GetCurrentWorldgenSeed()+Layout.worldPlacements.Count+guest-1;
+                    }
                     picks[guest-1]=edit.Key;extra=picks[0];
                     // The host carousel no longer depends on guest picks.
                     error=null;return;
@@ -211,7 +261,7 @@ namespace GalaxyCoop.Native
         internal static Rect Bounds,HeaderBounds;
         private static Vector2? headerPos,sidePos;
         private static Vector2 mouseStart;
-        private static Rect FloatPanel(Rect rect,ref Vector2? saved,int key,float grip){
+        internal static Rect FloatPanel(Rect rect,ref Vector2? saved,int key,float grip){
             if(saved.HasValue)rect.position=saved.Value;
             int id=GUIUtility.GetControlID(key,FocusType.Passive);
             var ev=Event.current;
@@ -235,15 +285,18 @@ namespace GalaxyCoop.Native
         // Keep multiplayer controls in the margin. Narrow windows start
         // collapsed. Only the visible strip intercepts vanilla mouse input.
         private static bool? setupExpanded;
+        internal static void ToggleSetup396(){setupExpanded=!(setupExpanded??true);}
         private static bool wasMap;
         private static Vector2? crewPos;
         internal static Rect SetupHeader(bool map,string title,string status,OpeningRow[] rows=null){
             bool show=rows!=null && rows.Length>=2 && rows.Length<=OpeningProtocol.SeatCapacity;
             float margin=(Screen.width-Screen.height*(map?1f:1.06f))*.5f;
             float width=Mathf.Clamp(margin-14,194,266);
-            float list=show?26+58*Math.Min(4,rows.Length):0;
-            float controls=map?(NativeMod.FourHost?270:103):36;
-            float height=42+list+controls+55;
+            float list=show?26+46*Math.Min(4,rows.Length):0;
+            float controls=map?(NativeMod.FourHost?188:103):36;
+            if(map && NativeMod.FourHost && setupTab391==2)controls=Mathf.Clamp(Screen.height-list-114,188,350);
+            if(show && !map && status!=null && status.StartsWith("独立选人    ",StringComparison.Ordinal))status=null;
+            float height=42+list+controls+(string.IsNullOrEmpty(status)?4:55);
             if(!setupExpanded.HasValue || wasMap!=map){
                 setupExpanded=margin>=width+8 && Screen.height>=height+8;
                 wasMap=map;
@@ -267,7 +320,7 @@ namespace GalaxyCoop.Native
             var body=new Rect(area.x+8,area.y+38+list,width-16,controls);
             font.fontStyle=FontStyle.Normal;font.fontSize=12;font.wordWrap=true;
             font.normal.textColor=new Color(.86f,.88f,.93f);
-            GUI.Label(new Rect(body.x,body.yMax,body.width,54),LocaleGT.T(status??""),font);
+            if(!string.IsNullOrEmpty(status))GUI.Label(new Rect(body.x,body.yMax,body.width,54),LocaleGT.T(status??""),font);
             return body;
         }
         internal static Rect SideButton(Rect area,bool second){
@@ -293,14 +346,13 @@ namespace GalaxyCoop.Native
             var rows=room.Progress();
             bool edit=map && screen!=null && screen.gameObject.activeInHierarchy && Layout!=null && plan==null;
             if(edit)status=error??(!Allowed(Layout)?"请先选择双方共有的原版星群":
-                room.AllGuestsReady() && rows!=null && ReadyRow(rows[0])?"全部已确认，请点击原版开始按钮":"星图、规则或间距更改后需要重新确认");
+                room.AllGuestsReady()?"队友已确认，点击原版开始游戏即可确认并生成星图":"等待队友确认，房主可直接点击原版开始游戏");
             var area=SetupHeader(map,map?"01   选择星球":"02   选择复制人",status,rows);
             if(area.width<=0)return;
             if(!map && rows!=null && GUI.Button(SideButton(area,false),LocaleGT.T(ReadyRow(rows[0])?"取消确认":"确认名单")))
                 room.ToggleHostCrew();
             if(!map && room.CanShowDepart && GUI.Button(SideButton(area,true),LocaleGT.T("出发")))room.DepartFromHeader();
             if(edit && Allowed(Layout)){
-                SideRange(area,low,high,Limit(Layout),SetDistance);
                 DrawFour(room,area);
             }
         }
@@ -401,6 +453,7 @@ namespace GalaxyCoop.Native
                         Extra=extra,More=NativeMod.FourHost?picks.Take(NativeMod.RoomSize-1).ToArray():new[]{extra},Min=low,Max=high};
                     if(NativeMod.FourHost){
                         int seats=next.More.Length+1;
+                        next.TraitSeeds391=traitSeeds391.Take(seats-1).ToArray();
                         NormalizeWarp(seats);
                         // A template key may occur on several seats. Freeze the slots.
                         // Only complete pairs receive facilities when teleporters are enabled.
@@ -423,6 +476,13 @@ namespace GalaxyCoop.Native
                     }
                     if(NativeMod.FourHost && !NativeMod.Opening.AllStars())throw new InvalidDataException("还有玩家尚未完成选星，请检查原版星群是否变更");
                     if(!CanFit(Layout,next))throw new InvalidDataException("当前种子没有符合间距的空位，请扩大范围或更换种子");
+                    var host396=NativeMod.Opening;
+                    if(NativeMod.FourHost && host396!=null && host396.EditingMap && host396.AllGuestsReady()){
+                        // Launch itself confirms the host's current setup. Do not
+                        // manufacture any guest votes or bypass their receipts.
+                        var latest=host396.Capture();
+                        if(!latest.HostReady)host396.ConfirmMap(latest.Revision,true);
+                    }
                     if(NativeMod.Opening!=null && (!NativeMod.Opening.EditingMap || !NativeMod.AllowOpeningAdvance(OpeningPhase.Map))){
                         error=NativeMod.FourHost?"请所有玩家确认同一版星球和距离":"请先在双星面板由双方确认同一版星球和距离";expanded=true;return false;
                     }

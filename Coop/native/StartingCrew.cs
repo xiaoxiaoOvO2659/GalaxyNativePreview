@@ -160,6 +160,21 @@ namespace GalaxyCoop.Native
                 page.Cards[i]=card;
             }
         }
+        // The guest generates a preview with the host's cluster. Vanilla also
+        // subscribes the swimming grant to every reroll here, before cards sync.
+        [HarmonyPatch(typeof(MinionSelectScreen),"IsAquaticStartWorld")]
+        private static class SeatAquatic391 {
+            private static void Postfix(ref bool __result){
+                string key=null;
+                if(NativeMod.CrewOpen388 && ClusterManager.Instance!=null){
+                    var world=ClusterManager.Instance.GetStartWorld();
+                    if(world!=null)key=world.worldName;
+                }else if(OpeningGuest.Active!=null)key=OpeningGuest.Active.CrewHome391;
+                if(string.IsNullOrEmpty(key))return;
+                var template=ProcGen.SettingsCache.worlds.GetWorldData(key);
+                if(template!=null)__result=template.worldTags!=null && template.worldTags.Contains("Aquatic");
+            }
+        }
         private static void Swim(CharacterContainer card){AccessTools.Method(typeof(MinionSelectScreen),"EnsureSwimmingSkill").Invoke(null,new object[]{card});}
         private static readonly ConditionalWeakTable<CharacterContainer,object> aquatic = new ConditionalWeakTable<CharacterContainer,object>();
         // DelayedGeneration and a coroutine started during page creation can finish in

@@ -107,12 +107,22 @@ namespace GalaxyCoop.Native {
         if(KeyButton(new Rect(398,y,126,36),"切换网卡",ips.Length>1))fourAddress=(fourAddress+1)%ips.Length;
     }
     private Vector2 codesScroll;
+    private readonly List<int> visibleCodes391=new List<int>();
+    private bool allCodes391;
     private void SeatsList(float y,bool opening){
         var codes=NativeMod.FourCodes;
-        codesScroll=GUI.BeginScrollView(new Rect(0,y,542,145),codesScroll,new Rect(0,y,523,48*codes.Length));
-        for(int i=0;i<codes.Length;i++){
-            if(i*48+48<codesScroll.y || i*48>codesScroll.y+145)continue;
-            float top=y+48*i;
+        var rows=visibleCodes391;rows.Clear();
+        bool setup=opening && NativeMod.Opening.Common==0;
+        for(int i=0;i<codes.Length;i++)if(!setup || NativeMod.Opening.HasSeat(i))rows.Add(i);
+        if(setup){
+            if(Hit(new Rect(357,y-42,164,32),allCodes391?"收起空席位":"全部席位码",tile,light,14)){allCodes391=!allCodes391;codesScroll=Vector2.zero;}
+            for(int i=0;i<codes.Length;i++)if(!NativeMod.Opening.HasSeat(i)){rows.Add(i);if(!allCodes391)break;}
+        }
+        codesScroll=GUI.BeginScrollView(new Rect(0,y,542,145),codesScroll,new Rect(0,y,523,48*rows.Count));
+        for(int pos=0;pos<rows.Count;pos++){
+            if(pos*48+48<codesScroll.y || pos*48>codesScroll.y+145)continue;
+            int i=rows[pos];
+            float top=y+48*pos;
             Block(new Rect(16,top,506,45),tile);
             SeatTag(i+1,25,top+9);
             bool online=NativeMod.FourOnline(i+1);
