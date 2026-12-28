@@ -8,9 +8,64 @@ using UnityEngine;
 
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
+    internal static bool Selecting388;
+    internal static MinionSelectScreen screen388;
+    private static Game scene388;
+    private static bool TryCrew388(SubscribedPlanet mark){
+        if(scene388==Game.Instance)return screen388!=null;
+        scene388=Game.Instance;
+        var prefabs=Resources.FindObjectsOfTypeAll<MinionSelectScreen>();
+        var prefab=prefabs.FirstOrDefault(p=>!p.gameObject.scene.IsValid());
+        Debug.Log("[Galaxy Join] selection screens="+string.Join(",",prefabs.Select(p=>p.name+"/"+p.gameObject.scene.name).ToArray()));
+        if(prefab==null)return false;
+        Selecting388=true;
+        try{
+            screen388=Util.KInstantiateUI<MinionSelectScreen>(prefab.gameObject,GameScreenManager.Instance.ssOverlayCanvas,true);
+            screen388.Activate();
+            return true;
+        }catch(Exception e){
+            Debug.LogWarning("[Galaxy Join] crew screen "+e);
+            if(screen388!=null)screen388.Deactivate();
+            screen388=null;return false;
+        }finally{Selecting388=false;}
+    }
+    internal static bool CrewOpen388 {get{return scene388!=null && Game.Instance==scene388 && screen388!=null;}}
+    // The normal new-game screen also picks a new colony name and save path.
+    // This is already a named seat. Keep the path supplied by the transfer.
+    [HarmonyPatch(typeof(BaseNaming),"GenerateBaseName")]
+    private static class PreserveSeat388 {
+        private static bool Prefix(BaseNaming __instance,KInputTextField ___inputField,KButton ___shuffleBaseNameButton){
+            if(!Selecting388 && (!CrewOpen388 || __instance.GetComponent<MinionSelectScreen>()!=screen388))return true;
+            ___inputField.text=SaveLoader.Instance.GameInfo.baseName;
+            ___inputField.interactable=false;
+            ___shuffleBaseNameButton.gameObject.SetActive(false);
+            return false;
+        }
+    }
+    [HarmonyPatch(typeof(MinionSelectScreen),"OnProceed")]
+    private static class ReserveConfirm388 {
+        [HarmonyPriority(Priority.First+100)]
+        private static bool Prefix(MinionSelectScreen __instance){
+            if(!CrewOpen388 || __instance!=screen388)return true;
+            var mark=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+            if(mark==null || !mark.ReserveChoosing || mark.Confirm387)return false;
+            var cards=OpeningCompatibility.Cards(__instance);
+            if(cards.Length==0 || cards.Any(c=>c==null || c.Stats==null))return false;
+            mark.Candidates387=cards.Select(c=>c.Stats).ToArray();
+            mark.InitialPopulation=cards.Length;mark.Confirm387=true;
+            __instance.Deactivate();return false;
+        }
+    }
     private static readonly List<int> picks=new List<int>();
     private static bool selecting;
     private static string enrollNote;
+    internal static int[] ActiveEdges387(int[] homes,int[] pairs){
+        var active=new List<int>();
+        for(int i=0;i+1<pairs.Length;i+=2)if(homes.Contains(pairs[i]) && homes.Contains(pairs[i+1])){
+            active.Add(pairs[i]);active.Add(pairs[i+1]);
+        }
+        return active.ToArray();
+    }
     private static string Invites {get{return Path.Combine(FreightRoot,"Four","Invites");}}
     private static string InviteFile(Guid room,int seat,Guid epoch){
         return Path.Combine(Invites,FourName(room,seat)+"-"+epoch.ToString("N").Substring(0,8)+".sav");
@@ -88,7 +143,7 @@ namespace GalaxyCoop.Native {
 
     private sealed partial class LocalStart {
         private HashSet<int> enrollOmit;
-        internal void Enroll(string file,int seat,int[] homes,Dictionary<int,int> owners,string keys,Guid epoch,bool solo){
+        internal void Enroll(string file,int seat,int[] homes,Dictionary<int,int> owners,string keys,Guid epoch,bool solo,bool online=false){
             var cm=ClusterManager.Instance;
             var m=SaveGame.Instance.GetComponent<SubscribedPlanet>();
             if(m==null || File.Exists(file))throw new IOException("分档位置已占用或存档缺失");
@@ -103,13 +158,20 @@ namespace GalaxyCoop.Native {
                 var home=cm.GetWorld(StartAnchor(homes,seat));
                 var away=cm.GetWorld(StartAnchor(homes,seat==0?1:0));
                 bool fresh=solo || seat==last;
+                if(!solo && Reserved387(m,homes[last])){
+                    m.ReserveIds=m.ReserveIds.Where(w=>w!=homes[last]).ToArray();
+                    m.ReserveChoosing=seat==last;
+                    if(m.ReserveChoosing)m.InitialPopulation=3;
+                    if(m.ReservePairs!=null)m.FourWarpPairs=ActiveEdges387(homes,m.ReservePairs);
+                }
                 m.FourRulers=solo?Enumerable.Range(0,homes.Length).ToArray():m.FourRulers.Concat(new[]{last}).ToArray();
                 m.FourSeat=seat;m.FourHomes=homes;m.FourId=Room.ToString("N");
                 m.FourKeys=seat==0?keys:fresh?keys.Substring(32*seat,32):m.FourKeys;
                 m.FourOwners=owners;
                 m.OfflineClaims=owners.Where(p=>p.Value==seat).Select(p=>p.Key).ToArray();
                 m.PeerClaims=owners.Where(p=>p.Value!=seat).Select(p=>p.Key).ToArray();
-                if(!solo)m.Authority=epoch.ToString();
+                if(online){if(m.RosterBase389==0)m.RosterBase389=last;}
+                else if(!solo){m.Authority=epoch.ToString();m.RosterBase389=0;}
                 if(!fresh){
                     Array.Resize(ref m.FourClosed,Math.Max(4,homes.Length));
                     Array.Resize(ref m.FourSeen,Math.Max(4,homes.Length));
@@ -134,7 +196,7 @@ namespace GalaxyCoop.Native {
                     if(owner!=seat && cabin!=null)enrollOmit.Add(cabin.id);
                 }
                 int count=Components.LiveMinionIdentities.Items.Count(x=>x!=null && !enrollOmit.Contains(x.GetMyWorldId()));
-                if(fresh && homes[seat]>=0 && GroundCrew(home)==0)throw new IOException("不能分配没有复制人的殖民地");
+                if(fresh && !m.ReserveChoosing && homes[seat]>=0 && GroundCrew(home)==0)throw new IOException("不能分配没有复制人的殖民地");
                 if(Components.LiveMinionIdentities.Items.Any(x=>x!=null && enrollOmit.Contains(x.GetMyWorldId()) &&
                    !cm.GetWorld(x.GetMyWorldId()).IsModuleInterior && SeatOf(m,x.GetMyWorldId())<0))throw new IOException("请先确认所有复制人所在星球的归属");
                 m.SplitHome=1+(enrollOmit.Contains(home.id)?0:GroundCrew(home));m.SplitRoster=count;
@@ -186,11 +248,139 @@ namespace GalaxyCoop.Native {
         }
     }
 
+    internal static void Select388(int i){if(four!=null)four.Choose388(i);}
+    internal static bool CanAdd388 {get{return FourHost && four!=null && Seats<OpeningProtocol.SeatCapacity && four.Mark.ReserveIds!=null && four.Mark.ReserveIds.Length>0;}}
+    internal static string NewCode388(){
+        if(!CanAdd388 || fourServers==null)throw new IOException("No reserve available");
+        int i=Seats-1;
+        if(FourCodes.Length<=i){
+            Array.Resize(ref FourCodes,i+1);Array.Resize(ref fourServers,i+1);
+            FourCodes[i]=SeatPrefix(i+2,i+2)+"-"+Convert.ToBase64String(Wire.Nonce()).TrimEnd('=').Replace('+','-').Replace('/','_');
+        }
+        ListenSeat(i);return FourCodes[i];
+    }
+    private static void SendReserve388(Visitor who,string path,int seat,Guid room){
+        if(new FileInfo(path).Length>WorldProtocol.MaxSave)throw new IOException("Invitation exceeds save limit");
+        var data=File.ReadAllBytes(path);
+        MapContent.CheckHeader(path,MapContent.SaveMask());
+        using(var hash=System.Security.Cryptography.SHA256.Create())
+            who.Info=WorldProtocol.Info(room,data.Length,hash.ComputeHash(data));
+        who.Seat=seat;who.Reserved=true;who.Save=data;who.Last=Time.realtimeSinceStartup;
+        Debug.Log("[Galaxy Join] offered P"+(seat+1)+" bytes="+data.Length);
+    }
     private sealed partial class FourSession {
+        private Visitor invited388;
+        private Guid released388;
+        private string enrollmentKeys;
+        internal void Choose388(int index){
+            if(pending389!=null || !CanAdd388 || me!=0 || index<0 || VisitorIndex!=index || (fourServers!=null && index!=Size-1))return;
+            invited388=visitors[index];chosen=Size;confirmKey=null;
+            assignInfo=LocaleGT.T("分配预留星球给")+" "+invited388.Name+" · "+LocaleGT.T("确认后自动发档，无需其他玩家暂停");
+        }
+        private bool Valid388(){
+            return invited388!=null && invited388.Save==null && Array.IndexOf(visitors,invited388)>=0 && Time.realtimeSinceStartup-invited388.Last<15;
+        }
+        private Assignment pending389;
+        private Visitor pendingVisitor389;
+        private void QueueReserve389(Assignment a){
+            if(!FourHost || !CanEnroll(a) || a.Before!=Epoch || pending389!=null)throw new IOException("请重新选择在线好友和预留星球");
+            a.OnlineReserve=true;
+            pending389=a;pendingVisitor389=invited388;
+            assignInfo=LocaleGT.T("等待房主本地写盘，其他玩家可继续经营");
+        }
+        private void CommitReserve389(){
+            var a=pending389;
+            if(a==null)return;
+            if(!FourHost || instance==Guid.Empty || Frozen || change!=null || a.Before!=Epoch ||
+               pendingVisitor389!=invited388 || !Valid388() || !Reserved387(Mark,-3-a.World) || !CanEnroll(a)){
+                pending389=null;pendingVisitor389=null;
+                assignInfo=LocaleGT.T("请重新选择在线好友和预留星球");return;
+            }
+            // Only the host takes a save barrier. No vote, guard change or guest checkpoint.
+            if(Applying || committing!=null || activeSave!=null || !Game.Instance.CanSave() ||
+               Mark.ImpactPlaying || Mark.StoryPlaying>0 || ownershipPending || retiring>=0)return;
+            pending389=null;pendingVisitor389=null;
+            try{
+                a.File=StageEnroll(a);
+                PublishSeat(InviteFile(room,Size,a.Id));
+                PublishSeat(a.File);
+                Activate388(a);
+            }catch(Exception e){
+                enrollmentKeys=null;
+                assignInfo=LocaleGT.T("增员未完成，请核对新席位档")+" "+e.GetBaseException().Message;
+                Show(assignInfo);Debug.LogWarning("[Galaxy Join] "+e);
+            }
+        }
+        // A valid existing seat may learn only an append-only suffix from its host.
+        // Never replace local worlds, transaction books, or an existing owner here.
+        private void ReadGrowth389(BinaryReader r){
+            if(me==0 || r.ReadInt32()!=sequence || new Guid(r.ReadBytes(16))!=room || r.ReadByte()!=Size)
+                throw new InvalidDataException("Invalid roster update");
+            int original=r.ReadByte(),n=r.ReadByte();
+            if(original<2 || original>Size || n<=Size || (Mark.RosterBase389!=0 && Mark.RosterBase389!=original))
+                throw new InvalidDataException("Invalid roster generation");
+            var add=new List<int>();
+            for(int i=Size;i<n;i++){
+                int world=r.ReadInt32();
+                if(!Reserved387(Mark,world) || world<0 || Mark.FourHomes.Contains(world) || Mark.FourOwners.ContainsKey(world) ||
+                   add.Contains(world) || ClusterManager.Instance.GetWorld(world)==null)
+                    throw new InvalidDataException("Invalid reserve W"+world);
+                add.Add(world);
+            }
+            long body=r.BaseStream.Position;
+            if(r.ReadByte()!=1 || r.ReadInt32()!=sequence)throw new InvalidDataException("Missing roster response");
+            r.BaseStream.Position=body;
+            Mark.RosterBase389=original;
+            foreach(int world in add)AppendSeat389(world);
+            Debug.Log("[Galaxy Join] roster delta P"+(me+1)+" added="+add.Count+" seats="+Size+" paused="+SpeedControlScreen.Instance.IsPaused);
+        }
+        private static byte[,][] Grow388(byte[,][] old,int size){
+            var copy=new byte[size,size][];
+            for(int i=0;i<size-1;i++)for(int j=0;j<size-1;j++)copy[i,j]=old[i,j];
+            return copy;
+        }
+        private void AppendSeat389(int id){
+            int added=Size,n=added+1;
+            if(Mark.RosterBase389==0)Mark.RosterBase389=added;
+            var homes=Mark.FourHomes.Concat(new[]{id}).ToArray();
+            var rulers=Mark.FourRulers.Concat(new[]{added}).ToArray();
+            var pairs=Mark.ReservePairs==null?Mark.FourWarpPairs:ActiveEdges387(homes,Mark.ReservePairs);
+            var expandedMail=Grow388(mail,n);var expandedSecrets=Grow388(secrets,n);
+            Mark.ReserveIds=Mark.ReserveIds.Where(x=>x!=id).ToArray();
+            Mark.FourHomes=homes;Mark.FourRulers=rulers;Mark.FourWarpPairs=pairs;
+            RoomSize=n;
+            if(me==0)Mark.FourKeys=enrollmentKeys;
+            enrollmentKeys=null;
+            Array.Resize(ref Mark.FourClosed,Math.Max(4,n));Array.Resize(ref Mark.FourSeen,Math.Max(4,n));
+            if(Mark.ParkedBooks370!=null)Array.Resize(ref Mark.ParkedBooks370,Math.Max(4,n));
+            mail=expandedMail;secrets=expandedSecrets;
+            Array.Resize(ref team,n);team[added]=new TeamChannel();
+            Array.Resize(ref lanes,Math.Max(4,n));links[added]=new Pipe();
+            inbox[added]=new Queue<string>();chatOut[added]=new Queue<string>();
+            LoadNames();lanes[added]=new PairRoom(Mark,added,this);
+            linkSaved=false;next=0;
+            if(pairs!=null && WarpPairs.To(pairs,id)==Mark.FourHomes[me])probe=0;
+        }
+        private void Activate388(Assignment a){
+            int id=-3-a.World,added=Size;
+            AppendSeat389(id);
+            released388=a.Id;chosen=-1;confirmKey=null;
+            SaveLoader.SetActiveSaveFilePath(a.File);
+            Remember(a.File);
+            assignInfo=LocaleGT.T("增员完成，等待新玩家选人");
+            if(me==0){
+                var target=invited388;invited388=null;
+                var path=InviteFile(room,added,a.Id);
+                if(target==null || Array.IndexOf(visitors,target)<0)throw new IOException("新玩家已离开，请手动发送新席位档");
+                SendReserve388(target,path,added,room);
+            }
+            Show(LocaleGT.T("增员完成，已生成新席位档"));
+            Debug.Log("[Galaxy Join] live roster="+Size+" W"+id+" P"+(me+1));
+        }
         private bool CanEnroll(Assignment a){
             int id=-3-a.World;
-            return Size<OpeningProtocol.SeatCapacity && a.Ship==Guid.Empty && a.From==0 && a.To==1 && Mark.FourOwners.ContainsKey(id) &&
-                Mark.FourOwners[id]==0 && (me!=0 || GroundCrew(ClusterManager.Instance.GetWorld(id))>0);
+            return Size<OpeningProtocol.SeatCapacity && a.Ship==Guid.Empty && a.From==0 && a.To==1 && (Reserved387(Mark,id)?!Mark.FourOwners.ContainsKey(id) && !Mark.FourHomes.Contains(id) && GroundCrew(ClusterManager.Instance.GetWorld(id))==0:
+                Mark.FourOwners.ContainsKey(id) && Mark.FourOwners[id]==0 && (me!=0 || GroundCrew(ClusterManager.Instance.GetWorld(id))>0));
         }
         private string StageEnroll(Assignment a){
             int id=-3-a.World;
@@ -198,9 +388,10 @@ namespace GalaxyCoop.Native {
             var homes=Mark.FourHomes.Concat(new[]{id}).ToArray();
             var owners=new Dictionary<int,int>(Mark.FourOwners);owners.Remove(id);
             var keys=Mark.FourKeys+Guid.NewGuid().ToString("N");
+            if(a.OnlineReserve && me==0)enrollmentKeys=keys;
             var file=Path.Combine(Path.GetDirectoryName(FourPath(room,me)),FourName(room,me)+"-Add-"+a.Id.ToString("N").Substring(0,8)+".sav");
-            if(me==0)new LocalStart(false,room,null,null).Enroll(InviteFile(room,Size,a.Id),Size,homes,owners,keys,a.Id,false);
-            new LocalStart(me==0,room,null,null).Enroll(file,me,homes,owners,keys,a.Id,false);
+            if(me==0)new LocalStart(false,room,null,null).Enroll(InviteFile(room,Size,a.Id),Size,homes,owners,keys,a.Id,false,a.OnlineReserve);
+            new LocalStart(me==0,room,null,null).Enroll(file,me,homes,owners,keys,a.Id,false,a.OnlineReserve);
             return file;
         }
         private void ReleaseEnroll(Assignment a){

@@ -28,7 +28,7 @@ namespace GalaxyCoop.Native
             return LocaleGT.T(group==1?"第一组":"第二组");
         }
         internal static IEnumerable<WorldGen> Extras(Cluster c){
-            return ExtraWorld(c)==null?Enumerable.Empty<WorldGen>():c.worlds.Skip(plan.Count);
+            return ExtraWorld(c)==null?Enumerable.Empty<WorldGen>():c.worlds.Skip(plan.Count).Take(plan.More.Length-plan.ReserveCount);
         }
         private static AxialI[] PickCells(List<AxialI> cells,Plan p){
             if(cells.Count==0)return null;
@@ -87,7 +87,30 @@ namespace GalaxyCoop.Native
             // Simultaneous first picks cannot invalidate another guest's pending
             // choice. Once all seats have chosen, approvals bind the entire lineup.
             string roster=Complete(view)?string.Join("|",picks.Take(NativeMod.RoomSize-1).ToArray()):"";
-            return "|"+roster+"|"+NativeMod.RoomSize+"|"+WarpMask();
+            return "|"+roster+"|"+NativeMod.RoomSize+"|"+WarpMask()+(reserves.Count==0?"":"|R|"+string.Join("|",reserves.ToArray())+"|"+string.Join(",",ReserveOrder()));
+        }
+        private static int[] edgeOrder;
+        private static int edgePage;
+        private static int[] ReserveOrder(){
+            int n=NativeMod.RoomSize+reserves.Count;
+            if(edgeOrder==null || edgeOrder.Length!=n){
+                edgeOrder=Enumerable.Range(0,n).OrderByDescending(i=>i==warpOne || i==warpTwo).ToArray();
+                edgePage=0;
+            }
+            return edgeOrder;
+        }
+        internal static int PreviewGroup(int i,int current){
+            if(reserves.Count==0 || WarpMask()==0)return current;
+            var order=ReserveOrder();
+            int k=Array.IndexOf(order,i);
+            return k<0 || (k^1)>=order.Length?0:k/2+1;
+        }
+        private static string MapLabel387(int slot){
+            int n=NativeMod.RoomSize;
+            int world=slot==0?Layout.startWorldIndex:Layout.worldPlacements.Count+slot-1;
+            string key=slot==0?Layout.GetStartWorld():slot<n?picks[slot-1]:reserves[slot-n];
+            var row=Choices(Layout).FirstOrDefault(t=>t.Key==key);
+            return "W"+world+" "+(row==null?"…":row.Label);
         }
         private static void DrawFour(OpeningHost host,Rect area){
             var view=host.Capture();
@@ -98,7 +121,18 @@ namespace GalaxyCoop.Native
             if(GUI.Button(new Rect(x,y,w,27),LocaleGT.T(!on?"传送器已关":NativeMod.RoomSize==4?"传送器已开 · 全员需 0.3.70+":"传送器已开")))
                 settings.SetQualitySetting(config,on?"Disabled":"Enabled");
             int count=NativeMod.RoomSize;
-            if(on){
+            if(on && reserves.Count>0){
+                var order=ReserveOrder();
+                int pages=(order.Length+1)/2;
+                int start=edgePage*2;
+                if(GUI.Button(new Rect(x,y+29,w,25),"◀    "+(edgePage+1)+" / "+pages+"    ▶"))edgePage=(edgePage+1)%pages;
+                for(int k=start;k<Math.Min(start+2,order.Length);k++){
+                    if(GUI.Button(new Rect(x,y+56+(k-start)*26,w,25),MapLabel387(order[k])+" ›")){
+                        int next=Array.IndexOf(order,(order[k]+1)%order.Length);
+                        int previous=order[k];order[k]=order[next];order[next]=previous;
+                    }
+                }
+            }else if(on){
                 float bw=(w-66)*.5f;
                 GUI.Label(new Rect(x,y+32,51,26),count>=4?WarpPairName(1):LocaleGT.T("搭档"));
                 if(GUI.Button(new Rect(x+49,y+31,bw,26),NativeMod.Player(warpOne,5)) && count>2)
@@ -112,6 +146,17 @@ namespace GalaxyCoop.Native
                     for(int i=0;i<4;i++)if(i!=warpOne && i!=warpTwo){if(first<0)first=i;else last=i;}
                     GUI.Label(new Rect(x,y+60,w,26),WarpPairName(2)+"   "+NativeMod.Player(first,5)+"  ↔  "+NativeMod.Player(last,5));
                 }
+            }
+            var available=Choices(Layout).Where(r=>r.Slot==0 || r.Slot==2).ToArray();
+            if(available.Length>0){
+                reservePick%=available.Length;
+                var option=available[reservePick];
+                float top=area.yMax-96;
+                if(GUI.Button(new Rect(x,top,w-42,27),option.Label+"  ›"))reservePick=(reservePick+1)%available.Length;
+                if(GUI.Button(new Rect(x+w-40,top,40,27),"+"))reserves.Add(option.Key);
+                var last=reserves.Count==0?"":MapLabel387(count+reserves.Count-1);
+                GUI.Label(new Rect(x,top+30,w-40,27),(LocaleGT.T("预留")+" ")+reserves.Count+"  "+last);
+                if(reserves.Count>0 && GUI.Button(new Rect(x+w-40,top+30,40,27),"−"))reserves.RemoveAt(reserves.Count-1);
             }
             bool prior=GUI.enabled;
             GUI.enabled=prior && Complete(view) && displayedRevision==view.Revision && host.AllOnline();

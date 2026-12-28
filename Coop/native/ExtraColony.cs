@@ -52,6 +52,20 @@ namespace GalaxyCoop.Native
                     Debug.LogWarning("[Galaxy Colony] Missing starter world assignment");
                     return;
                 }
+                var reserved=StartMap.Reserves(clusterLayout).ToArray();
+                if(reserved.Length>0){
+                    var m=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+                    m.ReserveIds=reserved.Select(w=>{
+                        var pod=w.SpawnData.buildings.First(b=>b.id==HeadquartersConfig.ID || b.id==ExobaseHeadquartersConfig.ID);
+                        pod.id=ExobaseHeadquartersConfig.ID;
+                        int cell=Grid.XYToCell(w.WorldOffset.x+pod.location_x,w.WorldOffset.y+pod.location_y);
+                        return (int)Grid.WorldIdx[cell];
+                    }).ToArray();
+                    if(m.ReserveIds.Distinct().Count()!=reserved.Length || m.ReserveIds.Any(id=>homes.Contains(id) || id==255))throw new InvalidOperationException("Reserve placement mismatch");
+                    m.ReservePairs=StartMap.ResolveLinks(homes.Concat(m.ReserveIds).ToArray());
+                    Debug.Log("[Galaxy Reserve] warp "+string.Join(",",m.ReservePairs));
+                    Debug.Log("[Galaxy Reserve] dormant "+string.Join(",",m.ReserveIds));
+                }
                 Homes.Add(Game.Instance,homes);
                 Debug.Log("[Galaxy Colony] starter IDs by seat "+string.Join(",",homes));
             }
@@ -60,7 +74,7 @@ namespace GalaxyCoop.Native
         // The welcome animation moves every live duplicant to the main pod.
         // Initialize the extra colonies after that sequence and before the first save.
         [HarmonyPatch(typeof(WattsonMessage), "StartInitialSave")]
-        static class NewColonies
+        internal static class NewColonies
         {
             static void Prefix(bool ___initialSaveStarted)
             {
@@ -116,6 +130,38 @@ namespace GalaxyCoop.Native
 
             // Vanilla schedules these supplies at the main pod. Put the same allotment
             // beside the chosen bionic duplicant before the first save.
+            internal static bool Arrive387(SubscribedPlanet m){
+                var cm=ClusterManager.Instance;
+                var w=cm.GetStartWorld();
+                if(w.id!=m.FourHomes[m.FourSeat] || Components.LiveMinionIdentities.GetWorldItems(w.id).Count!=0)
+                    throw new InvalidOperationException("Check first landing roster");
+                if(!w.IsDiscovered)w.SetDiscovered(true);
+                var gen=SaveGame.Instance.worldGenSpawner;
+                foreach(var sp in gen.GetSpawnables().Where(t=>!t.isSpawned && Grid.IsValidCell(t.cell) && Grid.WorldIdx[t.cell]==w.id &&
+                    (t.spawnInfo.id==HeadquartersConfig.ID || t.spawnInfo.id==ExobaseHeadquartersConfig.ID)).ToArray()){
+                    for(int y=-7;y<=7;y++)for(int x=-8;x<=8;x++)Grid.Reveal(Grid.OffsetCell(sp.cell,x,y),255,true);
+                    sp.TrySpawn();
+                }
+                var pad=Components.Telepads.Items.FirstOrDefault(p=>p!=null && p.GetMyWorldId()==w.id);
+                if(pad==null)return false;
+                var activation=pad.GetComponent<Activatable>();
+                if(activation!=null && !activation.IsActivated){
+                    AccessTools.Field(typeof(Activatable),"activated").SetValue(activation,true);
+                    AccessTools.Method(typeof(Activatable),"UpdateFlag").Invoke(activation,null);
+                }
+                cm.SetActiveWorld(w.id);
+                int cell=Grid.PosToCell(pad.gameObject);
+                for(int i=0;i<m.Candidates387.Length;i++){
+                    var stats=m.Candidates387[i];
+                    var dupe=GameUtil.KInstantiate(Assets.GetPrefab(BaseMinionConfig.GetMinionIDForModel(stats.personality.model)),Grid.CellToPosCBC(cell+i-1,Grid.SceneLayer.Move),Grid.SceneLayer.Move);
+                    Immigration.Instance.ApplyDefaultPersonalPriorities(dupe);
+                    dupe.SetActive(true);stats.Apply(dupe);pad.AddNewBaseMinion(dupe,false);
+                    if(stats.personality.model==GameTags.Minions.Models.Bionic)PlaceBionicSupplies(cell+i-1);
+                }
+                pad.ScheduleNewBaseEvents();w.SetDupeVisited();
+                CameraController.Instance.SnapTo(pad.transform.position,9);
+                m.ReserveChoosing=false;m.Candidates387=null;return true;
+            }
             private static void PlaceBionicSupplies(int cell)
             {
                 var position = Grid.CellToPosCBC(cell, Grid.SceneLayer.Ore);

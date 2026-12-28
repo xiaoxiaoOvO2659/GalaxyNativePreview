@@ -277,6 +277,7 @@ namespace GalaxyCoop.Native
                 Show(checkNote);ResetWarnings();OpenTrade();ResumeAssignment(null);
             }
             internal void Disconnect(){
+                pending389=null;pendingVisitor389=null;invited388=null;
                 if(me!=0 && instance!=Guid.Empty && !peersOnly && sequence>0 && Online(0))priorPrimary=instance;
                 ClearPortraits();digs.Clear();
                 ClosePeers();
@@ -352,11 +353,13 @@ namespace GalaxyCoop.Native
                     if(ready[seat]!=null)throw new IOException("重复的订阅响应");ready[seat]=f;
                 }
             }
+
             private byte[] Poll(){
                 using(var s=new MemoryStream())
                 using(var w=new BinaryWriter(s)){
                     w.Write(Magic);w.Write(PairProtocol.Profile);w.Write(packs);w.Write(room.ToByteArray());
                     w.Write((byte)me);w.Write(Guid.Parse(Mark.FourKeys).ToByteArray());
+                    if(Mark.ReserveIds!=null && Mark.ReserveIds.Length>0){w.Write(-389);w.Write((byte)Size);}
                     foreach(int id in Mark.FourHomes)w.Write(id);
                     w.Write(instance.ToByteArray());w.Write(++sequence);
                     if(sequence==1)w.Write(priorPrimary.ToByteArray());
@@ -381,7 +384,10 @@ namespace GalaxyCoop.Native
                         if(i<1 || i>=Size || (!steam && channel+1!=i) ||
                            new Guid(r.ReadBytes(16))!=Guid.Parse(Mark.FourKeys.Substring(32*i,32)))
                             return new byte[]{7}; // visitor only, never parse a plan from an unauthenticated seat
-                        foreach(int id in Mark.FourHomes)if(r.ReadInt32()!=id)return new byte[]{8};
+                        int senderSize=Size;
+                        if(BitConverter.ToInt32(bytes,(int)r.BaseStream.Position)==-389){r.ReadInt32();senderSize=r.ReadByte();}
+                        if(senderSize<=i || senderSize>Size || (senderSize<Size && (Mark.RosterBase389<2 || senderSize<Mark.RosterBase389)))return new byte[]{8};
+                        for(int h=0;h<senderSize;h++)if(r.ReadInt32()!=Mark.FourHomes[h])return new byte[]{8};
                         var nonce=new Guid(r.ReadBytes(16));int serial=r.ReadInt32();
                         var replacing=serial==1?new Guid(r.ReadBytes(16)):Guid.Empty;
                         var p=links[i];
@@ -407,7 +413,7 @@ namespace GalaxyCoop.Native
                         if(recovering || waitingMatch || rescue){AnswerMatch(i,r,w,rescue);return s.ToArray();}
                         bool branchDiff=r.ReadString()!=Branch;
                         bool rulersMatch=true;
-                        for(int home=0;home<Mark.FourRulers.Length;home++){
+                        for(int home=0;home<senderSize;home++){
                             int ruler=Mark.FourRulers[home],other=r.ReadInt32();
                             // The coordinator can save its ownership map before either endpoint.
                             if(change!=null && change.World>=0 && Mark.FourHomes[home]==change.World &&
@@ -457,7 +463,12 @@ namespace GalaxyCoop.Native
                             w.Write((byte)3);w.Write(serial);WriteOrder(w,i);
                             return s.ToArray();
                         }
-                        HostIn+=bytes.Length;ReadPlan(r,i);ReadCommunity(r,i);ReadAtHost(i,r);ReadFrame(r,p,i);
+                        HostIn+=bytes.Length;ReadPlan(r,i);ReadCommunity(r,i);ReadAtHost(i,r,senderSize);ReadFrame(r,p,i);
+                        if(senderSize<Size){
+                            w.Write((byte)12);w.Write(serial);w.Write(room.ToByteArray());
+                            w.Write((byte)senderSize);w.Write((byte)Mark.RosterBase389);w.Write((byte)Size);
+                            for(int k=senderSize;k<Size;k++){w.Write(Mark.FourHomes[k]);if(Mark.FourRulers[k]!=k)branchDiff=true;}
+                        }
                         w.Write((byte)1);w.Write(serial);w.Write(branchDiff);if(branchDiff){w.Write(Branch);w.Write(Epoch.ToByteArray());foreach(int ruler in Mark.FourRulers)w.Write(ruler);}WritePlan(w,i);w.Write(Mark.StandardPrinting);
                         w.Write((byte)(arm?1:askAt>0?2:0));if(arm)w.Write(change.Id.ToByteArray());
                         for(int k=0;k<Size;k++)w.Write(arm?(change.Members&(System.Numerics.BigInteger.One<<k))!=0:Online(k));
@@ -477,6 +488,7 @@ namespace GalaxyCoop.Native
             private void Accept(byte[] data){
                 using(var r=new BinaryReader(new MemoryStream(data,false))){
                     int status=r.ReadByte();
+                    if(status==12){ReadGrowth389(r);status=r.ReadByte();}
                     if(status==0 && data.Length==1 && sequence==1){
                         // The previous lease is still live. The host rejected this
                         // poll before ReadPlan, so replay its exact pull (including
@@ -628,6 +640,7 @@ namespace GalaxyCoop.Native
                 if(change==null && committing==null && !Applying && activeSave==null && Game.Instance.CanSave())CommunityTick();
                 if(Time.realtimeSinceStartup>=resumeAux[4])try{RestoreStored();}catch(Exception fault){DelayAux(4,"RestoreStored",fault);}
                 if(instance==Guid.Empty)return;
+                if(me==0 && pending389!=null)CommitReserve389();
                 CheckGroupSave();
                 if(change==null && Time.realtimeSinceStartup>=resumeAux[5])try{ViewTick();}catch(Exception fault){DelayAux(5,"ViewTick",fault);}
                 if(ResumePrimary())return;

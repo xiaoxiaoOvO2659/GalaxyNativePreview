@@ -13,7 +13,7 @@ namespace GalaxyCoop.Native
             internal const int LaneLimit=28*1024;
             private readonly Guid[] epochs=new Guid[OpeningProtocol.SeatCapacity];
             private readonly bool[] writable=new bool[OpeningProtocol.SeatCapacity];
-            private readonly byte[,][] mail;
+            private byte[,][] mail;
             private void OpenTrade(){epochs[me]=instance;}
             private void CloseTrade(){
                 for(int i=0;i<Size;i++)ResetTrade(i,Guid.Empty);
@@ -64,8 +64,8 @@ namespace GalaxyCoop.Native
                     WriteMail(w,stagedRelay[j]);stagedRelay[j]=null;
                 }
             }
-            private void ReadAtHost(int from,BinaryReader r){
-                for(int to=0;to<Size;to++){
+            private void ReadAtHost(int from,BinaryReader r,int senderSize){
+                for(int to=0;to<senderSize;to++){
                     if(to==from)continue;
                     var epoch=new Guid(r.ReadBytes(16));
                     var data=ReadMail(r);

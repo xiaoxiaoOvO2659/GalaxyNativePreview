@@ -362,7 +362,7 @@ namespace GalaxyCoop.Native
             internal bool HasDeferred {get{return lanes.Any(p=>p!=null && p.deferredPublic && p.NeedsApproval);}}
             internal void ReviewDeferred(){foreach(var p in lanes)if(p!=null)p.EndRecheck();}
             internal PairRoom PendingPublic {get{return lanes.FirstOrDefault(p=>p!=null && !p.deferredPublic && p.NeedsApproval);}}
-            private readonly PairRoom[] lanes;
+            private PairRoom[] lanes;
             private int tradeCursor;
             private void BindTrade(){
                 if(Mark.FourBooks==null)Mark.FourBooks=new Dictionary<int,byte[]>();

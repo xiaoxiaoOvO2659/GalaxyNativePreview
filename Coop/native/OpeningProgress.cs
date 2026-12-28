@@ -42,7 +42,7 @@ namespace GalaxyCoop.Native {
                     var snapshot=i<2?firstProgress:page.Capture();
                     bool ready=i==0?(mapPhase?snapshot.HostReady:approvedCrew!=null):snapshot.GuestReady;
                     var world=snapshot.Rows.FirstOrDefault(r=>r.Slot==(i==0?1:2));
-                    int pair=StartMap.WarpGroup(rows.Length,warp,i);
+                    int pair=StartMap.PreviewGroup(i,StartMap.WarpGroup(rows.Length,warp,i));
                     // Keep the readiness prefix and the old teleporter suffix for
                     // older clients. Only the additional pair carries the B tag.
                     rows[i]=new OpeningRow{Key="@progress/"+i,Slot=-10,Label=NativeMod.Player(i,rows.Length>=4?7:12),

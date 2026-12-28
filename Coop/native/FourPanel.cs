@@ -252,8 +252,11 @@ namespace GalaxyCoop.Native
                         }else if(host && visitor>=0 && offered==CSteamID.Nil){
                             int vacancy=NativeMod.VacantFor(visitor);
                             Text(new Rect(24,145,490,40),LocaleGT.T("观众")+" · "+NativeMod.VisitorName(visitor),mint,17);
-                            Text(new Rect(24,183,490,64),vacancy==0?"没有可用的空席位，观众可留在房间。":"批准后发送空席位档。对方载入后，可在改派中分配星球。",light,15);
-                            if(vacancy>0 && Hit(new Rect(16,251,250,42),LocaleGT.T("批准空席位")+" P"+(vacancy+1),plum,light,15))NativeMod.AllowVisitor(visitor,true);
+                            if(NativeMod.CanAdd388 && (NativeMod.FourCodes==null || visitor==NativeMod.Seats-1)){
+                                Text(new Rect(24,183,490,60),"仅房主与新玩家参与，其他玩家可继续经营。",light,15);
+                                if(Hit(new Rect(16,251,250,42),"分配预留星球",plum,light,15)){NativeMod.Select388(visitor);showAssignment=true;}
+                            }else Text(new Rect(24,183,490,64),vacancy==0?"没有可用的空席位，观众可留在房间。":"批准后发送空席位档。对方载入后，可在改派中分配星球。",light,15);
+                            if(vacancy>0 && Hit(new Rect(16,NativeMod.CanAdd388?302:251,250,42),LocaleGT.T("批准空席位")+" P"+(vacancy+1),plum,light,15))NativeMod.AllowVisitor(visitor,true);
                             if(Hit(new Rect(276,251,250,42),"稍后处理",tile,light))NativeMod.AllowVisitor(visitor,false);
                         }else if(NativeMod.IdentityNotice!=null && offered==CSteamID.Nil){
                             Text(new Rect(24,146,489,92),NativeMod.IdentityNotice+" 编号冲突。覆盖只交换本地与来访实体的编号，不删除人员或舱内物资。",amber,15);
@@ -266,7 +269,9 @@ namespace GalaxyCoop.Native
                             Text(new Rect(24,300,490,66),"稍后处理将在双方在线时于 15 秒后自动核对，不会自动覆盖。",muted,14);
                         }else if(host && NativeMod.FourCodes!=null){
                             RoomRoster(m,way,140,true);AddressLine(296);
-                            Text(new Rect(23,339,494,36),m.FourHomes.Length>4?"点击好友行复制席位码，请单独发送。":"请把对应的席位码单独发给每位好友。",muted,14);
+                            if(NativeMod.CanAdd388 && Hit(new Rect(20,338,490,35),"复制新玩家席位码",plum,light)){
+                                try{CopyValue(NativeMod.NewCode388(),"P"+(NativeMod.Seats+1));}catch(Exception e){SetStatus(e.Message);}
+                            }else if(!NativeMod.CanAdd388)Text(new Rect(23,339,494,36),m.FourHomes.Length>4?"点击好友行复制席位码，请单独发送。":"请把对应的席位码单独发给每位好友。",muted,14);
                         }else if(host && steamFour){
                             NumberHost(149);
                             if(showFriends)FourFriends();else RoomRoster(m,way,198,false);

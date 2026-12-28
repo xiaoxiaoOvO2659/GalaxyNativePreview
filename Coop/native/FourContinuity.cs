@@ -43,7 +43,7 @@ namespace GalaxyCoop.Native {
             internal uint Serial;
         }
         private readonly RouteCard[] cards=new RouteCard[OpeningProtocol.SeatCapacity];
-        private readonly byte[,][] secrets;
+        private byte[,][] secrets;
         internal bool peersOnly,switching,meshSteam,manualPeers;
         private ulong steamSelf;
         internal ulong steamScope;

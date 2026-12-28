@@ -70,7 +70,7 @@ namespace GalaxyCoop.Native
                 undo.Add(()=>m.InitialPopulation=oldPopulation);
                 m.FourHomes=fourHomes;m.FourSeat=fourSeat;m.FourId=Room.ToString("N");
                 var previousPairs=m.FourWarpPairs;
-                m.FourWarpPairs=WarpPairs.AtStart(fourHomes,Opening.WarpAtLaunch);
+                m.FourWarpPairs=m.ReservePairs==null?WarpPairs.AtStart(fourHomes,Opening.WarpAtLaunch):ActiveEdges387(fourHomes,m.ReservePairs);
                 undo.Add(()=>m.FourWarpPairs=previousPairs);
                 m.FourKeys=fourSeat==0?string.Join("",fourKeys):fourKeys[fourSeat];
                 m.FourSeen=Enumerable.Repeat("",Math.Max(4,fourHomes.Length)).ToArray();m.FourHistory=FourColony(Room,fourSeat).ToString("N");
@@ -208,7 +208,7 @@ namespace GalaxyCoop.Native
                 var w=cm.GetWorld(world);
                 if(w==null || w.IsModuleInterior)throw new InvalidDataException("初始星球 W"+world+" 缺失或被识别为舱室");
                 bool peer=PeerPlanet(m,world);
-                if(!peer && !w.IsDiscovered)throw new InvalidDataException("本地星球 W"+world+" 尚未发现");
+                if(!peer && !w.IsDiscovered && !(m.ReserveChoosing && world==m.FourHomes[m.FourSeat]))throw new InvalidDataException("本地星球 W"+world+" 尚未发现");
                 if(peer && Components.LiveMinionIdentities.GetWorldItems(world).Count!=0)
                     throw new InvalidDataException("订阅星球 W"+world+" 存在本地复制人，请核对归属");
             }
@@ -267,6 +267,13 @@ namespace GalaxyCoop.Native
                 BindStarterImpact(m);
                 if(m.SplitHome>0 && !LocalStart.FinishEnroll(m)){
                     c.Wait("分档清理尚未完成，正在移除其他席位的火箭");return;
+                }
+                if(m.ReserveChoosing){
+                    if(!SpeedControlScreen.Instance.IsPaused)SpeedControlScreen.Instance.Pause(false);
+                    if(!m.Confirm387 && TryCrew388(m)){c.Started=Time.realtimeSinceStartup;c.Next=c.Started+.2f;return;}
+                    if(m.Candidates387==null)m.Candidates387=Enumerable.Range(0,3).Select(i=>new MinionStartingStats(GameTags.Minions.Models.Standard,true)).ToArray();
+                    if(game.GetComponent<StatusBadge>()==null)game.gameObject.AddComponent<StatusBadge>();
+                    if(!m.Confirm387 || !ExtraColony.NewColonies.Arrive387(m)){c.Next=Time.realtimeSinceStartup+.2f;return;}
                 }
                 bool fromMenu=MenuRoom;
                 if(loadingFour){

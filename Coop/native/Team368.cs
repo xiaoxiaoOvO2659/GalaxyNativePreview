@@ -82,7 +82,7 @@ namespace GalaxyCoop.Native {
         }
     }
     private sealed partial class FourSession {
-        private readonly TeamChannel[] team;
+        private TeamChannel[] team;
     }
     [HarmonyPatch(typeof(RetiredColonyInfoScreen),"PopulateAchievementProgress")]
     private static class TeamWidgets {

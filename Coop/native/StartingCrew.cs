@@ -56,6 +56,7 @@ namespace GalaxyCoop.Native
         {
             private static void Postfix(MinionSelectScreen __instance)
             {
+                if(NativeMod.Selecting388 || __instance==NativeMod.screen388)return;
                 var cluster = SaveLoader.Instance==null ? null : SaveLoader.Instance.Cluster;
                 StartingCrew old;
                 if (cluster==null || Screens.TryGetValue(__instance,out old) || StartMap.ExtraWorld(cluster)==null) return;

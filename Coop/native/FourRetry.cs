@@ -73,12 +73,12 @@ namespace GalaxyCoop.Native {
         internal string PreviousTcpCode(){
             if(me<=0 || !File.Exists(LastPath))return null;
             var v=File.ReadAllLines(LastPath);
-            if(v.Length!=4 || v[1]!="TCP" || !v[0].StartsWith(Identity+"|"+me+"|",StringComparison.Ordinal) ||
+            if(v.Length!=4 || v[1]!="TCP" || !v[0].StartsWith(RouteIdentity389+"|"+me+"|",StringComparison.Ordinal) ||
                 !ValidSeatCode(v[3]) || SeatNumber(v[3])-1!=me)return null;
             return v[3];
         }
         private string LastPath {get{return Path.Combine(FreightRoot,"Reconnect","four-"+LocalId+".txt");}}
-        private string LinkScope {get{return Identity+"|"+me+"|"+Branch+"|"+Epoch.ToString("N");}}
+        private string LinkScope {get{return RouteIdentity389+"|"+me+"|"+Branch+"|"+Epoch.ToString("N");}}
         internal bool manualOffline;
         private string PreferencePath {get{return LastPath+".offline";}}
         internal void SetOffline(bool disabled){
@@ -95,7 +95,7 @@ namespace GalaxyCoop.Native {
                 if(manualOffline){Show("离线游玩中，点击一键重连恢复自动连接");return;}
                 if(!File.Exists(LastPath))return;
                 var record=File.ReadAllLines(LastPath);
-                if(record.Length<3 || !record[0].StartsWith(Identity+"|"+me+"|",StringComparison.Ordinal) ||
+                if(record.Length<3 || !record[0].StartsWith(RouteIdentity389+"|"+me+"|",StringComparison.Ordinal) ||
                    (record[1]!="Steam" && record[1]!="TCP")){
                     SafetyAlert("存档或席位已变化，请重新建房邀请");return;
                 }
@@ -119,7 +119,7 @@ namespace GalaxyCoop.Native {
                 throw new IOException("请先完成交割或读入正确的存档");
             if(!File.Exists(LastPath))throw new InvalidDataException("尚无重连记录，请先建房或接受邀请");
             var v=File.ReadAllLines(LastPath);
-            if(v.Length<3 || !v[0].StartsWith(Identity+"|"+me+"|",StringComparison.Ordinal))throw new InvalidDataException("存档或席位已变化，请重新建房邀请");
+            if(v.Length<3 || !v[0].StartsWith(RouteIdentity389+"|"+me+"|",StringComparison.Ordinal))throw new InvalidDataException("存档或席位已变化，请重新建房邀请");
             if(PeerMode && !LeaveForInvite())throw new IOException("请等待本地保存完成再返回原房间");
             retryAt=0;
             if(v[1]=="Steam" && v.Length==4){
@@ -145,12 +145,16 @@ namespace GalaxyCoop.Native {
             }
             Show(me==0?"已按原席位码恢复房间":"正在核对原房间和存档");
         }
-        internal string PairScope {get{return room==Guid.Empty?null:Identity;}}
+        private string RouteIdentity389 {get{
+            int n=Mark.RosterBase389;
+            return n>=2 && n<=Size?room.ToString("N")+"|"+packs+"|"+string.Join(",",Mark.FourHomes.Take(n).Select(x=>x.ToString()).ToArray()):Identity;
+        }}
+        internal string PairScope {get{return room==Guid.Empty?null:RouteIdentity389;}}
         internal ulong LastOwner {get{
             try{
                 string path=LastPath+".host";
                 if(PlainPath(path)){var v=File.ReadAllLines(path);ulong id;
-                    if(v.Length==2 && v[0]==Identity && ulong.TryParse(v[1],out id))return id;}
+                    if(v.Length==2 && v[0]==RouteIdentity389 && ulong.TryParse(v[1],out id))return id;}
             }catch(IOException){}
             return 0;
         }}
@@ -160,13 +164,13 @@ namespace GalaxyCoop.Native {
             try{
                 string[] data;
                 if(ui!=null && ui.HasLobby)data=ui.SteamRecord();
-                else if(me==0 && FourCodes!=null)data=new[]{"TCP"}.Concat(FourCodes).ToArray();
+                else if(me==0 && FourCodes!=null)data=new[]{"TCP"}.Concat(FourCodes.Take(Size-1)).ToArray();
                 else if(me!=0 && joiningCode!=null)data=new[]{"TCP",joiningAddress,AssignedCode(me,joiningCode)};
                 else return;
                 SetOffline(false);
                 Atomic(LastPath,new[]{LinkScope}.Concat(data).ToArray());
                 if(me!=0 && data[0]=="Steam" && ui.CurrentHost!=0)
-                    Atomic(LastPath+".host",new[]{Identity,ui.CurrentHost.ToString()});
+                    Atomic(LastPath+".host",new[]{RouteIdentity389,ui.CurrentHost.ToString()});
                 linkSaved=true;CancelAuto();
             }catch(Exception ex){linkSaved=true;CancelAuto();Show("本机重连记录写入失败，请下次使用新邀请");Debug.LogWarning("[Galaxy Four] reconnect "+ex.Message);}
         }

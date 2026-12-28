@@ -1103,7 +1103,7 @@ namespace GalaxyCoop.Native
         internal void CloseBuildPanel(){expanded=false;}
         private void OnGUI(){
             if(NativeMod.ClosingRoom)return;
-            if(NativeMod.OpeningGui()){
+            if(NativeMod.CrewOpen388 || NativeMod.OpeningGui()){
                 uiFrame=-10;LeaveField();
                 if(Event.current.type==EventType.Repaint){
                     zoom=1;Shield();

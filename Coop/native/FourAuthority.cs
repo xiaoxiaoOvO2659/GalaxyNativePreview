@@ -11,6 +11,7 @@ namespace GalaxyCoop.Native {
     internal static void FourAssignments(){if(four!=null)four.AssignPanel();}
     private sealed class Assignment {
         internal Guid Id,Before,Ship;
+        internal bool OnlineReserve;
         internal int World,From,To,Phase,Local,Sent,Read;
         internal System.Numerics.BigInteger Members;
         internal readonly int[] Votes=new int[OpeningProtocol.SeatCapacity];
@@ -202,12 +203,13 @@ namespace GalaxyCoop.Native {
         private float confirmUntil;
         private void Row(ref float y,int seat,string title,int id,Guid ship){
             var ui=SteamLobby.Instance;
-            ui.SeatTag(seat,2,y+4,113);
+            if(Reserved387(Mark,id))ui.Caption(new Rect(2,y+4,113,28),LocaleGT.T("预留"),0,14);
+            else ui.SeatTag(seat,2,y+4,113);
             ui.Caption(new Rect(123,y,203,36),title,0,14);
             string key=id+"/"+ship+"/"+chosen;
             bool armed=confirmKey==key && Time.realtimeSinceStartup<confirmUntil;
             bool add=chosen==Size;
-            bool eligible=seat==0 && id>=0 && !Mark.FourHomes.Contains(id) && GroundCrew(ClusterManager.Instance.GetWorld(id))>0;
+            bool eligible=(invited388==null || Reserved387(Mark,id)) && seat==0 && id>=0 && !Mark.FourHomes.Contains(id) && (Reserved387(Mark,id) || GroundCrew(ClusterManager.Instance.GetWorld(id))>0);
             if(ui.KeyButton(new Rect(333,y,146,35),chosen<0?"等待选择":add?(!eligible?"不可增员":armed?"确认增员":"分给新玩家"):chosen==seat?"当前所有者":armed?"确认移交":"移交给 "+Player(chosen,6),chosen!=seat && chosen>=0 && (!add || eligible),true)){
                 if(!armed){confirmKey=key;confirmUntil=Time.realtimeSinceStartup+6;}
                 else{
@@ -226,16 +228,17 @@ namespace GalaxyCoop.Native {
                 ui.Caption(new Rect(21,124,493,118),Player(change.From,8)+" → "+Player(change.To,8)+"    "+(change.World>=0?"W"+change.World:"在轨太空舱")+
                     "\n"+new[]{"","正在核对参与者存档","离站存档与发送","正在恢复人员和库存","确认参与者归属","完成"}[change.Phase]+"\n请保持暂停，等待参与者完成。",0,16);return;
             }
+            if(released388!=Guid.Empty && Online(Size-1) && assignInfo==LocaleGT.T("增员完成，等待新玩家选人"))assignInfo=null;
             ui.Caption(new Rect(22,99,496,Size>4?46:69),assignInfo??"星球和火箭改派只需房主及交接双方在线并暂停。先选接收人，再选星球或火箭。人员和物资一同移交。",0,14);
             if(me!=0 || !FourActive){ui.Caption(new Rect(21,204,495,60),"由房主发起改派，完成后自动刷新订阅。",0,15);return;}
             if(Size>4){
                 int next=ui.Receiver374(Size,chosen,ref receiverScroll);
-                if(next!=chosen){chosen=next;confirmKey=null;assignInfo=chosen==Size?"仅可分配房主有复制人的附属星球。完成后请全员读入增员档，并将新席位文件发给好友。":null;}
+                if(next!=chosen){invited388=null;chosen=next;confirmKey=null;assignInfo=chosen==Size?LocaleGT.T("可分配预留星球或房主有人的附属星球。将新席位档发给好友，全员读取增员档。"):null;}
             }else{
             ui.Caption(new Rect(22,178,95,33),"接收人",0,15);
             receiverScroll=GUI.BeginScrollView(new Rect(121,176,399,49),receiverScroll,new Rect(121,178,99*(Size+1),32));
-            for(int i=0;i<Size;i++)if(ui.KeyButton(new Rect(121+i*99,178,96,33),Player(i,6),true,chosen==i)){chosen=i;confirmKey=null;}
-            if(Size<OpeningProtocol.SeatCapacity && ui.KeyButton(new Rect(121+Size*99,178,96,33),"+ 新玩家",true,chosen==Size)){chosen=Size;confirmKey=null;assignInfo="仅可分配房主有复制人的附属星球。完成后请全员读入增员档，并将新席位文件发给好友。";}
+            for(int i=0;i<Size;i++)if(ui.KeyButton(new Rect(121+i*99,178,96,33),Player(i,6),true,chosen==i)){invited388=null;chosen=i;confirmKey=null;}
+            if(Size<OpeningProtocol.SeatCapacity && ui.KeyButton(new Rect(121+Size*99,178,96,33),"+ 新玩家",true,chosen==Size)){if(invited388==null){chosen=Size;confirmKey=null;assignInfo=LocaleGT.T("可分配预留星球或房主有人的附属星球。将新席位档发给好友，全员读取增员档。");}}
             GUI.EndScrollView();}
             var all=new Dictionary<Guid,string>[Size];int count=0;
             for(int i=0;i<Size;i++){
@@ -243,8 +246,11 @@ namespace GalaxyCoop.Native {
                 (i==0?Codec:lanes[i]).ListVessels(all[i],i==0);
                 count+=Published(Mark,i).Length+all[i].Count;
             }
+            var waiting=chosen==Size && Mark.ReserveIds!=null?Mark.ReserveIds:new int[0];
+            count+=waiting.Length;
             assignOffset=GUI.BeginScrollView(new Rect(17,225,510,252),assignOffset,new Rect(0,0,480,40*count));
             float y=0;
+            foreach(int id in waiting)Row(ref y,0,"W"+id+" "+ClusterManager.Instance.GetWorld(id).GetProperName(),id,Guid.Empty);
             for(int i=0;i<Size;i++){
                 foreach(int id in Published(Mark,i))Row(ref y,i,"W"+id+"   "+ClusterManager.Instance.GetWorld(id).GetProperName(),id,Guid.Empty);
                 foreach(var v in all[i])Row(ref y,i,v.Value,-1,v.Key);
@@ -278,9 +284,14 @@ namespace GalaxyCoop.Native {
         }
         private void RequestAssignment(int source,int dest,int world,Guid ship){
             if(me!=0 || change!=null || Frozen)throw new IOException("请房主先完成当前交接");
+            var a=new Assignment{Id=Guid.NewGuid(),Before=Epoch,World=world,Ship=ship,From=source,To=dest,Phase=1};
+            if(world< -2 && invited388!=null){
+                if(!Valid388() || !Reserved387(Mark,-3-world))throw new IOException("请重新选择在线好友和预留星球");
+                QueueReserve389(a);
+                return;
+            }
             for(int i=1;i<Size;i++)if((world>=-1?i==source || i==dest:world!=-2 || Online(i)) && (!Online(i) || !assignReady[i] || Time.realtimeSinceStartup-links[i].Contact>5))
                 throw new IOException("等待 "+Player(i)+" 暂停并完成订阅和交割，请稍后再试");
-            var a=new Assignment{Id=Guid.NewGuid(),Before=Epoch,World=world,Ship=ship,From=source,To=dest,Phase=1};
             StartAssignment(a);retryAssignment=null;ClearNotice(Aborted);
         }
         private PairRoom Participant(Assignment a){return a.World<=-2?null:me==a.From?lanes[a.To]:me==a.To?lanes[a.From]:null;}

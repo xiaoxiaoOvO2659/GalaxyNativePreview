@@ -1,4 +1,16 @@
-# Galaxy Together · 0.3.86
+# Galaxy Together · 0.3.89 实验版 / Experimental
+
+## V0.3.87–89 预留星球与在线增员 / Reserve worlds and live enrollment
+
+- 建图时添加预留星球并按世界编号设置传送器配对。已有存档不能凭空新增预留星球。
+- 在线分配预留星球只需要房主和新玩家。其他玩家可继续经营，离线玩家下次连接房主时自动补齐新增席位。使用此功能的玩家请先更新至 0.3.89。房主在「房间与改派」邀请 Steam 好友，或点击「复制新玩家席位码」并单独提供 TCP 地址和新码。
+- 新玩家从主菜单加入后点击「没有本人存档 · 等待房主分配星球」。房主核对访客名称，点击「分配预留星球」，选择 W 编号并确认。房主等待本机保存完成。新玩家留在房间中，收到存档后自动载入，再独立选人。
+- 若自动发档中断，请保留各自的增员档，核对批次后由房主只向新玩家提供相应席位文件。不要将房主档或席位码公开。未选择在线访客的手工增员仍沿用原分档流程。
+
+- At world creation, add reserve worlds and pair teleporters by world ID. Existing maps need an unused reserve.
+- Live reserve assignment requires only the host and newcomer. Other players can keep playing. Offline members receive missing seats when they reconnect to the host. Use 0.3.89 on all clients for this feature. Invite the newcomer via Steam or privately share the TCP address and new player code from the room panel.
+- Join from the main menu and request a planet. The host checks the visitor name, chooses Assign reserve, selects the world ID and confirms. Keep the room open while the game saves. Only the newcomer loads a file and selects a crew.
+- If delivery fails, retain the matching enrollment saves. Share only the new seat's file privately. Manual enrollment without a visitor still uses the earlier file-based flow.
 
 ## V0.3.86 正式版前稳定性审查 / Pre-release stability review
 

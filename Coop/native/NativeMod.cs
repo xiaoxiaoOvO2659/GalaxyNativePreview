@@ -319,6 +319,25 @@ namespace GalaxyCoop.Native
             private void OnGUI()
             {
                 if(ClosingRoom || openingGuest!=null || !GameReady(Game.Instance))return;
+                var candidate=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+                if(candidate!=null && candidate.ReserveChoosing && candidate.Candidates387!=null){
+                    var panel=new Rect((Screen.width-540)/2,(Screen.height-304)/2,540,304);
+                    GUI.depth=-100;
+                    StartMap.Backdrop(panel);
+                    GUILayout.BeginArea(new Rect(panel.x+14,panel.y+12,512,280));
+                    GUILayout.Label("W"+candidate.FourHomes[candidate.FourSeat]+"   "+LocaleGT.T("选择复制人"));
+                    for(int k=0;k<3;k++){
+                        var stats=candidate.Candidates387[k];
+                        GUILayout.BeginHorizontal();
+                        bool bio=stats.personality.model==GameTags.Minions.Models.Bionic;
+                        if(Game.IsDlcActiveForCurrentSave("DLC3_ID") && GUILayout.Button(LocaleGT.T(bio?"仿生复制人":"普通复制人"),GUILayout.Width(123),GUILayout.Height(42)))candidate.Candidates387[k]=new MinionStartingStats(bio?GameTags.Minions.Models.Standard:GameTags.Minions.Models.Bionic,true);
+                        GUILayout.Label(stats.Name+"   "+string.Join("  ",stats.StartingLevels.Where(p=>p.Value>0).Select(p=>p.Key+" +"+p.Value).ToArray()),GUILayout.Width(315),GUILayout.Height(55));
+                        if(GUILayout.Button("↻",GUILayout.Width(53),GUILayout.Height(42)))candidate.Candidates387[k]=new MinionStartingStats(stats.personality.model,true);
+                        GUILayout.EndHorizontal();
+                    }
+                    if(GUILayout.Button(LocaleGT.T("确认名单"),GUILayout.Height(40)))candidate.Confirm387=true;
+                    GUILayout.EndArea();return;
+                }
                 if(FleetRoom!=null && InspectingSubscription())FleetRoom.DrawParked();
             }
         }

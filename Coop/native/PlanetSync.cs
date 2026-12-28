@@ -18,6 +18,12 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int FourSeat;
         [KSerialization.Serialize] public int InitialPopulation;
         [KSerialization.Serialize] public int[] FourHomes;
+        [KSerialization.Serialize] public int[] ReserveIds;
+        [KSerialization.Serialize] public int RosterBase389;
+        [KSerialization.Serialize] public bool ReserveChoosing;
+        [KSerialization.Serialize] public int[] ReservePairs;
+        internal MinionStartingStats[] Candidates387;
+        internal bool Confirm387;
         // Fixed world IDs, never seat numbers. Null means pre-pairing/converted map.
         [KSerialization.Serialize] public int[] FourWarpPairs;
         [KSerialization.Serialize] public Dictionary<int,int> FourOwners=new Dictionary<int,int>();
@@ -144,7 +150,7 @@ namespace GalaxyCoop.Native
                 if (!link.PairedOrigin()) return;
                 List<Game.SimActiveRegion> filtered=null;
                 foreach(var world in ClusterManager.Instance.WorldContainers){
-                    if(world==null || world.IsModuleInterior || !link.IsCrewless(world.id) ||
+                    if(world==null || world.IsModuleInterior || (!link.IsCrewless(world.id) && !Reserved387(marker,world.id)) ||
                         Components.LiveMinionIdentities.GetWorldItems(world.id).Count!=0)continue;
                     int index=(filtered??activeRegions).FindIndex(region=>Matches(region,world));
                     if(index<0)continue;

@@ -6,6 +6,9 @@ using UnityEngine;
 
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
+    internal static bool Reserved387(SubscribedPlanet m,int id){
+        return m!=null && m.ReserveIds!=null && Array.IndexOf(m.ReserveIds,id)>=0;
+    }
     private static int SeatOf(SubscribedPlanet m,int world){
         if(m==null || m.FourHomes==null || world<0)return -1;
         int seat=Array.IndexOf(m.FourHomes,world);

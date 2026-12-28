@@ -170,6 +170,13 @@ namespace GalaxyCoop.Native
                     if(selector!=view){
                         selector=view;headings=new Heading[ValidFour(mark)?mark.FourHomes.Length+1:3];chartRows.Clear();ClearCabinRows();sorted=-1;
                     }
+                    if(ValidFour(mark) && headings.Length<mark.FourHomes.Length+1){
+                        var unclaimed=headings[headings.Length-1];
+                        if(unclaimed!=null && unclaimed.Root!=null)UnityEngine.Object.Destroy(unclaimed.Root.gameObject);
+                        headings[headings.Length-1]=null;
+                        System.Array.Resize(ref headings,mark.FourHomes.Length+1);
+                        sorted=-1;
+                    }
                     bool dirty=changedOwners!=mark.Flipped || sorted!=OwnerSort.Revision || offlineMine!=mark.OfflineClaims || mine!=mark.Claims || theirs!=mark.PeerClaims || grants!=mark.Grants;
                     if(!dirty && Time.unscaledTime<nextListCheck)return;
                     nextListCheck=Time.unscaledTime+2f;

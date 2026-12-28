@@ -17,9 +17,18 @@ namespace GalaxyCoop.Native
         {
             internal string Id, Extra;
             internal string[] More;
+            internal int ReserveCount;
+            internal int[] Links;
             internal int Min, Max, Count, Seed; internal System.Numerics.BigInteger WarpSeats;
         }
         private static Plan plan;
+        private static readonly List<string> reserves=new List<string>();
+        private static int reservePick;
+        internal static int[] ResolveLinks(int[] ids){return plan.Links.Select(i=>ids[i]).ToArray();}
+        internal static IEnumerable<WorldGen> Reserves(Cluster c){
+            if(ExtraWorld(c)==null || plan.ReserveCount==0)return Enumerable.Empty<WorldGen>();
+            return c.worlds.Skip(c.worlds.Count-plan.ReserveCount);
+        }
         internal static void EndGeneration(){plan=null;solo=false;}
         private static ColonyDestinationSelectScreen screen;
         private static string extra, error,checkedLayout,checkedOptions;
@@ -39,7 +48,7 @@ namespace GalaxyCoop.Native
         }
         private static void ResetPicker()
         {
-            pairs374=false;pairScroll374=progressScroll=Vector2.zero;warpOne=0;warpTwo=1;extra = error = checkedLayout = checkedOptions = null;Array.Clear(picks,0,picks.Length);
+            reserves.Clear();edgeOrder=null;edgePage=0;reservePick=0;pairs374=false;pairScroll374=progressScroll=Vector2.zero;warpOne=0;warpTwo=1;extra = error = checkedLayout = checkedOptions = null;Array.Clear(picks,0,picks.Length);
             displayedRevision = 0;
             low = 3; high = 6;
             solo = expanded = false;
@@ -233,7 +242,7 @@ namespace GalaxyCoop.Native
             float margin=(Screen.width-Screen.height*(map?1f:1.06f))*.5f;
             float width=Mathf.Clamp(margin-14,194,266);
             float list=show?26+58*Math.Min(4,rows.Length):0;
-            float controls=map?(NativeMod.FourHost?190:103):36;
+            float controls=map?(NativeMod.FourHost?270:103):36;
             float height=42+list+controls+55;
             if(!setupExpanded.HasValue || wasMap!=map){
                 setupExpanded=margin>=width+8 && Screen.height>=height+8;
@@ -400,6 +409,17 @@ namespace GalaxyCoop.Native
                         var primary=WarpMask();
                         next.WarpSeats=(System.Numerics.BigInteger.One<<warpOne)|(System.Numerics.BigInteger.One<<warpTwo);
                         for(int i=0;i<seats;i++)if(WarpGroup(seats,primary,i)>0)next.WarpSeats|=System.Numerics.BigInteger.One<<i;
+                    }
+                    if(NativeMod.FourHost && reserves.Count>0){
+                        var valid=Choices(Layout);
+                        if(reserves.Any(k=>!valid.Any(r=>r.Key==k && r.Slot!=1)))throw new InvalidDataException("Check reserved planet DLC");
+                        next.ReserveCount=reserves.Count;
+                        next.More=next.More.Concat(reserves).ToArray();
+                        next.Links=WarpMask()==0?new int[0]:ReserveOrder().Take((next.More.Length+1)/2*2).ToArray();
+                        if(next.Links.Length!=0){
+                            next.WarpSeats=0;
+                            foreach(int slot in next.Links)next.WarpSeats|=System.Numerics.BigInteger.One<<slot;
+                        }
                     }
                     if(NativeMod.FourHost && !NativeMod.Opening.AllStars())throw new InvalidDataException("还有玩家尚未完成选星，请检查原版星群是否变更");
                     if(!CanFit(Layout,next))throw new InvalidDataException("当前种子没有符合间距的空位，请扩大范围或更换种子");
