@@ -37,7 +37,7 @@ namespace GalaxyCoop.Native {
                     rows[i+4]="";
                     if(i>=Size || i==me || cards[i]==null)continue;
                     var c=cards[i];
-                    if(confirmed[i] && lanes[i].TradeReady)c.Admitted=true;
+                    if(confirmed[i] && lanes[i]!=null && (lanes[i].TradeReady || lanes[i].ControlReady108))c.Admitted=true;
                     if(!c.Admitted)continue;
                     rows[i+4]=steam?c.Steam.ToString():c.Address+"|"+c.Secret;
                     count++;

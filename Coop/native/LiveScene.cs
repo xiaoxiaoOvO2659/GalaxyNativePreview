@@ -65,12 +65,77 @@ namespace GalaxyCoop.Native
                     return false;
                 }
             }
+            private sealed class CropSample {
+                public int Percent,Issues,Plot=-1;
+                public bool Ripe,Active,Wild,Wilt;
+                internal string Summary(){
+                    bool en=LocaleGT.T("本地周期")=="Cycles";
+                    string state=Wilt?(en?"Wilting":"萎蔫"):Ripe?(en?"Ready to harvest":"成熟"):Active?(en?"Growing":"生长中"):(en?"Growth paused":"停止生长");
+                    string line=(en?"Owner • ":"对方星球 · ")+state+" "+Percent+"%"+(Wild?(en?" · Wild":" · 野生"):(en?" · Domestic":" · 驯化"));
+                    for(int i=0;i<Reasons.Length;i++)if((Issues&(1<<i))!=0)line+=" · "+(en?ReasonsEn[i]:Reasons[i]);
+                    return line;
+                }
+                static readonly string[] Reasons={"温度","气压","气氛","浸没","施肥","干燥","灌溉","光照","黑暗","种植容器","掩埋","根部","辐射","授粉","病菌"};
+                static readonly string[] ReasonsEn={"Temperature","Pressure","Atmosphere","Flooded","Fertilizer","Dry","Irrigation","Light","Darkness","Planter","Buried","Roots","Radiation","Pollination","Germs"};
+            }
+            // The owner supplies the crop animation. Local heat and uproot events must not
+            // run the harvest/death state machine of a freshly spawned preview.
+            private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<StandardCropPlant,object> previewCrops=new System.Runtime.CompilerServices.ConditionalWeakTable<StandardCropPlant,object>();
+            [HarmonyPatch(typeof(StandardCropPlant),"OnSpawn")]
+            private static class PreviewCropSpawn {
+                private static bool Preview(StandardCropPlant crop){
+                    object key;return previewCrops.TryGetValue(crop,out key);
+                }
+                private static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> input,System.Reflection.Emit.ILGenerator generator){
+                    // Keep base.OnSpawn, skip only the local lifecycle in GT-created replicas.
+                    foreach(var op in input){
+                        yield return op;
+                        var method=op.operand as System.Reflection.MethodInfo;
+                        if(op.opcode!=System.Reflection.Emit.OpCodes.Call || method==null || method.Name!="OnSpawn" ||
+                           !method.DeclaringType.IsAssignableFrom(typeof(StandardCropPlant)))continue;
+                        var normal=generator.DefineLabel();
+                        yield return new CodeInstruction(System.Reflection.Emit.OpCodes.Ldarg_0);
+                        yield return new CodeInstruction(System.Reflection.Emit.OpCodes.Call,AccessTools.Method(typeof(PreviewCropSpawn),"Preview"));
+                        yield return new CodeInstruction(System.Reflection.Emit.OpCodes.Brfalse,normal);
+                        yield return new CodeInstruction(System.Reflection.Emit.OpCodes.Ret);
+                        var next=new CodeInstruction(System.Reflection.Emit.OpCodes.Nop);next.labels.Add(normal);yield return next;
+                    }
+                }
+            }
+            private static StatusItem cropStatus;
+            private static bool IsPreviewCrop(GameObject obj){
+                var plant=obj.GetComponent<StandardCropPlant>();object key;
+                return plant!=null && previewCrops.TryGetValue(plant,out key);
+            }
+            private static void ShowCrop(GameObject obj,CropSample sample){
+                var sel=obj.GetComponent<KSelectable>();
+                if(sel==null)return;
+                if(cropStatus!=null && sel.HasStatusItem(cropStatus))sel.RemoveStatusItem(cropStatus,true);
+                if(sample==null)return;
+                if(cropStatus==null){
+                    cropStatus=new StatusItem("GalaxyCrop3100","Crop","Crop","",StatusItem.IconType.Info,NotificationType.Neutral,false,OverlayModes.None.ID,showWorldIcon:false);
+                    cropStatus.resolveStringCallback=(s,d)=>((CropSample)d).Summary();
+                    cropStatus.resolveTooltipCallback=cropStatus.resolveStringCallback;
+                }
+                sel.AddStatusItem(cropStatus,sample);
+                var monitor=obj.GetComponent<ReceptacleMonitor>();
+                if(monitor==null)return;
+                PlantablePlot plot=null;
+                if(!sample.Wild && Grid.IsValidCell(sample.Plot) && Grid.WorldIdx[sample.Plot]==obj.GetMyWorldId() &&
+                    Grid.GetCellRange(sample.Plot,Grid.PosToCell(obj))<=3){
+                    var floor=Grid.Objects[sample.Plot,(int)ObjectLayer.Building];
+                    if(floor!=null)plot=floor.GetComponent<PlantablePlot>();
+                }
+                if(plot!=null && monitor.GetReceptacle()!=plot)monitor.SetReceptacle(plot);
+                else if(sample.Wild && monitor.Replanted)monitor.SetReceptacle();
+            }
             private sealed class SceneEntry
             {
                 internal SceneEntry WithoutStock(){
                     if(Device==null || Device.Stores==null || Device.Stores.Length==0 || IsSite(this))return this;
                     var copy=(SceneEntry)MemberwiseClone();copy.Device=Device.WithoutStock();return copy;
                 }
+                [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public CropSample Crop;
                 public string Kind, Tag;
                 public int Cell, Rotation;
                 public float X, Y, Value = -1f, Temp;
@@ -287,7 +352,8 @@ namespace GalaxyCoop.Native
                 if(entry.Kind=="relic")return Goods;
                 if(entry.Kind=="facility")return Networks;
                 if(entry.Kind=="item")return Goods;
-                if(entry.Kind=="animal" || entry.Kind=="plant")return Life;
+                if(entry.Kind=="animal")return Animals;
+                if(entry.Kind=="plant")return Plants;
                 if(entry.Kind=="building")return BuildingLayer(DefFor(entry.Tag));
                 return Structures;
             }
@@ -391,7 +457,7 @@ namespace GalaxyCoop.Native
                     else
                     {
                         entry.Kind = LifeKind(obj);
-                        if((layers&(entry.Kind==null?Goods:Life))==0)continue;
+                        if((layers&(entry.Kind==null?Goods:LayerOf(entry)))==0)continue;
                         if(entry.Kind=="animal" && obj.HasTag(GameTags.Stored)){
                             var stored=obj.GetComponent<Pickupable>();
                             if(stored!=null && stored.storage!=null && stored.storage.gameObject.GetDef<GravitasCreatureManipulator.Def>()!=null)
@@ -692,7 +758,7 @@ namespace GalaxyCoop.Native
                         InWorld(destination,Grid.PosToCell(known)) && known.GetComponent<KPrefabID>().PrefabTag.Name==entry.Tag &&
                         retained.Add(known.GetInstanceID()))entry.Local=known;
                 }
-                if((layers&Life)!=0)animals.Clear();
+                if((layers&Animals)!=0)animals.Clear();
                 foreach(var entry in rows)
                 {
                     if(work!=null && work.Pause())yield return 0;
@@ -705,6 +771,7 @@ namespace GalaxyCoop.Native
                     // Build path once, before stage 2 applies permissions.
                     MatchBucket candidates;
                     if(!old.TryGetValue(Key(entry),out candidates))continue;
+                    if(entry.Kind=="plant" && move!=null && move.Importing && candidates.First.Local!=null && IsPreviewCrop(candidates.First.Local))continue;
                     if(entry.Kind=="building" && !IsSite(entry) && candidates.Count>1 &&
                         candidates.TwinDoors())continue;
                     for(int i=0;i<candidates.Count;i++){
@@ -1072,6 +1139,23 @@ namespace GalaxyCoop.Native
                 var amount = (entry.Kind=="animal" ? Db.Get().Amounts.Age : Db.Get().Amounts.Maturity).Lookup(obj);
                 if (amount != null) entry.Value = amount.value;
                 entry.Life=LifeValues(obj,null);
+                if(entry.Kind=="plant"){
+                    entry.Crop=null;
+                    try{
+                        var g=obj.GetComponent<Growing>();
+                        if(g!=null){
+                            var c=new CropSample{Percent=Mathf.Clamp(Mathf.RoundToInt(100*g.PercentGrown()),0,100),Active=g.IsGrowing(),Ripe=g.IsGrown(),Wild=g.IsWildPlanted()};
+                            var wilt=obj.GetComponent<WiltCondition>();
+                            if(wilt!=null && (c.Wilt=wilt.IsWilting())){
+                                var causes=new List<WiltCondition.Condition>();wilt.CurrentWiltSources(causes);
+                                foreach(var cause in causes)c.Issues|=1<<(int)cause;
+                            }
+                            var monitor=obj.GetComponent<ReceptacleMonitor>();
+                            if(!c.Wild && monitor!=null && monitor.GetReceptacle()!=null)c.Plot=Grid.PosToCell(monitor.GetReceptacle());
+                            entry.Crop=c;
+                        }
+                    }catch(Exception ex){Debug.LogWarning("[GT] crop "+entry.Tag+" "+ex.Message);}
+                }
                 if(entry.Kind=="animal"){
                     entry.AnimalId=obj.GetInstanceID();
                     var fertility=obj.GetSMI<FertilityMonitor.Instance>();
@@ -1181,6 +1265,10 @@ namespace GalaxyCoop.Native
                             {
                                 obj=GameUtil.KInstantiate(Prefab(e.Tag),pos,
                                     e.Kind=="animal" ? Grid.SceneLayer.Creatures : Grid.SceneLayer.BuildingFront);
+                                if(e.Kind=="plant" && !destination.IsModuleInterior && (move==null || !move.Importing)){
+                                    var crop=obj.GetComponent<StandardCropPlant>();
+                                    if(crop!=null)previewCrops.Add(crop,new object());
+                                }
                                 var mutant=obj.GetComponent<MutantPlant>();
                                 if(mutant!=null && e.Mutations!=null)mutant.SetSubSpecies(e.Mutations.ToList());
                                 obj.SetActive(true);
@@ -1217,6 +1305,18 @@ namespace GalaxyCoop.Native
                         }
                         if(e.Kind=="animal")animals[e.AnimalId]=obj;
                         RestoreLifeValues(e,obj);
+                        if(e.Kind=="plant" && !destination.IsModuleInterior){
+                            ShowCrop(obj,move!=null && move.Importing?null:e.Crop);
+                            if(e.Pose!=null && IsPreviewCrop(obj)){
+                                var anim=obj.GetComponent<KBatchedAnimController>();
+                                var clip=new HashedString(e.Pose.Clip);
+                                if(anim!=null && clip.IsValid && anim.HasAnimation(clip)){
+                                    anim.Play(clip,KAnim.PlayMode.Paused);
+                                    if(anim.CurrentAnim!=null)anim.SetElapsedTime(Mathf.Min(anim.CurrentAnim.totalTime,e.Pose.At));
+                                    anim.UpdateAnim(0);
+                                }
+                            }
+                        }
                     }
                     else if(move!=null && move.Importing && (e.Kind=="building" || e.Kind=="dig"))
                         throw new InvalidDataException("交接工单或建筑已失效 "+e.Tag+" @"+e.Cell);

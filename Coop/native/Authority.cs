@@ -346,6 +346,7 @@ namespace GalaxyCoop.Native
                     if(captureIndex!=null){captureIndex.Dispose();captureIndex=null;}
                     bases.Clear();cacheBytes=0;
                     RefreshSubscriptions();
+                    if(!Sender)RebindHeat105(id);
                     if(PlayerController.Instance!=null && SelectTool.Instance!=null){
                         PlayerController.Instance.CancelDragging();
                         PlayerController.Instance.ActivateTool(SelectTool.Instance);

@@ -86,7 +86,7 @@ namespace GalaxyCoop.Native {
             private void RetryLedger370(){
                 if(unreadable370){four.RetryBook370(peerSeat,this);return;}
                 reviewBranch370=false;decisionId=pausedError==null?null:Guid.NewGuid().ToString("N");
-                remoteKnown=freightReady=Diverged=false;proposal=Guid.Empty;
+                cargoFork108=remoteKnown=freightReady=Diverged=false;proposal=Guid.Empty;
                 Show("已请求重试，等待原交割核对");
             }
             // Save exact bytes at a stable path. Failed writes cannot authorize a

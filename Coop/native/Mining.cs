@@ -433,6 +433,7 @@ namespace GalaxyCoop.Native
 
             private bool TickMining()
             {
+                if(PublicHold108)return false;
                 if(staged!=null || ownershipDirty || committing!=null || !freightReady || fault!=null ||
                     Time.realtimeSinceStartup-lastContact>15f || !Game.Instance.CanSave())return false;
                 bool pickup=!binding.Host && replica.HeldPickup!=null;

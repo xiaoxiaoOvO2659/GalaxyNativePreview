@@ -1,4 +1,44 @@
-# Galaxy Together · 0.3.99 实验版 / Experimental
+# Galaxy Together · 0.3.110 实验版 / Experimental
+
+## V0.3.110
+
+已有玩家可登陆尚未分配的预留星，使用自带的人员，不重新选人。离线争议由房主裁决。涉及预留星占领时请全员更新。
+Existing players can settle unassigned reserves with their own crew. The host resolves overlapping offline claims. Update all players before claiming a reserve.
+
+## V0.3.109
+
+梦境合成仪运行时，在线队友共享原版增益。多个来源不叠加。来源停机、离线或超过 15 秒没有更新后，若已无其他来源，加成自动移除。建议全员更新。
+An active Somnium Synthesizer shares its original bonus with online teammates. Sources do not stack. If the last source stops, disconnects or sends no update for 15 seconds, the shared bonus expires. Update all players for this feature.
+
+交割等待核对时，已配对好友仍可保存直连记录，太空舱列表按最近收到的有效舰队信息显示。
+Paired peers can retain reconnect routes and see recent valid cabin updates while freight is under review.
+
+## V0.3.108
+
+公共结算分歧保留提示。双方交割记录核对通过后，可以继续使用物质传送器和其他独立交割。相同弹窗在五分钟内合并计数。请双方更新。
+Public settlement differences remain visible. Supply teleporters and independent transfers can continue after both freight ledgers match. Repeated popups within five minutes are grouped with a count. Update both clients.
+
+## V0.3.107
+
+协作使用游戏原版建筑预览和管线动画。授权协作增加剪刀。查看好友星球时向所有者发送访客提示。
+Native construction previews and pipe animations for assistance. Authorized helpers can disconnect utilities. Owners receive a visitor notice when a friend views their planet.
+
+## V0.3.106
+
+协助建设时立即显示临时标记，按批发送。所有者核验授权、科技和材料并执行原版工单，实际进度随订阅返回。
+Immediate local assist previews and batched orders. The owner checks permission, research and materials and executes native orders. Subscriptions deliver the actual progress.
+
+## V0.3.105 仿生交割 / Bionic transfers
+- 传送器及换乘使用原版仿生仓位保存增幅块、电池和氧气。双方请更新后再交割。
+- Warp and boarding transfers preserve bionic slots, batteries and oxygen. Update both ends before transferring.
+
+## V0.3.104 原版画面实验 / Native view experiment
+- 恢复 .100 订阅画面，隔离远端建筑换热参数，订阅收包停滞后自动重新请求。
+- Restores .100 visuals, isolates remote building heat parameters and retries stalled views.
+
+## V0.3.100 植物订阅 / Plants
+- 标准档包含植物，动态档加入动物。植物和动物可分别设置间隔。
+- Standard includes plants. Dynamic adds animals. Each has its own refresh interval.
 
 ## V0.3.99 星球列表周期 / Cycles in the asteroid list
 - 恢复原房间成员布局，在右上角星球列表的玩家名后显示各自周期。

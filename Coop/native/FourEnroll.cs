@@ -159,11 +159,12 @@ namespace GalaxyCoop.Native {
                 var away=cm.GetWorld(StartAnchor(homes,seat==0?1:0));
                 bool fresh=solo || seat==last;
                 if(!solo && Reserved387(m,homes[last])){
+                    RememberReserves110(m);
                     m.ReserveIds=m.ReserveIds.Where(w=>w!=homes[last]).ToArray();
                     m.ReserveChoosing=seat==last;
                     if(m.ReserveChoosing)m.Enrollment390=online?epoch.ToString("N"):null;
                     if(m.ReserveChoosing)m.InitialPopulation=3;
-                    if(m.ReservePairs!=null)m.FourWarpPairs=ActiveEdges387(homes,m.ReservePairs);
+                    if(m.ReservePairs!=null)m.FourWarpPairs=ActiveEdges387(homes.Concat(owners.Keys).ToArray(),m.ReservePairs);
                 }
                 m.FourRulers=solo?Enumerable.Range(0,homes.Length).ToArray():m.FourRulers.Concat(new[]{last}).ToArray();
                 m.FourSeat=seat;m.FourHomes=homes;m.FourId=Room.ToString("N");
@@ -348,7 +349,8 @@ namespace GalaxyCoop.Native {
             if(Mark.RosterBase389==0)Mark.RosterBase389=added;
             var homes=Mark.FourHomes.Concat(new[]{id}).ToArray();
             var rulers=Mark.FourRulers.Concat(new[]{added}).ToArray();
-            var pairs=Mark.ReservePairs==null?Mark.FourWarpPairs:ActiveEdges387(homes,Mark.ReservePairs);
+            RememberReserves110(Mark);
+            var pairs=Mark.ReservePairs==null?Mark.FourWarpPairs:ActiveEdges387(homes.Concat(Mark.FourOwners.Keys).ToArray(),Mark.ReservePairs);
             var expandedMail=Grow388(mail,n);var expandedSecrets=Grow388(secrets,n);
             Mark.ReserveIds=Mark.ReserveIds.Where(x=>x!=id).ToArray();
             Mark.FourHomes=homes;Mark.FourRulers=rulers;Mark.FourWarpPairs=pairs;
@@ -367,7 +369,7 @@ namespace GalaxyCoop.Native {
         }
         private bool CanEnroll(Assignment a){
             int id=-3-a.World;
-            return Size<OpeningProtocol.SeatCapacity && a.Ship==Guid.Empty && a.From==0 && a.To==1 && (Reserved387(Mark,id)?!Mark.FourOwners.ContainsKey(id) && !Mark.FourHomes.Contains(id) && GroundCrew(ClusterManager.Instance.GetWorld(id))==0:
+            return Size<OpeningProtocol.SeatCapacity && a.Ship==Guid.Empty && a.From==0 && a.To==1 && (Reserved387(Mark,id)?!PendingColony(Mark,id) && !Disputed(id) && !Mark.FourOwners.ContainsKey(id) && !Mark.FourHomes.Contains(id) && GroundCrew(ClusterManager.Instance.GetWorld(id))==0:
                 Mark.FourOwners.ContainsKey(id) && Mark.FourOwners[id]==0 && (me!=0 || GroundCrew(ClusterManager.Instance.GetWorld(id))>0));
         }
         private string StageEnroll(Assignment a){

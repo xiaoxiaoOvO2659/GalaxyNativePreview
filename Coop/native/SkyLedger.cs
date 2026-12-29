@@ -91,6 +91,7 @@ namespace GalaxyCoop.Native
 
             private bool TickSky()
             {
+                if(PublicHold108)return false;
                 if(!SkyOnline() || staged!=null || committing!=null || !Game.Instance.CanSave())return false;
                 if(binding.Host && skyAck && skyInbox==null &&
                    (Backlog==null || Backlog.Length==0))CheckTearVictory();

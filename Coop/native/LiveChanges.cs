@@ -198,7 +198,7 @@ namespace GalaxyCoop.Native {
         }
         private void Correct(int id){
             if(id<0 || SeatOf(Mark,id)==me)return;
-            Timer(id).Due=new double[7];nextViewTick=0;ChangeResets++;
+            Timer(id).Due=new double[8];nextViewTick=0;ChangeResets++;
         }
         internal byte[] AttachChanges(int i,byte[] body){
             Follow(i);var p=links[i];

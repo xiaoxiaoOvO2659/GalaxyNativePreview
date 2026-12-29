@@ -333,7 +333,7 @@ namespace GalaxyCoop.Native
             }
             internal string PausedReason {get{return LedgerHeld?LedgerWarning370:pausedError!=null && fault==pausedError?Player(peerSeat)+" · "+pausedError:null;}}
             internal bool RetryAllowed {get{return !Rebuilding372 && PausedReason!=null && !broken && writing==null &&
-                (LedgerHeld?staged==null:!Diverged && four.Paired(peerSeat));}}
+                (LedgerHeld?staged==null:!CargoBlocked108 && four.Paired(peerSeat));}}
             internal void ResumeHeld(){
                 if(!RetryAllowed)return;
                 if(LedgerHeld){RetryLedger370();return;}
@@ -451,6 +451,12 @@ namespace GalaxyCoop.Native
             private byte[] IncomingCabin {get{return fourLane?laneCabin:replica.Cabin;}}
             internal bool Diverged;
             private bool publicConflict;
+            // Public and freight envelopes share a header, not a receipt ledger.
+            // A generation change, a pending decision or a real cargo fork is never waived.
+            private bool cargoFork108;
+            private bool PublicHold108 {get{return publicLane && (Diverged || publicConflict || awaitEcho);}}
+            private bool CargoBlocked108 {get{return cargoFork108 || awaitEcho || (Diverged &&
+                (!publicLane || !publicConflict || proposal!=Guid.Empty || !remoteKnown || peerBaseline!=baselineId));}}
             internal bool PublicWarning372 {get{return publicLane && publicConflict;}}
             internal bool deferredPublic;
             // Control frame only in the unused cell slot of a divergent public lane.
@@ -464,11 +470,11 @@ namespace GalaxyCoop.Native
             internal void EndRecheck(){
                 deferredPublic=retryAfterMail=false;probeUntil=recheckAt=0;
             }
-            private bool CanProbe {get{return publicConflict && Diverged && !awaitEcho &&
+            private bool CanProbe {get{return !cargoFork108 && publicConflict && Diverged && !awaitEcho &&
                 proposal==Guid.Empty && remoteKnown && peerBaseline==baselineId;}}
             private void RetryPublicFrames(){
                 EndRecheck();
-                publicConflict=Diverged=HasStock=freightReady=false;
+                publicConflict=Diverged=HasStock=false;
                 sentCells.Clear();replyId=Guid.Empty;
                 Debug.Log("[Galaxy Settlement] recheck frames P"+(peerSeat+1));
             }
@@ -492,8 +498,10 @@ namespace GalaxyCoop.Native
                 baselineId.ToByteArray().CopyTo(msg,4);return msg;
             }
             private void FlagDifference(bool stock=false){
+                if(!stock)cargoFork108=true;
                 publicConflict|=stock;
-                Diverged=true;freightReady=false;
+                Diverged=true;
+                if(CargoBlocked108)freightReady=false;
                 if(!publicConflict)ReviewBranch370();
                 four.WarnLane(peerSeat);
             }
@@ -586,6 +594,7 @@ namespace GalaxyCoop.Native
                 int sent=r.ReadInt32();var id=new Guid(r.ReadBytes(16));
                 if(sent<0 || (sent==0)!=(id==Guid.Empty))throw new InvalidDataException("交割编号异常");
                 bool rebuilding=ReadRebuild372(r,alerts,generation,publicFrame);
+                if(!publicFrame)dreamUntil109=(alerts&DreamFlag109)!=0?Time.realtimeSinceStartup+15f:0;
                 if(HoldWarnings370(alerts) || rebuilding)return false;
                 if(awaitEcho && generation!=baselineId)return false;
                 remoteKnown=true;remoteSent=sent;remoteSentId=id;peerBaseline=generation;
@@ -603,15 +612,19 @@ namespace GalaxyCoop.Native
                     if(publicConflict && binding.Host){sentCells.Clear();FinishSettlement();}
                     awaitEcho=publicConflict=false;proposal=Guid.Empty;
                 }
+                if(generation==baselineId && mismatch && stock && publicLane && !awaitEcho && proposal==Guid.Empty){
+                    if(!Diverged || !publicConflict)FlagDifference(true);
+                    return !publicFrame && !CargoBlocked108;
+                }
                 if(generation!=baselineId || mismatch){
                     if(!awaitEcho && proposal==Guid.Empty)FlagDifference(stock || (generation!=baselineId && publicLane));
                     return false;
                 }
-                return !Diverged;
+                return !Diverged || (!publicFrame && !CargoBlocked108);
             }
             private void WriteWarnings(BinaryWriter w,bool publicFrame=false){
                 int flags=RebuildFlags372(publicFrame);
-                w.Write(Diverged);w.Write(publicConflict);w.Write(four.Alerts | LedgerFlags370 | flags);
+                w.Write(Diverged);w.Write(publicConflict);w.Write(four.Alerts | LedgerFlags370 | flags | (!publicFrame && four.DreamSourceLive109?DreamFlag109:0));
                 w.Write(baselineId.ToByteArray());
                 w.Write((awaitEcho?proposal:Guid.Empty).ToByteArray());
                 w.Write(durable.Sent);w.Write(durable.Id.ToByteArray());
@@ -692,11 +705,11 @@ namespace GalaxyCoop.Native
                 if(settle){
                     awaitEcho=replica.FourSeat<peerSeat;
                     if(!awaitEcho)proposal=Guid.Empty;
-                    Diverged=false;if(!publicConflict)delivered=true;freightReady=false;
+                    Diverged=false;cargoFork108=false;if(!publicConflict)delivered=true;freightReady=false;
                     if(publicConflict){
                         Debug.Log("[Galaxy Settlement] saved P"+(peerSeat+1)+" "+baselineId+" awaitEcho="+awaitEcho);
                         replyId=challengeId=Guid.Empty;approvalReady=false;
-                        TransferInfo(awaitEcho?"房主已保存，等待好友保存回执":"公共结算已按房主确认更新，正在刷新星图");
+                        TransferInfo(awaitEcho?"公共结算已处理，等待好友同步存档":"公共结算已按房主确认更新，正在刷新星图");
                     }else FinishBranch370();
                     if(!awaitEcho)publicConflict=false;
                 }else TransferInfo("已按本地存档补建交割凭据");
@@ -709,9 +722,9 @@ namespace GalaxyCoop.Native
                     if(peerLedgerHeld370)return "对方正在核对交割记录，其他连接继续";
                     if(!string.IsNullOrEmpty(fault))return fault;
                     if(broken)return "交割核对失败，请检查本席存档";
-                    if(publicConflict && awaitEcho)return "房主已保存，等待好友保存回执";
+                    if(publicConflict && awaitEcho)return "公共结算已处理，等待好友同步存档";
                     if(publicConflict && proposal!=Guid.Empty)return "等待好友在线确认，期间可继续经营";
-                    if(Diverged && publicConflict)return "等待房主在房间页确认公共资源";
+                    if(Diverged && publicConflict)return "公共资源待核对，交割单独检查";
                     if(needProof)return "正在补建本地交割凭据";
                     if(!freightReady)return "核对交割记录";
                     if(mineInbox!=null || mineWrite!=null || (mining!=null && mining.State==Requested))return "核对公共资源结算";
@@ -721,8 +734,13 @@ namespace GalaxyCoop.Native
                     return null;
                 }
             }
+            // Non-cargo controls require a live, authenticated peer and current ownership.
+            // Their validity does not depend on the last cargo receipt.
+            internal bool ControlReady108 {get{return fourLane && four!=null && four.Paired(peerSeat) &&
+                !ClosingRoom && !ChangingOwner && !Unsafe370 && !four.LocalUnsafe370 &&
+                !four.Frozen && !broken && Time.realtimeSinceStartup-lastContact<15f;}}
             internal bool TradeReady {get{
-                return !Rebuilding372 && !Parked370 && !Unsafe370 && !LedgerHeld && !peerLedgerHeld370 && !Diverged && !needProof && !awaitEcho && fourLane && four!=null && four.Paired(peerSeat) && freightReady && !broken && fault==null &&
+                return !Rebuilding372 && !Parked370 && !Unsafe370 && !LedgerHeld && !peerLedgerHeld370 && !CargoBlocked108 && !needProof && fourLane && four!=null && four.Paired(peerSeat) && freightReady && !broken && fault==null &&
                     Time.realtimeSinceStartup-lastContact<45f && !ClosingRoom;
             }}
             private static void PutBytes(BinaryWriter w,byte[] data){
@@ -884,15 +902,15 @@ namespace GalaxyCoop.Native
             }
             internal void ClearLane(){
                 ForgetRules();
-                peerWarpSites=false;nextWarpSiteRecord=0;
+                SplitPlants=false;nextPlants=0;peerWarpSites=false;nextWarpSiteRecord=0;
                 if(rejectedFrame!=null && !broken && writing==null){
                     rejectedFrame=null;decisionId=null;if(fault==pausedError)pausedError=fault=null;
                 }
                 if(writing==null && reviewId!=Guid.Empty){ClearGoodsReview();if(fault==pausedError)pausedError=fault=null;}
-                remoteKnown=awaitEcho=false;proposal=Guid.Empty;Diverged=publicConflict=deferredPublic=false;
+                cargoFork108=remoteKnown=awaitEcho=false;proposal=Guid.Empty;Diverged=publicConflict=deferredPublic=false;
                 ResetSettlementLink();
 
-                ResetPortraits();peerPorts=0;peerWorld=-1;portsByWorld.Clear();requestedBins.Clear();Buffered375=advertised375=false;ClearPublic();CloseRadio();freightReady=false;lastContact=padSample=-100;remotePadStates.Clear();
+                dreamUntil109=0;fleetKnown109=false;ResetPortraits();peerPorts=0;peerWorld=-1;portsByWorld.Clear();requestedBins.Clear();Buffered375=advertised375=false;ClearPublic();CloseRadio();freightReady=false;lastContact=padSample=-100;remotePadStates.Clear();
                 padProbe=padEcho=receivedEcho=requestedReply=Guid.Empty;
                 laneBuffer=null;laneOffset=0;laneSending=Guid.Empty;
                 if(writing==null){
@@ -934,7 +952,7 @@ namespace GalaxyCoop.Native
             }
             private byte[] EncodeLane(){
                 PairPacket packet=null;
-                if(!Diverged && !LedgerHeld && !Rebuilding372){
+                if((!Diverged || !CargoBlocked108) && !LedgerHeld && !Rebuilding372){
                     packet=new PairPacket{Freight=SendFreight()};
                     SendKnowledge(packet);SendPads(packet);
                 }
@@ -987,7 +1005,11 @@ namespace GalaxyCoop.Native
                             Show(Player(peerSeat)+" · "+LocaleGT.T("自动化信号异常，等待下次更新"));
                         }
                     }
-                    if(!consistent || Diverged || Parked370 || Unsafe370){lastContact=Time.realtimeSinceStartup;return;}
+                    if(!consistent || CargoBlocked108 || Parked370 || Unsafe370){lastContact=Time.realtimeSinceStartup;return;}
+                    // Older peers omit the entire cargo body while public settlement is pending.
+                    if(PublicHold108 && r.BaseStream.Position==r.BaseStream.Length){
+                        freightReady=false;lastContact=Time.realtimeSinceStartup;return;
+                    }
                     var p=new PairPacket{Freight=GetBytes(r,PairProtocol.FreightLimit),Offer=GetBytes(r,PairProtocol.KnowledgeLimit),
                         Reply=GetBytes(r,PairProtocol.KnowledgeLimit),PadProbe=new Guid(r.ReadBytes(16)),
                         PadEcho=new Guid(r.ReadBytes(16)),HeldPad=r.ReadInt32()};

@@ -79,7 +79,7 @@ namespace GalaxyCoop.Native
             {
                 return l.Passenger?EntryCell(ship,out reason)>=0:FindBay(ship,l.Item,out reason)!=null;
             }
-            private static void RemoveCarry(MinionIdentity m)
+            private static void RemoveCarry(MinionIdentity m,Carry load)
             {
                 // The origin cabin survives. Native proxy cleanup alone would drop gear on its floor.
                 foreach(var eq in WornBy(m)){
@@ -87,7 +87,9 @@ namespace GalaxyCoop.Native
                     foreach(var pocket in eq.GetComponents<Storage>())pocket.ConsumeAllIgnoringDisease();
                     Util.KDestroyGameObject(eq.gameObject);
                 }
-                foreach(var store in m.GetComponents<Storage>())store.ConsumeAllIgnoringDisease();
+                // Native bionic monitors move these bins into StoredMinion during serialization.
+                foreach(var store in m.GetComponents<Storage>())
+                    if(!load.NativeBody || !bodyStores.Contains(store.storageID))store.ConsumeAllIgnoringDisease();
             }
             private bool DispatchRider(Clustercraft ship)
             {
@@ -97,7 +99,7 @@ namespace GalaxyCoop.Native
                     offer=null;Show("人员或舱室已变化，换乘取消");return false;
                 }
                 Carry load;
-                try{load=CaptureCarry(m);}
+                try{load=CaptureCarry(m,true);}
                 catch(InvalidDataException e){offer=null;Show("请先卸下无法转移的随身物品 "+e.Message);return false;}
                 var next=Ledger.Read(durable.Encode(true));
                 next.Previous=next.Id;next.Sent=checked(next.Sent+1);next.Id=offer.Id;
@@ -113,17 +115,17 @@ namespace GalaxyCoop.Native
                     var group=Roster(ship);
                     var proxy=m.assignableProxy.Get();
                     if(group.CheckMinionIsMember(proxy))group.SetMember(proxy,false);
-                    RemoveCarry(m);
+                    RemoveCarry(m,load);
                     var temp=Util.KInstantiate(Assets.GetPrefab(PioneerLanderConfig.ID),m.transform.position);
                     temp.SetActive(true);
                     try{
                         var box=temp.GetComponent<MinionStorage>();
                         box.SerializeMinion(m.gameObject);
                         var stored=box.GetStoredMinionInfo().Single();
-                        var bytes=PersonBytes(stored.serializedMinion.Get().GetComponent<StoredMinionIdentity>());
+                        var bytes=PersonBytes(stored.serializedMinion.Get().GetComponent<StoredMinionIdentity>(),load.NativeBody);
                         w.Write(bytes.Length);w.Write(bytes);
                         next.Cargo=s.ToArray();CheckManifest(next.Cargo,false);
-                        box.DeleteStoredMinion(stored.id);
+                        RetireStored(box,stored);
                     }finally{Util.KDestroyGameObject(temp);}
                 }
                 replica.OutgoingTech=knowledge;
@@ -157,7 +159,7 @@ namespace GalaxyCoop.Native
                     var person=r.ReadBytes(r.ReadInt32());
                     committing=this;
                     using(var src=new CrewReader(person)){
-                        var stored=ReadPerson(src);
+                        var stored=ReadPerson(src,carry.NativeBody);
                         if(Plain(stored.GetComponent<StoredMinionIdentity>().storedName)!=d.Goods.Rider)
                             throw new InvalidDataException("乘员与换乘申请不一致");
                         arriving=MinionStorage.DeserializeMinion(stored,Grid.CellToPos(cell,CellAlignment.Bottom,Grid.SceneLayer.Move));

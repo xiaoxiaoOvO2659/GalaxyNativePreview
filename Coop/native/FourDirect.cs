@@ -47,7 +47,7 @@ namespace GalaxyCoop.Native {
             if(!Online(i))return "离线";
             if(i==0)return "房主";
             if(me==0)return "已连接";
-            if(peersOnly)return lanes[i].TradeReady?"好友直连":"配对中";
+            if(peersOnly)return Paired(i)?"好友直连":"配对中";
             return !CanRoute(i)?"核对中":routes[i].Fast(Time.realtimeSinceStartup)?"好友直连":"房主中转";
         }
         private void DropHosted(int i){

@@ -76,7 +76,7 @@ namespace GalaxyCoop.Native
             ui.Caption(new Rect(x,y,w,36),(dispute?"占领冲突   ·   ":"离线占领确认   ·   ")+ColonyLabel(dispute?arb.Dispute:q.World),1,18);
             if(dispute){arb.DrawRuling(ui,x,y,w);return true;}
             ui.Caption(new Rect(x,y+44,w,52),"请先与好友核对，确认对方没有占领这颗星球。离线期间双方看到的归属可能不同。",0,16);
-            ui.Caption(new Rect(x,y+102,w,58),q.Error??"确认后先保存占领前安全档。若双方都已占领，由房主决定归属。另一方可回档，或放弃星球并订阅对方。",2,14);
+            ui.Caption(new Rect(x,y+102,w,58),q.Error??(Reserved387(q.Marker,q.World)?LocaleGT.T("这是预留星。确认后先存档，使用登陆人员，不再选人。重连时若有冲突，由房主裁决。"):"确认后先保存占领前安全档。若双方都已占领，由房主决定归属。另一方可回档，或放弃星球并订阅对方。"),2,14);
             if(ui.KeyButton(new Rect(x,y+174,156,40),"暂不占领"))q.Choice=2;
             if(ui.KeyButton(new Rect(x+172,y+174,w-172,40),"已核对，确认占领",true,true))q.Choice=1;
             return true;
@@ -231,7 +231,7 @@ namespace GalaxyCoop.Native
                 }
                 replica.OwnerBuildings.Remove(id);
                 replica.OfflineClaims=replica.OfflineClaims.Where(x=>x!=id).ToArray();
-                replica.ColonyBackups.Remove(id);
+                if(replica.ColonyBackups!=null)replica.ColonyBackups.Remove(id);
                 replica.Relinquished=(replica.Relinquished??new int[0]).Concat(new[]{id}).Distinct().ToArray();
             }
             private void CommitRelease(){

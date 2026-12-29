@@ -298,6 +298,9 @@ namespace GalaxyCoop.Native
             private const int WarpSiteRecord=0x31575447;
             private float nextWarpSiteRecord;
             private bool peerWarpSites;
+            internal bool SplitPlants;
+            private float nextPlants;
+            private const int PlantRecord=0x31505447;
             private float nextCycleReport;
             private int sentCycle;
             private void WriteCatalogue(BinaryWriter w){
@@ -306,6 +309,10 @@ namespace GalaxyCoop.Native
                 if(fourLane && Time.realtimeSinceStartup>=nextWarpSiteRecord){
                     w.Write((byte)1);w.Write(WarpSiteRecord);w.Write(1);
                     nextWarpSiteRecord=Time.realtimeSinceStartup+5f;return;
+                }
+                if(fourLane && Time.realtimeSinceStartup>=nextPlants){
+                    w.Write((byte)1);w.Write(PlantRecord);w.Write(1);
+                    nextPlants=Time.realtimeSinceStartup+10f;return;
                 }
                 int cycle=LocalCycle();
                 if(cycle<=0 || (sentCycle==cycle && Time.realtimeSinceStartup<nextCycleReport)){
@@ -320,6 +327,7 @@ namespace GalaxyCoop.Native
                 if(n<0)return;
                 int kind=r.ReadInt32(),number=r.ReadInt32();
                 if(kind==Profile379 && fourLane && n>=3 && n<=34){ReadShape379(r,n,number);return;}
+                if(kind==PlantRecord && n==0 && number==1 && fourLane)SplitPlants=true;
                 if(kind==WarpSiteRecord && n==0 && number==1 && fourLane)peerWarpSites=true;
                 if(kind==CycleRecord && n==0 && number>0 && four!=null && peerSeat>=0 && peerSeat<four.peerCycle.Length)
                     four.peerCycle[peerSeat]=number;

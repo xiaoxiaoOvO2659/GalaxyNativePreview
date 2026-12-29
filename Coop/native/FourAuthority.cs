@@ -66,9 +66,9 @@ namespace GalaxyCoop.Native {
                 departures.Count==0 && !ownershipDirty && staged==null && mineInbox==null && skyInbox==null && move==null;
         }
         internal bool IdleLane(bool disk=true){
-            return !Rebuilding372 && freightReady && delivered && !broken && fault==null && pendingReply==null && savedOffer==null &&
+            return !CargoBlocked108 && !Rebuilding372 && freightReady && delivered && !broken && fault==null && pendingReply==null && savedOffer==null &&
                 waiting==null && writing==null && departures.Count==0 && !ownershipDirty && staged==null &&
-                mineInbox==null && skyInbox==null && move==null && (!disk || CurrentHead()==head);
+                (PublicHold108 || (mineInbox==null && skyInbox==null)) && move==null && (!disk || CurrentHead()==head);
         }
         internal void ListVessels(Dictionary<Guid,string> rows,bool local){
             if(local){
@@ -246,7 +246,7 @@ namespace GalaxyCoop.Native {
                 (i==0?Codec:lanes[i]).ListVessels(all[i],i==0);
                 count+=Published(Mark,i).Length+all[i].Count;
             }
-            var waiting=chosen==Size && Mark.ReserveIds!=null?Mark.ReserveIds:new int[0];
+            var waiting=chosen==Size && Mark.ReserveIds!=null?Mark.ReserveIds.Where(id=>!PendingColony(Mark,id) && !Disputed(id)).ToArray():new int[0];
             count+=waiting.Length;
             assignOffset=GUI.BeginScrollView(new Rect(17,225,510,252),assignOffset,new Rect(0,0,480,40*count));
             float y=0;
@@ -408,6 +408,7 @@ namespace GalaxyCoop.Native {
                     else CancelCarriedTool.Prefix(id);
                 }
                 RefreshSubscriptions();
+                if(me==a.To)RebindHeat105(id);
                 probe=0; // Rebind local dispensers and peer routes on the next warp tick.
             }
             var participant=Participant(a);

@@ -70,6 +70,7 @@ namespace GalaxyCoop.Native
             }
             // Per connection only. These handles cannot be replayed as transport UUIDs.
             private readonly Dictionary<Clustercraft,Guid> observationIds=new Dictionary<Clustercraft,Guid>();
+            private bool fleetKnown109;
             private Dictionary<Guid,Contact> fleet=new Dictionary<Guid,Contact>();
             // Protocol 57. Never deserialize an asset name or an arbitrary animation.
             private const byte LandingClip=4;
@@ -349,7 +350,7 @@ namespace GalaxyCoop.Native
                     }
                     if(!r.IsFinished)throw new InvalidDataException("火箭订阅数据多余");
                 }
-                fleet=next;
+                fleet=next;fleetKnown109=true;
                 if(selectedFlight!=Guid.Empty && !fleet.ContainsKey(selectedFlight))CloseFleet();
             }
             private string FleetLabel(AxialI at)

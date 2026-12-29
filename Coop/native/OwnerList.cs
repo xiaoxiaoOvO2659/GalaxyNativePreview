@@ -27,7 +27,7 @@ namespace GalaxyCoop.Native
         private sealed partial class FourSession
         {
             internal IEnumerable<CabinLabel> Cabins(){
-                return lanes.Where(p=>p!=null && p.TradeReady).SelectMany(p=>p.CabinLabels())
+                return lanes.Where(p=>p!=null && p.ControlReady108).SelectMany(p=>p.CabinLabels())
                     .GroupBy(c=>c.Id).Where(g=>g.Count()==1).Select(g=>g.First());
             }
         }
@@ -35,7 +35,8 @@ namespace GalaxyCoop.Native
         {
             internal IEnumerable<CabinLabel> CabinLabels()
             {
-                if(move!=null || fault!=null || (!fourLane && !sessionReady) || Time.realtimeSinceStartup-lastContact>15)yield break;
+                if(move!=null || (fourLane ? !fleetKnown109 :
+                    fault!=null || !sessionReady || Time.realtimeSinceStartup-lastContact>15))yield break;
                 foreach(var c in fleet.Values){
                     if(!c.Cabin || !VisibleHex(c.At))continue;
                     int id=c.State==Clustercraft.CraftStatus.Grounded?

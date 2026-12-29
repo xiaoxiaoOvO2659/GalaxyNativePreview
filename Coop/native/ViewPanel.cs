@@ -25,9 +25,9 @@ namespace GalaxyCoop.Native {
     private NativeMod.ViewBook editing;
     private string ruleNumber,viewNote;
     // Preserve wire bits and persisted timers while sorting the controls by load.
-    private static readonly int[] displayOrder={0,1,3,4,5,6,2,7};
-    private static readonly string[] costHints={"暂停画面更新，保留联机与交割","极低 · 仅固体地形","低 · 增加气液、建筑、工单和喷泉","中 · 增加管线、剧情设施、库存和遗迹","较高 · 增加动植物和 2 Hz 人物动画","最高 · 增加温度、病菌，人物动画 8 Hz","自定义 · 悬停查看各项内容"};
-    private static readonly string[] layerNames={"固体地形","气体与液体","温度与病菌","建筑与喷泉","管线与设施","库存与遗迹","动植物","复制人动画"};
+    private static readonly int[] displayOrder={0,1,3,4,5,6,7,2,8};
+    private static readonly string[] costHints={"暂停画面更新，保留联机与交割","极低 · 仅固体地形","低 · 增加气液、建筑、工单和喷泉","中 · 增加管线、剧情设施、库存、遗迹和植物","较高 · 增加动物和 2 Hz 人物动画","最高 · 增加温度、病菌，人物动画 8 Hz","自定义 · 悬停查看各项内容"};
+    private static readonly string[] layerNames={"固体地形","气体与液体","温度与病菌","建筑与喷泉","管线与设施","库存与遗迹","植物","动物","复制人动画"};
     private static readonly string[] awayNames={"后台保持频率","后台间隔 ×4","仅观看时更新"};
     private static readonly string[] timeNames={"现实秒","本地周期","仅手动"};
     private void EditView(int id){
@@ -57,11 +57,11 @@ namespace GalaxyCoop.Native {
         }
         for(int j=0;j<displayOrder.Length;j++){
             int i=displayOrder[j],bit=1<<i;
-            float x=j%2==0?16:273,y=184+40*(j/2);
-            bool on=i==7?rule.Hz!=0:(rule.Mask&bit)!=0;
+            float x=j%2==0?16:273,y=179+33*(j/2);
+            bool on=i==8?rule.Hz!=0:(rule.Mask&bit)!=0;
             Block(new Rect(x,y,252,33),well);
             if(Hit(new Rect(x,y,38,33),on?"开":"关",on?plum:ink,on?light:muted,14)){
-                if(i==7)rule.Hz=on?0:8;
+                if(i==8)rule.Hz=on?0:8;
                 else{
                     rule.Mask^=bit;
                     if(i==2 && !on && (rule.Mask&3)==0)rule.Mask|=3;
@@ -73,12 +73,14 @@ namespace GalaxyCoop.Native {
             if(Event.current.type==EventType.Repaint && new Rect(x+40,y,126,33).Contains(Event.current.mousePosition)){
                 if(i==3)fullText="建筑、工单、泉眼和地热喷口。";
                 if(i==4)fullText="管线、自动化、传送器和剧情机器，含神经振荡器和 Minnow 设施。";
+                if(i==6)fullText="种植及野生植物，含生长进度和停长原因。";
+                if(i==7)fullText="动物位置、状态及动画。";
                 if(i==5)fullText="散落物、库存、遗迹储物柜、文物台、邮箱和小型化石。";
             }
             bool prior=GUI.enabled;GUI.enabled=prior && on;
-            string rate=i==7?rule.Hz+" Hz":rule.Gap[i]==0?"随间隔":rule.Gap[i]<0?"手动":rule.Gap[i]+" 秒";
+            string rate=i==8?rule.Hz+" Hz":rule.Gap[i]==0?"随间隔":rule.Gap[i]<0?"手动":rule.Gap[i]+" 秒";
             if(Hit(new Rect(x+166,y,86,33),on?rate:"—",tile,light,14)){
-                if(i==7)rule.Hz=Rule.Rates[1+Array.IndexOf(Rule.Rates,rule.Hz)%(Rule.Rates.Length-1)];
+                if(i==8)rule.Hz=Rule.Rates[1+Array.IndexOf(Rule.Rates,rule.Hz)%(Rule.Rates.Length-1)];
                 else rule.Gap[i]=Rule.Gaps[(Array.IndexOf(Rule.Gaps,rule.Gap[i])+1)%Rule.Gaps.Length];
                 viewNote=null;
             }

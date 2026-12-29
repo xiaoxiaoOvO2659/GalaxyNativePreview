@@ -49,10 +49,12 @@ namespace GalaxyCoop.Native {
             internal int Seq,Tech;
             internal bool HasTech,Prompted,Full,Extended;
             internal HashSet<int> Unlocked;
-            internal readonly Queue<string> Pending=new Queue<string>();
+            internal readonly Queue<Plan106> Pending=new Queue<Plan106>();
             internal readonly Queue<string> Incoming=new Queue<string>();
             internal float FlushAt;
-            internal int Accepted,Skipped;
+            internal bool HasCancel,Visible;
+            internal readonly Queue<Receipt106> Receipts=new Queue<Receipt106>();
+            internal readonly List<Plan106> Marks=new List<Plan106>();
             internal float RefreshAt,StockUntil;
             internal Dictionary<Tag,float> Stock;
         }
@@ -63,7 +65,9 @@ namespace GalaxyCoop.Native {
         private void ClearAssists(){
             if(prompt!=null)prompt.Deactivate();
             displayed=null;prompt=null;
-            assists.Clear();Array.Clear(helpers,0,4);Array.Clear(hosts,0,4);
+            foreach(var p in hosts)Close107(p);
+            visitors107.Clear();seen107.Clear();watchingSeat107=-1;
+            assists.Clear();Array.Clear(helpers,0,helpers.Length);Array.Clear(hosts,0,hosts.Length);
         }
         private void Tip(string cn,string en){
             var s=LocaleGT.T("房主 IP")=="Host IP"?en:cn;
@@ -72,7 +76,7 @@ namespace GalaxyCoop.Native {
         }
         private bool Eligible(int i,int world,bool local){
             if(i<0 || i>=Size || i==me || world<0 || world>=255 || !Online(i) || !Paired(i) ||
-                lanes[i]==null || !lanes[i].TradeReady || Disputed(world) || SeatOf(Mark,world)!=(local?me:i))return false;
+                lanes[i]==null || !lanes[i].ControlReady108 || Disputed(world) || SeatOf(Mark,world)!=(local?me:i))return false;
             var w=ClusterManager.Instance.GetWorld(world);
             return w!=null && !w.IsModuleInterior && w.IsDiscovered && (local?Codec.LocalPlanet(world):ReadOnlyWorld(world));
         }
@@ -117,6 +121,7 @@ namespace GalaxyCoop.Native {
             if(side==hosts)ReleaseTool(p);
         }
         private void ReleaseTool(Permit p){
+            Close107(p);
             if(p.Granted && SafeSwitch && ClusterManager.Instance.activeWorldId==p.World && !CanAssist(p.World))
                 CancelCarriedTool.Prefix(p.World);
         }
@@ -177,6 +182,7 @@ namespace GalaxyCoop.Native {
                 }
             }
             if(!SafeSwitch)return;
+            try{Watch107();}catch(Exception e){Debug.LogWarning("[GT visitor] "+e.Message);}
             // Process withdrawals before applying queued orders on the game thread.
             while(assists.Count>0){
                 var item=assists.Dequeue();
@@ -193,6 +199,7 @@ namespace GalaxyCoop.Native {
         }
         private void HandleAssist(int from,string text){
             var a=text.Split('|');int world;Guid token;
+            if(a.Length==3 && a[1]=="watch" && int.TryParse(a[2],out world)){Visitor107(from,world);return;}
             if(a.Length<4 || !int.TryParse(a[2],out world) || !Guid.TryParseExact(a[3],"N",out token))return;
             if(a[1]=="offer"){
                 if(a.Length!=5 || a[4]!="369" || !Eligible(from,world,false) || hosts[from]!=null)return;
@@ -226,9 +233,9 @@ namespace GalaxyCoop.Native {
             }
             if(!p.Granted)return;
             if(!task){
-                if(a[1]=="result" && a.Length==6){
+                if(a[1]=="result" && (a.Length==6 || a.Length==8)){
                     int okCount,miss;
-                    if(int.TryParse(a[4],out okCount) && int.TryParse(a[5],out miss))
+                    if(int.TryParse(a[4],out okCount) && int.TryParse(a[5],out miss) && ReceiptResult106(p,from,a,miss) && miss>0)
                         Tip("已执行 "+okCount+" 项，跳过 "+miss+" 项"+(miss>0?"，请检查位置、科技和材料":""),okCount+" applied, "+miss+" skipped"+(miss>0?". Check location, research and materials.":""));
                     return;
                 }
@@ -242,7 +249,10 @@ namespace GalaxyCoop.Native {
             if((a[1]=="task"?a.Length!=9:a.Length!=6) || !int.TryParse(a[4],out seq) || seq<=p.Seq)return;
             p.Seq=seq;
             string[] entries=a[1]=="task"?new[]{string.Join(",",a,5,4)}:a[5].Split(';');
-            if(entries.Length>64 || p.Incoming.Count+entries.Length>4096){p.Skipped+=entries.Length;return;}
+            if(entries.Length>64 || p.Incoming.Count+entries.Length>4096 || p.Receipts.Count>=4096){
+                Post(from,"result",p,"|0|"+entries.Length+"|"+seq+"|0");return;
+            }
+            p.Receipts.Enqueue(new Receipt106{Seq=seq,Count=entries.Length});
             foreach(string entry in entries)p.Incoming.Enqueue(entry);
         }
     }

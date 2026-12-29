@@ -28,7 +28,7 @@ namespace GalaxyCoop.Native {
                 entry.Append(',').Append(Name368(tag.Name));
             }
             if(entry.Length>7999){Tip("此蓝图过大，未发送","Blueprint too large to send.");return;}
-            QueueOrder(p,entry.ToString());
+            QueueOrder(p,entry.ToString(),cell,2,def,orientation,connection);
         }
         private static bool Rotation368(BuildingDef def,Orientation o){
             if(o==Orientation.Neutral || o==def.InitialOrientation)return o!=Orientation.NumRotations;

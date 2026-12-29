@@ -7,11 +7,11 @@ using UnityEngine;
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     // A profile is local to the reader. No preview preference is part of the save or ledger.
-    internal const int SolidLayer=1,Fluid=2,Detail=4,Structures=8,Networks=16,Goods=32,Life=64,SceneBits=120,Everything=127;
+    internal const int SolidLayer=1,Fluid=2,Detail=4,Structures=8,Networks=16,Goods=32,Plants=64,Animals=128,Life=Plants|Animals,SceneBits=248,Everything=255;
     internal sealed class ViewRule {
         internal static readonly string[] Names={"暂停订阅","仅地形","低负载","标准","动态","完整","自定义"};
         internal const int CustomTier=6;
-        private static readonly int[] Masks={0,SolidLayer,SolidLayer|Fluid|Structures,59,Everything&~Detail,Everything};
+        private static readonly int[] Masks={0,SolidLayer,SolidLayer|Fluid|Structures,59|Plants,Everything&~Detail,Everything};
         private static readonly int[] Speeds={0,0,0,0,2,8};
         internal static readonly int[] Rates={0,2,5,8,15};
         internal static readonly int[] Gaps={0,5,10,30,60,120,300,-1};
@@ -24,11 +24,11 @@ namespace GalaxyCoop.Native {
                 return (layers&3)==0?layers&~Detail:layers;
             }
         }
-        internal int Mask=SolidLayer|Fluid|Structures|Networks|Goods,Hz=0,Mode,Every=10,Away=1;
-        internal int[] Gap=new int[7];
+        internal int Mask=SolidLayer|Fluid|Structures|Networks|Goods|Plants,Hz=0,Mode,Every=10,Away=1;
+        internal int[] Gap=new int[8];
         internal ViewRule Copy(){var r=(ViewRule)MemberwiseClone();r.Gap=(int[])Gap.Clone();return r;}
         internal void Preset(int i){
-            Mask=Masks[i];Hz=Speeds[i];Array.Clear(Gap,0,7);
+            Mask=Masks[i];Hz=Speeds[i];Array.Clear(Gap,0,Gap.Length);
         }
         internal int Tier {
             get{
@@ -40,7 +40,7 @@ namespace GalaxyCoop.Native {
         internal void Validate(){
             if(Mask<0 || Mask>Everything || ((Mask&Detail)!=0 && (Mask&3)==0) ||
                 !Rates.Contains(Hz) || Mode<0 || Mode>2 || Every<1 || Every>(Mode==1?100:3600) ||
-                (Mode==0 && Every<5) || Away<0 || Away>2 || Gap.Length!=7 || Gap.Any(x=>!Gaps.Contains(x)))
+                (Mode==0 && Every<5) || Away<0 || Away>2 || Gap.Length!=8 || Gap.Any(x=>!Gaps.Contains(x)))
                 throw new InvalidDataException("请填 5–3600 秒或 1–100 周期");
         }
         internal string Line(int id){return string.Join(",",new[]{id,Mask,Hz,Mode,Every,Away}.Concat(Gap).Concat(new[]{RealTime?1:0}));}
@@ -57,8 +57,15 @@ namespace GalaxyCoop.Native {
                 var read=new Dictionary<int,ViewRule>();
                 foreach(var line in File.ReadAllLines(path)){
                     int[] a=line.Split(',').Select(x=>int.Parse(x)).ToArray();
-                    if((a.Length!=13 && a.Length!=14) || (a.Length==14 && a[13]!=0 && a[13]!=1) || a[0]<-1 || a[0]>254)throw new IOException("星球编号异常");
-                    var rule=new ViewRule{Mask=a[1],Hz=a[2],Mode=a[3],Every=a[4],Away=a[5],Gap=a.Skip(6).Take(7).ToArray(),RealTime=a.Length==13 || a[13]==1};
+                    if(a.Length<13 || a.Length>15 || (a.Length>=14 && a[a.Length-1]!=0 && a[a.Length-1]!=1) || a[0]<-1 || a[0]>254)throw new IOException("星球编号异常");
+                    bool old=a.Length!=15;
+                    var gaps=a.Skip(6).Take(old?7:8).ToList();
+                    if(old){
+                        gaps.Add(a[12]);
+                        if((a[1]&Plants)!=0)a[1]|=Animals;
+                        else if(a[1]==59 && a[2]==0 && gaps.All(g=>g==0))a[1]|=Plants;
+                    }
+                    var rule=new ViewRule{Mask=a[1],Hz=a[2],Mode=a[3],Every=a[4],Away=a[5],Gap=gaps.ToArray(),RealTime=a.Length==13 || a[a.Length-1]==1};
                     rule.Validate();read.Add(a[0],rule);
                 }
                 if(!read.ContainsKey(-1))throw new IOException("缺少默认设置");
@@ -77,6 +84,16 @@ namespace GalaxyCoop.Native {
             rules.Clear();foreach(var x in next)rules.Add(x.Key,x.Value);
         }
     }
+    // Legacy bit 6 requests both. Only peers advertising split views use bit 7.
+    private static int WireLife(int mask,bool split){
+        int bits=mask&Life;
+        if(bits==0)return mask;
+        return (mask&~Life)|(!split || bits==Life?64:bits==Plants?128:192);
+    }
+    private static int LocalLife(int mask){
+        int bits=mask&Life;
+        return (mask&~Life)|(bits==64?Life:bits==128?Plants:bits==192?Animals:0);
+    }
     private sealed class ViewRequest {
         internal bool AuditObjects;
         internal readonly Dictionary<int,int> Layers=new Dictionary<int,int>();
@@ -89,7 +106,7 @@ namespace GalaxyCoop.Native {
         }
         private sealed class TimerSet {
             internal float Pulse;
-            internal double[] Due=new double[7];
+            internal double[] Due=new double[8];
             internal bool Manual;
             internal float Last=-1,AwaySince=-1;
         }
@@ -120,7 +137,7 @@ namespace GalaxyCoop.Native {
             if(away && rule.Away==2 && !manual && !first)return 0;
             int pressure=Pressure(SeatOf(Mark,id));
             int mask=0;
-            for(int k=0;k<7;k++){
+            for(int k=0;k<8;k++){
                 int bit=1<<k;if((bit&rule.Mask)==0)continue;
                 int gap=rule.Gap[k];
                 bool clock=gap==0 && rule.Mode==1;
@@ -147,7 +164,7 @@ namespace GalaxyCoop.Native {
             if(lastWorld!=active){
                 lastWorld=active;
                 if(SeatOf(Mark,active)>=0 && SeatOf(Mark,active)!=me && Views.Rule(active).Mode!=2)
-                    Timer(active).Due=new double[7];
+                    Timer(active).Due=new double[8];
             }
             if(delayedViews.Count!=0)foreach(var missed in delayedViews.ToArray()){
                 if(now<retryWorldAt[missed.Key])continue;

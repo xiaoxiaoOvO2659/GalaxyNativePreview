@@ -52,7 +52,7 @@ namespace GalaxyCoop.Native
             return m!=null && m.OfflineClaims!=null && Array.IndexOf(m.OfflineClaims,id)>=0;
         }
         private static bool FreeColony(SubscribedPlanet m,int id){
-            if(m==null || !m.Crewless || id<0 || id>=255 || Reserved387(m,id) || id==m.Planet || (m.FourHomes!=null && m.FourHomes.Contains(id)) ||
+            if(m==null || !m.Crewless || id<0 || id>=255 || (Reserved387(m,id) && (m.FourHomes==null || four==null || four.Enrolling110(id))) || id==m.Planet || (m.FourHomes!=null && m.FourHomes.Contains(id)) ||
                 id==ClusterManager.Instance.GetStartWorld().id || Reassigned(m,id) || PeerPlanet(m,id) ||
                 (m.Claims!=null && m.Claims.Contains(id)) || (m.Grants!=null && m.Grants.Contains(id)) ||
                 (m.ReceivedByWorld!=null && m.ReceivedByWorld.ContainsKey(id)))return false;

@@ -103,7 +103,7 @@ namespace GalaxyCoop.Native
         {
             private static bool Prefix(InterfaceTool __0)
             {
-                return __0==null || __0 is SelectTool || (Assisting() && (__0 is DigTool || __0 is CancelTool || __0 is DeconstructTool || __0 is BaseUtilityBuildTool || __0 is PrebuildTool || __0 is BuildTool)) || (choosingDrop && __0 is PlaceTool) || !InspectingSubscription();
+                return __0==null || __0 is SelectTool || (Assisting() && (__0 is DisconnectTool || __0 is DigTool || __0 is CancelTool || __0 is DeconstructTool || __0 is BaseUtilityBuildTool || __0 is PrebuildTool || __0 is BuildTool)) || (choosingDrop && __0 is PlaceTool) || !InspectingSubscription();
             }
         }
 

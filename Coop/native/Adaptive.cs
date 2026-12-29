@@ -27,7 +27,7 @@ namespace GalaxyCoop.Native {
     }
  }
  public sealed partial class SteamLobby {
-    private int pin=-1,corner=-1,anchor=-1,markWorld=-1;
+    private int anchor=-1,markWorld=-1;
     private float pressed;
     private RoomChat choosing;
     private void BeginPin(RoomChat room){
@@ -66,13 +66,11 @@ namespace GalaxyCoop.Native {
             input.Use();
             if(anchor>=0 && valid){
                 choosing=null;SendPin(room,anchor,area?cell:anchor);
-                quickChat=focusDraft=true;
+
             }
             anchor=-1;
         }else if(input.type==EventType.MouseDrag)input.Use();
     }
-    private float pinUntil;
-    private RoomChat pinRoom;
     private const string PinPrefix="[GT] W";
     private static bool CanPin(int id,int cell){
         var cm=ClusterManager.Instance;
@@ -81,48 +79,113 @@ namespace GalaxyCoop.Native {
         return world!=null && !world.IsModuleInterior && world.IsDiscovered;
     }
     private void SendPin(RoomChat room,int cell,int end){
-        var camera=CameraController.Instance;
-        if(camera==null || camera.baseCamera==null || ClusterManager.Instance==null)return;
+        if(ClusterManager.Instance==null || room==null)return;
         int id=ClusterManager.Instance.activeWorldId;
         if(!CanPin(id,cell) || !CanPin(id,end)){room.Error="位置不可见或尚未订阅";return;}
-        string draft=room.Draft;
-        var xy=Grid.CellToXY(cell);
-        try{
-            room.Draft=PinPrefix+id+"  "+xy.x+", "+xy.y;
-            if(end!=cell){var b=Grid.CellToXY(end);room.Draft+=" / "+b.x+", "+b.y;}
-            room.Submit();
-            if(room.Error==null)ShowPin(room,cell,end);
-        }finally{room.Draft=draft;focusDraft=true;}
+        var a=Grid.CellToXY(cell);var b=Grid.CellToXY(end);
+        string text=PinPrefix+id+"  "+((a.x+b.x)/2)+", "+((a.y+b.y)/2);
+        room.SendMarker107(text);
     }
-    private void ShowPin(RoomChat room,int cell,int end){
-        corner=end;
-        pinRoom=room;pin=cell;pinUntil=Time.realtimeSinceStartup+15;
-    }
-    private void VisitPin(RoomChat room,string msg){
+    internal static bool ReadMarker107(RoomChat room,string msg){
+        if(msg==null || !msg.StartsWith(PinPrefix,StringComparison.Ordinal))return false;
         string[] a=msg.Substring(PinPrefix.Length).Split(new[]{' ',',','/'},StringSplitOptions.RemoveEmptyEntries);
         int id,x,y;
-        if((a.Length!=3 && a.Length!=5) || !int.TryParse(a[0],out id) || !int.TryParse(a[1],out x) || !int.TryParse(a[2],out y)
-            || x<0 || y<0 || x>=Grid.WidthInCells || y>=Grid.HeightInCells || CameraController.Instance==null)return;
-        int u=x,v=y;
-        if(a.Length==5 && (!int.TryParse(a[3],out u)|| !int.TryParse(a[4],out v)||u<0||v<0||u>=Grid.WidthInCells||v>=Grid.HeightInCells))return;
-        int cell=Grid.XYToCell(x,y),end=Grid.XYToCell(u,v);
-        if(!CanPin(id,end)){room.Error="位置不可见或尚未订阅";return;}
-        if(!CanPin(id,cell)){room.Error="位置不可见或尚未订阅";return;}
-        if(ClusterManager.Instance.activeWorldId!=id)ClusterManager.Instance.SetActiveWorld(id);
-        CameraController.Instance.CameraGoTo((Grid.CellToPosCCC(cell,Grid.SceneLayer.Move)+Grid.CellToPosCCC(end,Grid.SceneLayer.Move))*.5f);
-        ShowPin(room,cell,end);room.Error=null;quickChat=false;LeaveField();
+        if((a.Length!=3 && a.Length!=5) || !int.TryParse(a[0],out id) || !int.TryParse(a[1],out x) || !int.TryParse(a[2],out y))return false;
+        if(ClusterManager.Instance!=null && x>=0 && y>=0 && x<Grid.WidthInCells && y<Grid.HeightInCells){
+            int cell=Grid.XYToCell(x,y);
+            if(CanPin(id,cell)){
+                room.MarkCell107=cell;room.MarkUntil107=Time.realtimeSinceStartup+3f;
+            }
+        }
+        return true;
     }
+    // Visual layer only. AcousticDisturbance.Emit would wake nearby sleepers.
+    private sealed class PinWave107 : MonoBehaviour {
+        internal RoomChat room;
+        internal float until;
+        internal int world,cell;
+        private struct Tile {
+            public KBatchedAnimController fx;
+            public float start;
+        }
+        private readonly System.Collections.Generic.List<Tile> tiles=new System.Collections.Generic.List<Tile>(96);
+        private const float Trail=.19f;
+        private readonly System.Collections.Generic.Stack<KBatchedAnimController> idle=new System.Collections.Generic.Stack<KBatchedAnimController>();
+        private float previous=-1;
+        private void Update(){
+            try{
+                float age=Time.realtimeSinceStartup-until+3f;
+                if(age>=3f || room.MarkUntil107!=until || ClusterManager.Instance==null ||
+                   ClusterManager.Instance.activeWorldId!=world || !CanPin(world,cell)){
+                    Destroy(gameObject);return;
+                }
+                for(int i=tiles.Count-1;i>=0;i--){
+                    var tile=tiles[i];
+                    float t=(age-tile.start)/Trail;
+                    if(t>=1 || tile.fx==null){
+                        if(tile.fx!=null){tile.fx.TintColour=Color.clear;idle.Push(tile.fx);}
+                        tiles.RemoveAt(i);
+                    }else tile.fx.TintColour=new Color(1,1,1,Mathf.Clamp01((1-t)*1.8f));
+                }
+                // Three one-second pulses share the same room marker and real-time deadline.
+                float pulse=Mathf.Floor(age);
+                if(previous>=pulse+.8f)return;
+                var center=Grid.CellToXY(cell);
+                for(int y=-10;y<=10;y++)for(int x=-10;x<=10;x++){
+                    int r2=x*x+y*y;
+                    if(r2>100)continue;
+                    float start=pulse+(10f-Mathf.Sqrt(r2))*.08f;
+                    if(start<=previous || start>age || age-start>=Trail)continue;
+                    int cx=center.x+x,cy=center.y+y;
+                    if(cx<0 || cy<0 || cx>=Grid.WidthInCells || cy>=Grid.HeightInCells)continue;
+                    int at=Grid.XYToCell(cx,cy);
+                    if(Grid.WorldIdx[at]!=world || Grid.Visible[at]==0)continue;
+                    var pos=Grid.CellToPosCCC(at,Grid.SceneLayer.FXFront2);
+                    var fx=idle.Count==0?null:idle.Pop();
+                    if(fx==null){
+                        fx=FXHelpers.CreateEffect("radialgrid_kanim",pos,transform,false,Grid.SceneLayer.FXFront2,false);
+                        fx.destroyOnAnimComplete=false;
+                        fx.HighlightColour=new Color32(48,48,48,255);
+                        fx.Play("grid_loop",KAnim.PlayMode.Loop);
+                    }else fx.transform.SetPosition(pos);
+                    fx.TintColour=new Color(1,1,1,Mathf.Clamp01((1-(age-start)/Trail)*1.8f));
+                    tiles.Add(new Tile{fx=fx,start=start});
+                }
+                previous=age;
+            }catch(Exception ex){
+                Debug.LogWarning("[Galaxy] Pin wave: "+ex.Message);
+                Destroy(gameObject);
+            }
+        }
+    }
+    private float waveUntil107;
+    private PinWave107 wave107;
     private void PaintPin(RoomChat room){
-        if(room==null || room!=pinRoom || Time.realtimeSinceStartup>=pinUntil){pinRoom=null;return;}
+        if(room==null || Event.current.type!=EventType.Repaint || ClusterManager.Instance==null)return;
+        float left=room.MarkUntil107-Time.realtimeSinceStartup;
+        if(left<=0 || !CanPin(ClusterManager.Instance.activeWorldId,room.MarkCell107))return;
         var camera=CameraController.Instance;
-        if(camera==null || camera.baseCamera==null || ClusterManager.Instance==null || !CanPin(ClusterManager.Instance.activeWorldId,pin))return;
-        if(corner!=pin){if(CanPin(ClusterManager.Instance.activeWorldId,corner))Outline(camera.baseCamera,pin,corner);return;}
-        var pos=camera.baseCamera.WorldToScreenPoint(Grid.CellToPosCCC(pin,Grid.SceneLayer.Move));
+        if(camera==null || camera.baseCamera==null)return;
+        var pos=camera.baseCamera.WorldToScreenPoint(Grid.CellToPosCCC(room.MarkCell107,Grid.SceneLayer.Move));
         if(pos.z<=0)return;
-        float x=pos.x/zoom,y=(Screen.height-pos.y)/zoom;
-        Block(new Rect(x-11,y-1,22,2),amber);Block(new Rect(x-1,y-11,2,22),amber);
-        Block(new Rect(x-56,y-37,112,23),ink);
-        Text(new Rect(x-56,y-37,112,23),Grid.CellToXY(pin).ToString(),amber,14,TextAnchor.MiddleCenter);
+        float x=pos.x/zoom,y=(Screen.height-pos.y)/zoom-26;
+        if(waveUntil107!=room.MarkUntil107 && left>.19f){
+            waveUntil107=room.MarkUntil107;
+            if(wave107!=null)UnityEngine.Object.Destroy(wave107.gameObject);
+            wave107=new GameObject("Galaxy Pin Wave").AddComponent<PinWave107>();
+            wave107.until=waveUntil107;wave107.room=room;
+            wave107.world=ClusterManager.Instance.activeWorldId;wave107.cell=room.MarkCell107;
+        }
+        float scale=1+.14f*Mathf.Sin((3-left)*8);
+        var matrix=GUI.matrix;var color=GUI.color;
+        try{
+            GUI.color=new Color(color.r,color.g,color.b,color.a*Mathf.Clamp01(left*4));
+            GUIUtility.ScaleAroundPivot(new Vector2(scale,scale),new Vector2(x,y));
+            var outline=new Color32(38,31,43,255);
+            for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++)if(i!=0 || j!=0)
+                Text(new Rect(x-27+i*2,y-34+j*2,54,68),"!",outline,49,TextAnchor.MiddleCenter,true,false);
+            Text(new Rect(x-27,y-34,54,68),"!",new Color32(255,202,77,255),49,TextAnchor.MiddleCenter,true,false);
+        }finally{GUI.matrix=matrix;GUI.color=color;}
     }
  }
 }

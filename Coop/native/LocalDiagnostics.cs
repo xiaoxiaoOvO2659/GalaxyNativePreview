@@ -8,9 +8,24 @@ using UnityEngine;
 
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
+    private sealed partial class FourSession {
+        internal string ViewHealth104(){
+            if(instance==Guid.Empty)return "";
+            var text=new System.Text.StringBuilder();
+            for(int i=0;i<Size;i++){
+                var p=links[i];if(i==me || p==null)continue;
+                string stage=decodingPipe==p?"apply":ready[i]!=null?"queued":p.Awaiting!=null?"receive":p.Dirty?"request":"idle";
+                text.Append("\nview P").Append(i+1).Append(" ").Append(stage).Append(" seq=").Append(p.Ask)
+                    .Append(" applied=").Append(p.Delivered).Append(" bytes=").Append(p.Read)
+                    .Append(" quietSec=").Append((int)Mathf.Max(0,Time.realtimeSinceStartup-p.ViewProgress104))
+                    .Append(" retries=").Append(p.Retries104);
+            }
+            return text.ToString();
+        }
+    }
     internal static string HealthCounters(){
         if(four==null)return "";
-        return "房主通道 收 "+four.HostIn+" B  发 "+four.HostOut+" B    全量 "+four.fullFrames+"  增量 "+four.deltaFrames;
+        return "房主通道 收 "+four.HostIn+" B  发 "+four.HostOut+" B    全量 "+four.fullFrames+"  增量 "+four.deltaFrames+four.ViewHealth104();
     }
  }
  public sealed partial class SteamLobby {

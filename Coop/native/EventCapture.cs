@@ -157,7 +157,7 @@ namespace GalaxyCoop.Native
                 {
                     if(publishing && !lookup && (entry.Kind=="plant" || entry.Kind=="animal") && entry.Vine==null){
                         Source life;
-                        if(known.TryGetValue(root,out life)){Track(life,entry,Life);life.Living=entry;}
+                        if(known.TryGetValue(root,out life)){Track(life,entry,LayerOf(entry));life.Living=entry;}
                         return;
                     }
                     if(entry.Kind=="building"){

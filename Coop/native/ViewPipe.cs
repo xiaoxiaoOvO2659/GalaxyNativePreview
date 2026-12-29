@@ -16,7 +16,8 @@ namespace GalaxyCoop.Native {
             internal bool Dirty=true,RetryFirstPlan,ForceFull;
             internal int RequestedBasis;
             internal ViewRequest Awaiting,ToCapture,PackingPlan;
-            internal float PackAfter;
+            internal float PackAfter,ViewProgress104;
+            internal int Retries104;
             internal byte[] Previous,DecodedBasis;
             internal int BackgroundCursor,ActiveBurst;
             internal Task<SnapshotCodec.Frame> Packing;
@@ -36,6 +37,16 @@ namespace GalaxyCoop.Native {
         // view only. Freight receipts always travel on the original durable lane.
         private void WritePlan(BinaryWriter w,int seat){
             var p=links[seat];
+            // Only a stalled wire request can expire. Never cancel decoding or a staged scene.
+            float now=Time.realtimeSinceStartup;
+            if(p.Awaiting!=null && ready[seat]==null && decodingPipe!=p &&
+                now-p.ViewProgress104 >= (p.ForceFull?5f:LobbyRoute(seat)?90f:30f)){
+                p.Retries104++;
+                Debug.LogWarning("[GT view] stalled P"+(seat+1)+" seq="+p.Ask+" bytes="+p.Read+" requesting full view");
+                foreach(int id in p.Awaiting.Layers.Keys)
+                    if(SeatOf(Mark,id)==seat)Timer(id).Manual=true;
+                p.Awaiting=null;p.Receive=null;p.Read=0;p.RetryFirstPlan=false;p.Dirty=true;p.ForceFull=true;
+            }
             if(p.RetryFirstPlan){
                 p.RetryFirstPlan=false;
                 WriteRequest(w,p.Ask,p.RequestedBasis,p.Awaiting);
@@ -65,9 +76,9 @@ namespace GalaxyCoop.Native {
                 if(batch && id!=chosen){if(Due(id,false,false)!=0)p.Dirty=true;continue;}
                 if(Timer(id).Manual)p.Audit=true;
                 int mask=Due(id,p.Ask==0,true);
-                if(mask!=0)plan.Layers.Add(id,mask);
+                if(mask!=0)plan.Layers.Add(id,WireLife(mask,lanes[seat]!=null && lanes[seat].SplitPlants));
             }
-            p.Awaiting=plan;
+            p.Awaiting=plan;p.ViewProgress104=now;
             p.Ask=checked(p.Ask+1);
             // Never invalidate a delta while an earlier response is still in flight.
             p.RequestedBasis=p.ForceFull || p.Ask==1?0:basisVersion[seat];
@@ -176,6 +187,7 @@ namespace GalaxyCoop.Native {
             foreach(var entry in p.Awaiting.Layers)if(!rejectedViews.Contains(entry.Key)){
                 p.MissingBaseline.Remove(entry.Key);
                 Timer(entry.Key).Last=LastView;delayedViews.Remove(entry.Key);
+                Confirm106(i,entry.Key,p.Ask,entry.Value);
             }
             p.ChangedSince.Clear();
             foreach(var id in rejectedViews)p.ChangedSince.Add(id);

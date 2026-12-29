@@ -30,24 +30,25 @@ namespace GalaxyCoop.Native
             if(!string.IsNullOrEmpty(text))foreach(var row in Notices)if(row.Text==text)return true;
             return false;
         }
-        internal void Notify(string text,int from=-1,string category=null,bool popup=true){
-            if(string.IsNullOrWhiteSpace(text))return;
+        internal bool Notify(string text,int from=-1,string category=null,bool popup=true){
+            if(string.IsNullOrWhiteSpace(text))return false;
             float now=Time.realtimeSinceStartup;
             var clock=System.DateTime.Now.ToString("HH:mm:ss");
             // A busy lane can report the same status every poll. Fold it into
             // the history row without refreshing the on-screen timeout.
             for(int i=0;i<Notices.Count;i++){
                 var previous=Notices[i];
-                if(now-previous.LastNotice>=30f)break;
+                if(now-previous.LastNotice>=(popup?300f:30f))break;
                 if(previous.PlayerIndex!=from || previous.Seat!=category || previous.Text!=text)continue;
                 previous.Repeats++;previous.LastNotice=now;previous.Time=clock;
                 if(i>0){Notices.RemoveAt(i);Notices.Insert(0,previous);}
-                return;
+                return false;
             }
             var row=new Line{Time=clock,Text=text,PlayerIndex=from,Seat=category,LastNotice=now,Repeats=1};
             if(Notices.Count>=NoticeLimit)Notices.RemoveAt(Notices.Count-1);
             Notices.Insert(0,row);
             if(popup){transientNotice=text;toastUntil=now+6f;}
+            return true;
         }
         private readonly Queue<Line> outgoing=new Queue<Line>();
         private int sent,received;
@@ -92,8 +93,21 @@ namespace GalaxyCoop.Native
             for(int i=0;i<Count;i++){sum+=Samples[i];Peak=Math.Max(Samples[i],Peak);}
             Mean=(sum+Count/2)/Count;
         }
+        internal int MarkCell107=-1;
+        internal float MarkUntil107;
+        internal void SendMarker107(string msg){
+            if(!Ready){Error="等待连接恢复";return;}
+            if(Broadcast!=null){
+                if(!Broadcast(msg)){Error="请等待好友连接或上一条消息送达";return;}
+            }else{
+                if(outgoing.Count>=8){Error="有消息等待确认，请稍后再发";return;}
+                outgoing.Enqueue(Add(sent+outgoing.Count+1,msg,true));
+            }
+            Error=null;
+        }
         internal Line Add(int id,string text,bool mine){
             var row=new Line{Id=id,Text=text,Time=System.DateTime.Now.ToString("HH:mm"),Mine=mine};
+            if(SteamLobby.ReadMarker107(this,text))return row;
             if(Lines.Count==60)Lines.RemoveAt(0);
             Lines.Add(row);Revision++;
             if(!mine){
@@ -966,9 +980,7 @@ namespace GalaxyCoop.Native
                     Text(new Rect(x+11,y+3,424,22),Speaker(room,line,14)+"      "+line.Time,SpeakerColor(line),14,TextAnchor.MiddleLeft,false,false);
                     if(line.Mine)Text(new Rect(x+342,y+3,103,22),line.Id<=room.Ack?(room.Broadcast==null?"已送达":"已发送"):"发送中",muted,12,TextAnchor.MiddleRight);
                     var area=new Rect(x+11,y+24,434,hh-26);
-                    if(line.Text.StartsWith(PinPrefix,StringComparison.Ordinal) && Game.Instance!=null){
-                        if(Hit(area,LocaleGT.T("定位")+"   "+line.Text,tile,pink,14))VisitPin(room,line.Text);
-                    }else GUI.Label(area,line.Text,body);
+                    GUI.Label(area,line.Text,body);
                 }
                 y+=hh+5;
             }

@@ -136,8 +136,7 @@ namespace GalaxyCoop.Native {
                 var notice=SeatLabel(Mark,i,8)+" 与 "+SeatLabel(Mark,j,8)+
                     (i==0 && (Size>4?(source==me && lanes[j]!=null && lanes[j].PublicWarning372):(mask&(1<<(16+j)))!=0)?" 公共结算记录不同。请房主在房间页核对星图资源，无需先重建交割。":
                      " 交割记录不同。保留各自进度，人员、载具或物资可能重复或缺失。");
-                Show(notice);
-                if(Group!=null)Group.Notify(notice);
+                if(Group==null || Group.Notify(notice))Show(notice);
             }
         }
         internal void WarnLane(int other){

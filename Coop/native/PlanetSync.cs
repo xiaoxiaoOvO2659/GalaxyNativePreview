@@ -19,6 +19,8 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int InitialPopulation;
         [KSerialization.Serialize] public int[] FourHomes;
         [KSerialization.Serialize] public int[] ReserveIds;
+        [KSerialization.Serialize] public int[] ReserveHistory110;
+        [KSerialization.Serialize] public Dictionary<int,int> Yield110;
         [KSerialization.Serialize] public int RosterBase389;
         [KSerialization.Serialize] public bool ReserveChoosing;
         [KSerialization.Serialize] public string Enrollment390;
@@ -151,7 +153,7 @@ namespace GalaxyCoop.Native
                 if (!link.PairedOrigin()) return;
                 List<Game.SimActiveRegion> filtered=null;
                 foreach(var world in ClusterManager.Instance.WorldContainers){
-                    if(world==null || world.IsModuleInterior || (!link.IsCrewless(world.id) && !Reserved387(marker,world.id)) ||
+                    if(world==null || world.IsModuleInterior || PendingColony(marker,world.id) || (!link.IsCrewless(world.id) && !Reserved387(marker,world.id)) ||
                         Components.LiveMinionIdentities.GetWorldItems(world.id).Count!=0)continue;
                     int index=(filtered??activeRegions).FindIndex(region=>Matches(region,world));
                     if(index<0)continue;
@@ -407,7 +409,7 @@ namespace GalaxyCoop.Native
                     writer.Write(world.id);
                     writer.Write(world.WorldSize.x);
                     writer.Write(world.WorldSize.y);
-                    if(layers!=0)writer.Write((byte)layers);
+                    if(layers!=0){writer.Write((byte)layers);layers=LocalLife(layers);}
                     bool fine=layers==0 || (layers&Detail)!=0;
                     if(layers==0 || (layers&3)!=0)
                     for (int y = 0; y < world.WorldSize.y; y++)
@@ -557,6 +559,7 @@ namespace GalaxyCoop.Native
                         Components.LiveMinionIdentities.GetWorldItems(world.id).Count != 0 || width != world.WorldSize.x || height != world.WorldSize.y)
                         throw new InvalidDataException("禁止覆盖非订阅星球、有复制人的星球或尺寸不符的星球");
                     if(layers!=0 && reader.ReadByte()!=layers)throw new InvalidDataException("星球订阅图层不一致");
+                    layers=LocalLife(layers);
                     bool fine=layers==0 || (layers&Detail)!=0;
                     if(layers==0 || (layers&3)!=0)
                     for (int y = 0; y < height; y++)
@@ -635,6 +638,11 @@ namespace GalaxyCoop.Native
                     if(original!=null)replica.OwnerBuildings[world.id]=original;
                     if(layers!=0 && (count!=0 || stream.Position!=stream.Length || scene.Any(e=>(LayerOf(e)&layers)==0)))
                         throw new InvalidDataException("订阅图层与星球场景不符");
+                    if(!transferring && fourCodec && (layers&Life)!=0 && Preferences!=null){
+                        int wanted=Preferences.Rule(world.id).Mask;
+                        layers&=~Life|wanted;
+                        scene.RemoveAll(e=>(LayerOf(e)&Life)!=0 && (LayerOf(e)&layers)==0);
+                    }
                     if(!transferring && fourCodec && (layers&SiteLayers)!=0)RememberSites(world,scene,layers);
                     if(replica.Crewless){
                         if(layers==0)StageScene(scene);

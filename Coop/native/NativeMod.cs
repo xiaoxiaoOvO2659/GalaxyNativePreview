@@ -236,7 +236,7 @@ namespace GalaxyCoop.Native
         {
             internal static void Prefix()
             {
-                CleanupFour();
+                CleanupFour();activeDreams109.Clear();
                 StopPair(null);
                 ClearTrial();ResetVaultScreen();ResetHistoryView();
                 safetyIssue=null;ForgetSession();PairRoom.ClearDefinitions();ResetSaveQueue();committing=null;finishingScene=null;CancelRetry();pairedSteamLobby=0;

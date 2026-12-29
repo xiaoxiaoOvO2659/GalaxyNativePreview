@@ -60,8 +60,8 @@ namespace GalaxyCoop.Native {
         internal bool SafeReturn {get{return SwitchReady && (!ownershipPending ||
             peersOnly && me>0 && proposals.Count==0 && Mine().Any(id=>!Mark.FourOwners.ContainsKey(id)));}}
         internal string PeerSummary(){
-            var seats=Enumerable.Range(1,Size-1).Where(i=>i!=me && lanes[i].TradeReady).Select(i=>Player(i)).ToArray();
-            return (seats.Length==0?"正在连接原房间好友":"可交割   "+string.Join("、",seats))+
+            var seats=Enumerable.Range(1,Size-1).Where(i=>i!=me && Paired(i)).Select(i=>Player(i)).ToArray();
+            return (seats.Length==0?"正在连接原房间好友":"已连接   "+string.Join("、",seats))+
                 "\n公共资源记在本席，房主回来后结算。\n"+(meshSteam?"正在自动查找房主的 Steam 房间。":"房主上线后将自动恢复原连接。");
         }
         private void NoteEndpoint(int i,int channel,bool steam){

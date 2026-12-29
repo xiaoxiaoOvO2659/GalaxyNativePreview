@@ -185,7 +185,7 @@ namespace GalaxyCoop.Native {
         }
         private int[] WarpWorlds(WorldGenSpawner gen,WarpConduitSender[] senders){
             if(Mark.FourWarpPairs!=null){
-                if(WarpPairs.Valid(Mark.FourHomes,Mark.FourWarpPairs))return Mark.FourWarpPairs;
+                if(WarpPairs.Valid(WarpEligible110(Mark),Mark.FourWarpPairs))return Mark.FourWarpPairs;
                 if(!badWarpPairs){
                     badWarpPairs=true;
                     Show("传送器配对与存档不符，仅暂停该路线");
@@ -408,7 +408,7 @@ namespace GalaxyCoop.Native {
             }
         }
         private void CheckWarpRoute(RouteIds route,bool inbound){
-            if(replica.FourWarpPairs!=null && (!WarpPairs.Valid(replica.FourHomes,replica.FourWarpPairs) ||
+            if(replica.FourWarpPairs!=null && (!WarpPairs.Valid(WarpEligible110(replica),replica.FourWarpPairs) ||
                 WarpPairs.To(replica.FourWarpPairs,route.From)!=route.To))
                 throw new InvalidDataException("传送器配对与存档不符，仅暂停该路线");
             if(!fourLane || !replica.FourHomes.Contains(route.From) && !replica.FourOwners.ContainsKey(route.From) ||
@@ -503,7 +503,7 @@ namespace GalaxyCoop.Native {
         private void PairReturn385(){
             if(!fourLane || !Buffered375 || !delivered || waiting==null || !IsPipe(waiting.Cargo) ||
                 pendingReply!=null || savedOffer!=null || waitingOffer!=null || ownershipDirty ||
-                mineInbox!=null || skyInbox!=null || move!=null || staged!=null || departures.Count!=0 ||
+                (!PublicHold108 && (mineInbox!=null || skyInbox!=null)) || move!=null || staged!=null || departures.Count!=0 ||
                 queueShipment || onlyDeferred || discarding || deferredRows!=null || reviewToken!=null ||
                 SpeedControlScreen.Instance.IsPaused || Time.realtimeSinceStartup-lastDeparture385<3)return;
             bool draining=false;
@@ -662,12 +662,12 @@ namespace GalaxyCoop.Native {
                 var resume=m.GetComponent<MinionResume>();
                 float xp=resume.TotalExperienceGained;
                 int unspent=resume.AvailableSkillpoints;
-                var load=CaptureCarry(m);
+                var load=CaptureCarry(m,true);
                 var next=NewWarp();var knowledge=CaptureKnowledge(next.Id);
                 SaveTransfer("BeforeWarp",next.Id);
                 committing=this;
                 worker.StopWork();
-                RemoveCarry(m);
+                RemoveCarry(m,load);
                 var tmp=Util.KInstantiate(Assets.GetPrefab(PioneerLanderConfig.ID),m.transform.position);
                 tmp.SetActive(true);
                 try{
@@ -677,14 +677,14 @@ namespace GalaxyCoop.Native {
                     var passenger=person.serializedMinion.Get().GetComponent<StoredMinionIdentity>();
                     passenger.TotalExperienceGained=xp;
                     CheckTraining(passenger,unspent);
-                    var bytes=PersonBytes(passenger);
+                    var bytes=PersonBytes(passenger,load.NativeBody);
                     Debug.Log("[Galaxy Warp] departure xp="+xp+" available="+unspent);
                     using(var stream=new MemoryStream())using(var w=new BinaryWriter(stream)){
                         w.Write(route.From);w.Write(route.To);w.Write(PortalCode);
                         WriteDetail(w,load);w.Write(bytes.Length);w.Write(bytes);next.Cargo=stream.ToArray();
                     }
                     CheckManifest(next.Cargo,false);
-                    box.DeleteStoredMinion(person.id);
+                    RetireStored(box,person);
                 }finally{Util.KDestroyGameObject(tmp);}
                 OutgoingOffer=knowledge;BeginWrite(next);delivered=false;
                 Debug.Log("[Galaxy Warp] passenger sent "+next.Id+" "+route);
@@ -708,7 +708,7 @@ namespace GalaxyCoop.Native {
                 if(n<1 || n!=bytes.Length-r.Position)throw new IOException("传送人员记录不完整");
                 committing=this;
                 using(var reader=new CrewReader(r.ReadBytes(n))){
-                    var stored=ReadPerson(reader);
+                    var stored=ReadPerson(reader,load.NativeBody);
                     var id=stored.GetComponent<StoredMinionIdentity>();
                     incomingXp=id.TotalExperienceGained;incomingPoints=CheckTraining(id,null);
                     arriving=MinionStorage.DeserializeMinion(stored,Grid.CellToPos(Grid.PosToCell(node.Exit),CellAlignment.Bottom,Grid.SceneLayer.Move));

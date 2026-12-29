@@ -267,7 +267,7 @@ namespace GalaxyCoop.Native
                 Disconnect();
             }
             internal bool Applying {get{return damaged || Codec.FourStaged;}}
-            internal void Dispose(){ClearPortraits();Codec.CloseFleet();Codec.CloseParked();Codec.ClearMapRockets();Codec.CloseFourCodec();}
+            internal void Dispose(){DreamTick109(true);ClearPortraits();Codec.CloseFleet();Codec.CloseParked();Codec.ClearMapRockets();Codec.CloseFourCodec();}
             internal static bool Matches(byte[] bytes){return bytes.Length>=4 && BitConverter.ToInt32(bytes,0)==Magic;}
             internal void Connect(){
                 if(restoring)throw new IOException("恢复分支保存失败，请重新读取共同档");
@@ -288,7 +288,7 @@ namespace GalaxyCoop.Native
                 }
                 retryPrimaryAt=0;ClearMatch();instance=Guid.Empty;sequence=0;pending=null;next=0;decode=null;decodingPipe=null;decodingSeat=-1;
                 for(int i=0;i<Size;i++){baseline[i]=null;basisVersion[i]=0;links[i]=new Pipe();ready[i]=null;}
-                CloseCommunity();CloseTrade();Array.Clear(confirmed,0,OpeningProtocol.SeatCapacity);
+                DreamTick109(true);CloseCommunity();CloseTrade();Array.Clear(confirmed,0,OpeningProtocol.SeatCapacity);
             }
             internal bool Online(int i){
                 return i>=0 && i<Size && (i==me || (instance!=Guid.Empty && Time.realtimeSinceStartup-links[i].Contact<Lease));
@@ -346,7 +346,7 @@ namespace GalaxyCoop.Native
                 var f=p.Receive;
                 if(f.Seat!=seat || f.Version!=version || f.Base!=prior || f.Body.Length!=size || !f.Hash.SequenceEqual(hash))
                     throw new InvalidDataException("星球分片已变化");
-                int chunk=r.Read(f.Body,offset,(int)(stream.Length-stream.Position));p.Read+=chunk;ViewRx+=chunk;
+                int chunk=r.Read(f.Body,offset,(int)(stream.Length-stream.Position));p.Read+=chunk;ViewRx+=chunk;p.ViewProgress104=Time.realtimeSinceStartup;
                 if(p.Read==size){
                     p.Read=0;p.Receive=null;
                     if(f.Base>0)deltaFrames++;else fullFrames++;
@@ -419,7 +419,7 @@ namespace GalaxyCoop.Native
                             if(change!=null && change.World>=0 && Mark.FourHomes[home]==change.World &&
                                (ruler==change.From || ruler==change.To) && (other==change.From || other==change.To))continue;
                             if(other==ruler)continue;
-                            if(other<0 || other>=Size || other==i || ruler==i)rulersMatch=false;
+                            if(other<0 || other>=Size || ((other==i || ruler==i) && !ChallengedHome110(Mark.FourHomes[home])))rulersMatch=false;
                             branchDiff=true;
                         }
                         bool excluded=change!=null && (change.Members&(System.Numerics.BigInteger.One<<i))==0;
@@ -530,9 +530,9 @@ namespace GalaxyCoop.Native
                         var rulers=new int[Size];
                         for(int j=0;j<Size;j++){
                             int owner=rulers[j]=r.ReadInt32();
-                            if(owner<0 || owner>=Size || (owner==me)!=(Mark.FourRulers[j]==me))throw new IOException("本地模拟星球归属不同");
+                            if(owner<0 || owner>=Size || ((owner==me)!=(Mark.FourRulers[j]==me) && !AllowRuler110(j,owner)))throw new IOException("本地模拟星球归属不同");
                         }
-                        Mark.FourRulers=rulers;
+                        Mark.FourRulers=rulers;EndChallenge110();
                         Mark.Authority=hostEpoch==Guid.Empty?null:hostEpoch.ToString();
                         Mark.FourSeen=new string[Math.Max(4,Size)];linkSaved=false;Refresh();
                         Show("已同步房主的归属与分支记录，本地星球与库存保留");
@@ -609,6 +609,7 @@ namespace GalaxyCoop.Native
             private float resume390;
             internal void Tick(){
                 UpdatePresence();
+                DreamTick109();
                 try{ServiceAssists();}catch(Exception ex){Debug.LogWarning("[GT Assist] "+ex.Message);}
                 if(change==null){
                     if(Time.realtimeSinceStartup>=resumeAux[0])try{SaveLink();}catch(Exception fault){DelayAux(0,"SaveLink",fault);}
@@ -702,7 +703,10 @@ namespace GalaxyCoop.Native
                     catch(Exception ex){if(Codec.FourStaged){damaged=true;throw;}RejectView(ex);return;}
                     return;
                 }
-                if(ApplyChanges())return;
+                // A continuous stream of small events must not starve a completed snapshot.
+                bool pendingView104=false;
+                for(int j=0;j<Size;j++)if(ready[j]!=null){pendingView104=true;break;}
+                if(!pendingView104 && ApplyChanges())return;
                 for(int n=0;n<Size;n++){
                     int i=cursor++%Size;
                     if(ready[i]==null)continue;

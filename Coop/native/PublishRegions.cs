@@ -13,7 +13,7 @@ namespace GalaxyCoop.Native {
             internal sealed class Region {
                 internal int Buildings,Items,Living,Utilities;
                 internal int Version(int layer){
-                    return layer==Goods?Items:layer==Life?Living:layer==Networks?Utilities:Buildings;
+                    return layer==Goods?Items:(layer&Life)!=0?Living:layer==Networks?Utilities:Buildings;
                 }
                 internal void Dirty(int layers){
                     unchecked{
@@ -60,7 +60,7 @@ namespace GalaxyCoop.Native {
             private bool UseLife(Source s,WorldContainer world,List<SceneEntry> rows,int layers){
                 var row=s.Living;
                 if(row==null || !publishing)return false;
-                if((layers&Life)==0)return true;
+                if((layers&LayerOf(row))==0)return true;
                 var obj=s.Object;
                 if(!obj.activeInHierarchy || obj.HasTag(GameTags.Stored))return false;
                 int cell=Grid.PosToCell(obj);

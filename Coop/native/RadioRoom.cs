@@ -99,7 +99,7 @@ namespace GalaxyCoop.Native
             }
             private bool RadioOnline()
             {
-                if(fourLane)return TradeReady;
+                if(fourLane)return ControlReady108;
                 return fault==null && peerInstance!=Guid.Empty && Time.realtimeSinceStartup-lastContact<=15f;
             }
             internal bool HasSignal(RadioEndpoint link)

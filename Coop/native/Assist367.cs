@@ -5,8 +5,17 @@ using UnityEngine;
 
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
+    [HarmonyPatch(typeof(DisconnectTool),"DisconnectCellsAction")]
+    private static class AssistCut107 {
+        private static bool Prefix(int __0,GameObject __1,UtilityConnections __3){
+            if(!ProtectedCell(__0))return true;
+            var b=__1==null?null:__1.GetComponent<Building>();
+            if(b!=null && four!=null && Assisting())four.RequestCut107(__0,b.Def,__3);
+            return false;
+        }
+    }
     private static bool AssistToolName(string name){
-        return name=="DigTool" || name=="CancelTool" || name=="DeconstructTool";
+        return name=="DisconnectTool" || name=="DigTool" || name=="CancelTool" || name=="DeconstructTool";
     }
     [HarmonyPatch(typeof(CancelTool),"OnDragTool")]
     private static class AssistCancel {
@@ -92,15 +101,26 @@ namespace GalaxyCoop.Native {
             if(mask!=0)EnqueueWork(hosts[SeatOf(Mark,t.World)],t,kind,mask);
         }
         private void EnqueueWork(Permit p,WorldCell t,int k,long arg){
-            QueueOrder(p,t.X+","+t.Y+","+k+","+arg);
+            QueueOrder(p,t.X+","+t.Y+","+k+","+arg,Cell(t),k,k>1?Definition((WorkType)k):null,filter:arg);
         }
-        private void QueueOrder(Permit p,string entry){
+        private void QueueOrder(Permit p,string entry,int cell,int kind,BuildingDef def,Orientation rotation=Orientation.Neutral,int edge=-1,long filter=0){
             if(p.Pending.Count>=4096){
                 if(!p.Full){p.Full=true;Tip("协作队列已满，超出部分请稍后重试","Queue full. Retry excess orders later.");}
                 return;
             }
-            if(p.Pending.Count==0)p.FlushAt=Time.realtimeSinceStartup+.08f;
-            p.Pending.Enqueue(entry);
+            if(p.Pending.Count==0)p.FlushAt=Time.realtimeSinceStartup+.2f;
+            var plan=new Plan106{Order=entry,Filter=filter,Cell=cell,Kind=kind,Def=def,Rotation=rotation,Edge=edge};
+            p.Pending.Enqueue(plan);
+            if(p.Marks.Count>=4096){for(int n=0;n<512;n++)Drop107(p.Marks[n]);p.Marks.RemoveRange(0,512);}
+            if(edge>0){
+                plan.Directions=(UtilityConnections)edge;
+                var prior=p.Marks.Count==0?null:p.Marks[p.Marks.Count-1];
+                if(prior!=null && prior.Def==def && prior.Cell==plan.Directions.CellInDirection(cell)){
+                    prior.Directions|=plan.Directions.InverseDirection();Drop107(prior);
+                }
+            }
+            p.Marks.Add(plan);
+            if(kind==0)p.HasCancel=true;
         }
         private void PumpOrders(int i){
             if(displayed!=null && (displayed.Consented || Array.IndexOf(hosts,displayed)<0)){
@@ -109,15 +129,18 @@ namespace GalaxyCoop.Native {
                 prompt=null;
             }
             var send=hosts[i];
+            if(send!=null && send.Marks.Count>0){HideCancelled106(send);send.Marks.RemoveAll(m=>Expired106(m) && Drop107(m));ShowPending107(send);}
             if(send!=null && !send.Consented)Prompt(i,send);
             if(send!=null && send.Granted && send.Pending.Count>0 && inbox[i].Count<2 && Time.realtimeSinceStartup>=send.FlushAt){
                 send.Full=false;
                 var batch=new List<string>(64);
                 int size=0;
-                while(batch.Count<64 && send.Pending.Count>0 && size+send.Pending.Peek().Length+1<=8000){
-                    size+=send.Pending.Peek().Length+1;
-                    string order=send.Pending.Dequeue();
-                    if(order.Length>0)batch.Add(order);
+                while(batch.Count<64 && send.Pending.Count>0 && size+send.Pending.Peek().Order.Length+1<=8000){
+                    size+=send.Pending.Peek().Order.Length+1;
+                    var plan=send.Pending.Dequeue();
+                    plan.Seq=send.Seq+1;plan.Bit=1UL<<batch.Count;
+                    plan.Expires=Time.realtimeSinceStartup+90;
+                    batch.Add(plan.Order);plan.Order=null;
                 }
                 if(batch.Count>0)Post(i,"batch",send,"|"+(++send.Seq)+"|"+string.Join(";",batch.ToArray()));
             }
@@ -126,24 +149,52 @@ namespace GalaxyCoop.Native {
             if(applying || restoringScene)return;
             float until=Time.realtimeSinceStartup+.002f;
             for(int j=0;j<12 && p.Incoming.Count>0;j++){
+                var receipt=p.Receipts.Peek();
+                if(receipt.Done==receipt.Count)break;
                 bool ok=false;
                 try{
                     var entry=p.Incoming.Dequeue();
                     ok=entry.StartsWith("B,",StringComparison.Ordinal)?p.Extended && Build368(p.World,entry):RunOrder(p.World,entry);
                 }
                 catch(Exception e){Debug.LogWarning("[GT Assist] "+e.Message);}
-                if(ok)p.Accepted++;else p.Skipped++;
+                if(ok){receipt.Mask|=1UL<<receipt.Done;receipt.Ok++;}
+                receipt.Done++;
                 if(Time.realtimeSinceStartup>=until)break;
             }
-            if(p.Incoming.Count==0 && p.Accepted+p.Skipped>0 && inbox[i].Count<3 &&
-                Post(i,"result",p,"|"+p.Accepted+"|"+p.Skipped))p.Accepted=p.Skipped=0;
+            if(p.Receipts.Count>0 && inbox[i].Count<3){
+                var r=p.Receipts.Peek();
+                if(r.Done==r.Count && Post(i,"result",p,"|"+r.Ok+"|"+(r.Count-r.Ok)+"|"+r.Seq+"|"+r.Mask))p.Receipts.Dequeue();
+            }
+        }
+        internal void RequestCut107(int cell,BuildingDef def,UtilityConnections mask){
+            WorldCell t;
+            if(!TryTarget(cell,out t) || !CanAssist(t.World) || mask==0 || def.TileLayer==ObjectLayer.NumLayers)return;
+            long arg=((long)(uint)def.Tag.GetHash()<<16)|((long)(byte)def.TileLayer<<8)|(byte)mask;
+            EnqueueWork(hosts[SeatOf(Mark,t.World)],t,-2,arg);
+        }
+        private static bool Cut107(int cell,long arg){
+            int layer=(int)(arg>>8)&255;
+            int mask=(int)(arg&255);
+            if(layer>=(int)ObjectLayer.NumLayers || mask==0 || mask>15 || ProtectedCell(cell))return false;
+            var obj=Grid.Objects[cell,layer];
+            if(obj==null)return false;
+            var b=obj.GetComponent<Building>();
+            // Match DisconnectTool.RunOnRegion for both planned and completed tiles.
+            var prefab=b==null || b.Def==null?null:b.Def.BuildingComplete;
+            var provider=prefab==null?null:prefab.GetComponent<IHaveUtilityNetworkMgr>();
+            if(b==null || provider==null || (int)b.Def.TileLayer!=layer || b.Def.Tag.GetHash()!=(int)(arg>>16) ||
+                obj.GetComponent<KAnimGraphTileVisualizer>()==null)return false;
+            var action=AccessTools.Method(typeof(DisconnectTool),"DisconnectCellsAction");
+            action.Invoke(DisconnectTool.Instance,new object[]{cell,obj,provider,(UtilityConnections)mask});
+            return true;
         }
         private static bool RunOrder(int world,string order){
             var a=order.Split(',');int x,y,k;long arg;
             if(a.Length!=4 || !int.TryParse(a[0],out x) || !int.TryParse(a[1],out y) ||
-                !int.TryParse(a[2],out k) || !long.TryParse(a[3],out arg) || k< -1 || k>=(int)WorkType.Ladder+BuildingIds.Length)return false;
+                !int.TryParse(a[2],out k) || !long.TryParse(a[3],out arg) || k< -2 || k>=(int)WorkType.Ladder+BuildingIds.Length)return false;
             var t=new WorldCell(world,x,y);int cell=Cell(t);
             if(!Grid.IsValidCell(cell) || Grid.Visible[cell]==0)return false;
+            if(k==-2)return Cut107(cell,arg);
             if(k<=0)return AreaAt(cell,k==0,arg);
             var work=(WorkType)k;
             if(work!=WorkType.Dig){
