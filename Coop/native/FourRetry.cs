@@ -168,8 +168,11 @@ namespace GalaxyCoop.Native {
             }catch(IOException){}
             return 0;
         }}
-        private void SaveLink(){
-            if(linkSaved || instance==Guid.Empty || !FourActive || Frozen || (me!=0 && !Online(0)))return;
+        private bool linkWriteWarned113;
+        internal void SaveLink(bool confirmedJoin=false){
+            // A new seat has already received the host's authenticated enrollment
+            // reply. Persist that route even if the first regular heartbeat is pending.
+            if(linkSaved || instance==Guid.Empty || !FourActive || Frozen || (me!=0 && !confirmedJoin && !Online(0)))return;
             var ui=SteamLobby.Instance;
             try{
                 string[] data;
@@ -177,12 +180,16 @@ namespace GalaxyCoop.Native {
                 else if(me==0 && FourCodes!=null)data=new[]{"TCP"}.Concat(FourCodes.Take(Size-1)).ToArray();
                 else if(me!=0 && joiningCode!=null)data=new[]{"TCP",joiningAddress,AssignedCode(me,joiningCode)};
                 else return;
-                SetOffline(false);
                 Atomic(LastPath,new[]{LinkScope}.Concat(data).ToArray());
                 if(me!=0 && data[0]=="Steam" && ui.CurrentHost!=0)
                     Atomic(LastPath+".host",new[]{RouteIdentity389,ui.CurrentHost.ToString()});
-                linkSaved=true;CancelAuto();
-            }catch(Exception ex){linkSaved=true;CancelAuto();Show("本机重连记录写入失败，请下次使用新邀请");Debug.LogWarning("[Galaxy Four] reconnect "+ex.Message);}
+                if(confirmedJoin && File.Exists(PreferencePath))Atomic(PreferencePath,"auto");
+                SetOffline(false);
+                linkSaved=true;linkWriteWarned113=false;CancelAuto();
+            }catch(Exception ex){
+                DelayAux(0,"SaveLink",ex);
+                if(!linkWriteWarned113){linkWriteWarned113=true;Show(LocaleGT.T("重连记录尚未写入，将自动重试"));}
+            }
         }
         private byte[] Response(Task<byte[]> result){
             try{return result.GetAwaiter().GetResult();}

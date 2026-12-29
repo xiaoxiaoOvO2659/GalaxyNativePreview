@@ -11,12 +11,13 @@ namespace GalaxyCoop.Native {
     internal static bool Selecting388;
     internal static MinionSelectScreen screen388;
     private static Game scene388;
-    private static bool TryCrew388(SubscribedPlanet mark){
-        if(scene388==Game.Instance)return screen388!=null;
+    private static bool TryCrew388(){
+        if(CrewOpen388 && screen388.isActiveAndEnabled)return true;
+        screen388=null;
         scene388=Game.Instance;
+        if(GameScreenManager.Instance==null || GameScreenManager.Instance.ssOverlayCanvas==null)return false;
         var prefabs=Resources.FindObjectsOfTypeAll<MinionSelectScreen>();
         var prefab=prefabs.FirstOrDefault(p=>!p.gameObject.scene.IsValid());
-        Debug.Log("[Galaxy Join] selection screens="+string.Join(",",prefabs.Select(p=>p.name+"/"+p.gameObject.scene.name).ToArray()));
         if(prefab==null)return false;
         Selecting388=true;
         try{
@@ -25,8 +26,10 @@ namespace GalaxyCoop.Native {
             return true;
         }catch(Exception e){
             Debug.LogWarning("[Galaxy Join] crew screen "+e);
-            if(screen388!=null)screen388.Deactivate();
-            screen388=null;return false;
+            var abandoned=screen388;
+            screen388=null;
+            if(abandoned!=null)abandoned.Deactivate();
+            throw new InvalidOperationException(LocaleGT.T("原版选人界面未能打开，请重新核对")+" "+e.Message);
         }finally{Selecting388=false;}
     }
     internal static bool CrewOpen388 {get{return scene388!=null && Game.Instance==scene388 && screen388!=null;}}
@@ -48,11 +51,11 @@ namespace GalaxyCoop.Native {
         private static bool Prefix(MinionSelectScreen __instance){
             if(!CrewOpen388 || __instance!=screen388)return true;
             var mark=SaveGame.Instance.GetComponent<SubscribedPlanet>();
-            if(mark==null || !mark.ReserveChoosing || mark.Confirm387)return false;
+            if(mark==null || !mark.ReserveChoosing || mark.SelectedCrew113!=null)return false;
             var cards=OpeningCompatibility.Cards(__instance);
             if(cards.Length==0 || cards.Any(c=>c==null || c.Stats==null))return false;
-            mark.Candidates387=cards.Select(c=>c.Stats).ToArray();
-            mark.InitialPopulation=cards.Length;mark.Confirm387=true;
+            mark.SelectedCrew113=cards.Select(c=>c.Stats).ToArray();
+            mark.InitialPopulation=cards.Length;
             __instance.Deactivate();screen388=null;return false;
         }
     }
@@ -158,6 +161,9 @@ namespace GalaxyCoop.Native {
                 var home=cm.GetWorld(StartAnchor(homes,seat));
                 var away=cm.GetWorld(StartAnchor(homes,seat==0?1:0));
                 bool fresh=solo || seat==last;
+                // Only the new seat starts its own day count. Existing players keep
+                // their original offset when the roster grows again.
+                if(!solo && seat==last)m.CycleBase113=GameClock.Instance.GetCycle();
                 if(!solo && Reserved387(m,homes[last])){
                     RememberReserves110(m);
                     m.ReserveIds=m.ReserveIds.Where(w=>w!=homes[last]).ToArray();
@@ -365,6 +371,8 @@ namespace GalaxyCoop.Native {
             inbox[added]=new Queue<string>();chatOut[added]=new Queue<string>();
             LoadNames();lanes[added]=new PairRoom(Mark,added,this);
             linkSaved=false;next=0;
+            // A paused host may receive this world's first snapshot before a sim tick.
+            RefreshSubscriptions();
             if(pairs!=null && SeatOf(Mark,WarpPairs.To(pairs,id))==me)probe=0;
         }
         private bool CanEnroll(Assignment a){

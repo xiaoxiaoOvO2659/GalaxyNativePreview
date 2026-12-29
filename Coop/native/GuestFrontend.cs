@@ -45,6 +45,17 @@ namespace GalaxyCoop.Native
         private int loadedFrame,seen=-1;
         private string localCode,localSeed,worldKeys,assignedKey;
         private bool starting,leaving,initializing;
+        internal bool LobbyPreview {get;private set;}
+        internal bool WaitingInLobby {get{return view!=null && view.Phase==OpeningPhase.Waiting;}}
+        internal bool PreviewConfirmed {get{return view!=null && view.GuestReady;}}
+        internal void SetLobbyPreview(bool show){
+            if(!NativeMod.FourGuest || starting || view==null || view.Phase!=OpeningPhase.Map || leaving)return;
+            if(show){
+                CloseMap();
+                SteamLobby.Instance.ShowRoomMode(false);
+            }
+            LobbyPreview=show;
+        }
         private static MinionSelectScreen checkout;
         internal bool Leaving {get{return leaving;}}
         internal static void CancelCheckout(){
@@ -178,6 +189,8 @@ namespace GalaxyCoop.Native
         }
         internal void SyncFrontend(){
             if(view==null || leaving)return;
+            if(LobbyPreview && view.Phase==OpeningPhase.Map)return;
+            LobbyPreview=false;
             if(view.Phase==OpeningPhase.Waiting){CloseMap();return;}
             if(view.Phase==OpeningPhase.Playing)return;
             if(flow==null && !starting && Game.Instance==null){EnterMap();return;}
@@ -319,7 +332,12 @@ namespace GalaxyCoop.Native
         [HarmonyPatch(typeof(ColonyDestinationSelectScreen),"BackClicked")]
         private static class GuestBack{
             private static bool Prefix(ColonyDestinationSelectScreen __instance){
+                if(NativeMod.FourHost && NativeMod.Opening!=null && NativeMod.Opening.EditingMap){
+                    StartMap.ReturnToLobby();
+                    return false;
+                }
                 if(Active==null || Active.map!=__instance)return true;
+                if(NativeMod.FourGuest){Active.SetLobbyPreview(true);return false;}
                 Active.leaving=true;return false;
             }
         }
@@ -373,7 +391,9 @@ namespace GalaxyCoop.Native
             }
             if(crew!=null && view!=null && view.Phase==OpeningPhase.Crew &&
                 GUI.Button(StartMap.SideButton(area,false),LocaleGT.T(view.GuestReady?"取消确认":"确认名单")))GuestProceed();
-            if(GUI.Button(StartMap.SideButton(area,true),LocaleGT.T("离开房间")))leaving=true;
+            if(map && NativeMod.FourGuest){
+                if(GUI.Button(StartMap.SideButton(area,true),LocaleGT.T("返回房间")))SetLobbyPreview(true);
+            }else if(GUI.Button(StartMap.SideButton(area,true),LocaleGT.T("离开房间")))leaving=true;
         }
     }
 }

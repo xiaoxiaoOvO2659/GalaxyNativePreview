@@ -218,6 +218,11 @@ namespace GalaxyCoop.Native
 
         // The owner's building controls ammo selection, cooldown, launch animation and ascent.
         // Hand off at the exact boundary at which vanilla would create a map missile.
+        private static bool LocalDefense112(){
+            var mark=SkyMarker();
+            return mark!=null && mark.ImpactResult==0 && OwnerFlight112(mark,mark.ImpactWorld) &&
+                (PublicRoom==null || !PublicRoom.SkyOnline());
+        }
         [HarmonyPatch(typeof(MissileLauncher.Instance),"FindLongRangeTarget")]
         private static class AimSky
         {
@@ -225,7 +230,7 @@ namespace GalaxyCoop.Native
             {
                 if(!SplitFlight())return true;
                 return !PeerPlanet(SkyMarker(),__instance.GetMyWorldId()) &&
-                    (!GuestChart() || (PublicRoom!=null && PublicRoom.SkyOnline()));
+                    (!GuestChart() || (PublicRoom!=null && PublicRoom.SkyOnline()) || LocalDefense112());
             }
         }
         [HarmonyPatch(typeof(MissileLauncher.Instance),"LaunchLongRangeMissile")]
@@ -237,6 +242,7 @@ namespace GalaxyCoop.Native
                 var target=__instance.sm.longRangeTarget.Get(__instance);
                 if(target==null || PeerPlanet(SkyMarker(),__instance.GetMyWorldId()))return false;
                 if(!GuestChart())return true;
+                if(LocalDefense112() && target.gameObject==ImpactObject())return true;
                 if(PublicRoom!=null && PublicRoom.SkyOnline() && target.GetComponent<ShowerIdentity>()!=null)return true;
                 __instance.sm.longRangeTarget.Set(null,__instance);
                 Show("远程导弹等待有效的房主陨石目标");
@@ -250,6 +256,7 @@ namespace GalaxyCoop.Native
             {
                 if(!GuestChart())return true;
                 var target=__instance.sm.asteroidTarget.Get(__instance);
+                if(target!=null && LocalDefense112() && target.gameObject==ImpactObject())return true;
                 if(target!=null)QueueSky(StormId(target),___myWorldId,__instance.GetComponent<KPrefabID>().PrefabTag.Name);
                 Util.KDestroyGameObject(__instance.gameObject);
                 return false;
@@ -344,20 +351,37 @@ namespace GalaxyCoop.Native
                     w.Write(Math.Max(0f,traveler.TravelETA()));
                 }
             }
-            private static void ReadStorms(BinaryReader r)
+            private void ReadStorms(BinaryReader r)
             {
                 int n=r.ReadInt32();
                 if(n==-1)return;
                 if(n<0 || n>128)throw new InvalidDataException("陨石事件过多");
                 var old=ActiveStorms().Where(e=>Cloud(e)!=null).ToList();
                 var seen=new HashSet<Guid>();
+                bool incomplete=false;
                 for(int i=0;i<n;i++){
                     var id=new Guid(r.ReadBytes(16));
                     int world=r.ReadInt32();
-                    var kind=StormType(r.ReadString(),world);
-                    var hex=ReadHex(r);
+                    // Consume the full record before looking up local DLC assets. A
+                    // missing shower must not hide the following Demolior frame.
+                    string name=r.ReadString();
+                    var hex=new AxialI(r.ReadInt32(),r.ReadInt32());
                     float speed=r.ReadSingle(),energy=r.ReadSingle(),eta=r.ReadSingle();
-                    if(id==Guid.Empty || !seen.Add(id) || !(speed>0 && speed<float.PositiveInfinity &&
+                    try{
+                        ApplyStorm112(old,seen,id,world,name,hex,speed,energy,eta);
+                    }catch(Exception ex){
+                        if(!fourLane || !ViewFault(ex))throw;
+                        incomplete=true;
+                        WarnFlight392("storm apply W"+world,ex);
+                    }
+                }
+                if(!incomplete)
+                    foreach(var stale in old)GameplayEventManager.Instance.RemoveActiveEvent(stale,"Host resolved shower");
+            }
+            private static void ApplyStorm112(List<GameplayEventInstance> old,HashSet<Guid> seen,Guid id,
+                int world,string name,AxialI hex,float speed,float energy,float eta){
+                    var kind=StormType(name,world);
+                    if(id==Guid.Empty || !seen.Add(id) || !ClusterGrid.Instance.IsValidCell(hex) || !(speed>0 && speed<float.PositiveInfinity &&
                         energy>=0 && energy<=600 && eta>=0 && eta<float.PositiveInfinity))
                         throw new InvalidDataException("陨石航迹无效 W"+world+" "+id+" v="+speed+" eta="+eta+" progress="+energy);
                     var e=old.SingleOrDefault(x=>Cloud(x).GetComponent<ShowerIdentity>()!=null && Cloud(x).GetComponent<ShowerIdentity>().Id==id.ToString());
@@ -378,8 +402,6 @@ namespace GalaxyCoop.Native
                     smi.ArrivalTime=GameUtil.GetCurrentTimeInCycles()*600f+eta;
                     showerSpeed.SetValue(smi,speed);
                     moveEnergy.SetValue(traveler,energy);
-                }
-                foreach(var stale in old)GameplayEventManager.Instance.RemoveActiveEvent(stale,"Host resolved shower");
             }
 
             private void ExecuteSky(Guid id,int world,string item)

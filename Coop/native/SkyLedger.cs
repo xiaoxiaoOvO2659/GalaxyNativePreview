@@ -24,7 +24,8 @@ namespace GalaxyCoop.Native
                 if(now<nextFlightWarning392)return;
                 nextFlightWarning392=now+30;
                 UnityEngine.Debug.LogWarning("[Galaxy Impact] "+phase+" P"+(peerSeat+1)+" "+ex.Message);
-                Show("撞击体航迹暂未同步，等待下次更新");
+                Show(phase.StartsWith("storm",StringComparison.Ordinal)?
+                    "陨石雨航迹暂未同步，将自动重试":"灾星航迹暂未同步，将自动重试");
             }
             private byte[] SendSky()
             {
@@ -76,11 +77,12 @@ namespace GalaxyCoop.Native
                     peerPads=r.ReadInt32();
                     if(peerPads<0 || peerPads>4096)throw new InvalidDataException("对方打印舱计数无效");
                     if(!binding.Host){
-                        try{ReadStorms(r);ReadImpact(r);}
+                        bool storm=true;
+                        try{ReadStorms(r);storm=false;ReadImpact(r);}
                         catch(Exception e){
                             if(!fourLane || !ViewFault(e))throw;
                             // This is the final, optional flight snapshot, after the ledger.
-                            WarnFlight392("apply",e);r.BaseStream.Position=data.Length;
+                            WarnFlight392(storm?"storm apply":"apply",e);r.BaseStream.Position=data.Length;
                         }
                     }
                     else ReceiveStormTime(r.ReadDouble());
@@ -93,6 +95,7 @@ namespace GalaxyCoop.Native
             {
                 if(PublicHold108)return false;
                 if(!SkyOnline() || staged!=null || committing!=null || !Game.Instance.CanSave())return false;
+                QueueImpactReport112();
                 if(binding.Host && skyAck && skyInbox==null &&
                    (Backlog==null || Backlog.Length==0))CheckTearVictory();
                 if(skyAck && !fourLane){PublishStories();PublishMovies();}

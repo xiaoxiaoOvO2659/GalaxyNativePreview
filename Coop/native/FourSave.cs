@@ -20,11 +20,50 @@ namespace GalaxyCoop.Native
         internal static SubscribedPlanet FourMarker {get{return four==null?null:four.Mark;}}
         internal static string FourIssue {get{return fourIssue;}}
         private static int LocalCycle(){
-            var clock=GameClock.Instance;
-            return clock==null?0:1+(int)clock.GetTimeInCycles();
+            if(GameClock.Instance==null)return 0;
+            int day=GameUtil.GetCurrentCycle();
+            var m=SkyMarker();
+            return m!=null && m.FourSeat>0 && m.CycleBase113>0?Math.Max(1,day-m.CycleBase113):day;
+        }
+        // Shift just the two clock labels. Vanilla day boundaries, reports,
+        // autosaves and simulation deadlines all continue using world time.
+        [HarmonyPatch]
+        private static class SeatClock113 {
+            static IEnumerable<System.Reflection.MethodBase> TargetMethods(){
+                var days=AccessTools.Method(typeof(global::DateTime),"Days");
+                var tooltip=AccessTools.Method(typeof(SaveGame),"GetColonyToolTip");
+                if(days!=null)yield return days;
+                if(tooltip!=null)yield return tooltip;
+            }
+            static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions){
+                var original=AccessTools.Method(typeof(GameUtil),"GetCurrentCycle");
+                var local=AccessTools.Method(typeof(NativeMod),"LocalCycle");
+                foreach(var op in instructions){
+                    if(op.Calls(original))op.operand=local;
+                    yield return op;
+                }
+            }
         }
         private sealed partial class FourSession {
             internal readonly int[] peerCycle=new int[OpeningProtocol.SeatCapacity];
+            internal void SaveJoinedSeat113(){
+                // Continue searches the game's save folders, not the active-file
+                // preference or our private recovery history. Serialize only once.
+                string history=Checkpoint("Manual");
+                string path=FourPath(room,me);
+                string folder=Path.GetDirectoryName(path);
+                Directory.CreateDirectory(folder);
+                string visible=Path.Combine(folder,FourName(room,me)+"-Joined-"+Guid.NewGuid().ToString("N")+".sav");
+                try{
+                    PublishCopy386(history,visible,Digest(history),".ok","无法创建增员存档");
+                    SaveLoader.SetActiveSaveFilePath(visible);
+                    Debug.Log("[Galaxy Join] local crew saved P"+(me+1)+" (Continue)");
+                }finally{
+                    // An indexing error must not hide a playable copy from Continue.
+                    try{Remember(history,"安全",true);}
+                    catch(Exception e){Debug.LogWarning("[Galaxy Join] history "+e);SafetyAlert("安全档副本创建失败，原版档已保留 "+e.Message);}
+                }
+            }
         }
         internal static string SeatCycle(int seat){
             if(four==null || seat<0 || seat>=four.peerCycle.Length)return "";
@@ -141,7 +180,7 @@ namespace GalaxyCoop.Native
             internal readonly SubscribedPlanet Source;
             internal float Started,Next;
             internal string Reason="等待游戏更新本地存档",Error;
-            internal bool Logged,Requested;
+            internal bool Logged,Requested,SeatApproved;
             internal LocalCheck(SubscribedPlanet m){Source=m;Started=Time.realtimeSinceStartup;}
             internal int Seconds { get{return (int)Math.Max(0,Time.realtimeSinceStartup-Started);} }
             internal bool TimedOut { get{return Seconds>=Limit && Error==null;} }
@@ -270,10 +309,15 @@ namespace GalaxyCoop.Native
                 }
                 if(m.ReserveChoosing){
                     if(!SpeedControlScreen.Instance.IsPaused)SpeedControlScreen.Instance.Pause(false);
-                    if(!m.Confirm387 && TryCrew388(m)){c.Started=Time.realtimeSinceStartup;c.Next=c.Started+.2f;return;}
-                    if(m.Candidates387==null)m.Candidates387=Enumerable.Range(0,3).Select(i=>new MinionStartingStats(GameTags.Minions.Models.Standard,true)).ToArray();
-                    if(game.GetComponent<StatusBadge>()==null)game.gameObject.AddComponent<StatusBadge>();
-                    if(!m.Confirm387 || !Approve390(m) || !ExtraColony.NewColonies.Arrive387(m)){c.Next=Time.realtimeSinceStartup+.2f;return;}
+                    if(m.SelectedCrew113==null){
+                        if(!TryCrew388()){c.Wait(LocaleGT.T("正在准备原版选人界面"));return;}
+                        c.Started=Time.realtimeSinceStartup;c.Next=c.Started+.2f;return;
+                    }
+                    if(!c.SeatApproved){
+                        if(!Approve390(m)){c.Wait(LocaleGT.T("名单已确认，正在等待房主确认席位"));return;}
+                        c.SeatApproved=true;
+                    }
+                    if(!ExtraColony.NewColonies.Arrive387(m)){c.Wait(LocaleGT.T("正在等待新星球的打印舱就绪"));return;}
                 }
                 if(!string.IsNullOrEmpty(m.Enrollment390) &&
                     (Components.LiveMinionIdentities.GetWorldItems(cm.GetStartWorld().id).Count!=m.InitialPopulation || !game.CanSave())){
@@ -293,21 +337,23 @@ namespace GalaxyCoop.Native
                     loadingFour=false;guest=null;seatFiles=null;
                 }
                 four=new FourSession(m);four.Recover390();four.ResumeSeat();
-                if(!string.IsNullOrEmpty(m.Enrollment390) && !m.ReserveChoosing){
+                bool joined=!string.IsNullOrEmpty(m.Enrollment390) && !m.ReserveChoosing;
+                string saveWarning=null;
+                if(joined){
                     m.Enrollment390=null;
-                    try{
-                        string saved=four.Checkpoint("Manual");
-                        SaveLoader.SetActiveSaveFilePath(saved);four.Remember(saved,"安全",true);
-                        Debug.Log("[Galaxy Join] local crew saved P"+(m.FourSeat+1));
-                    }catch(Exception fault){
-                        Show(LocaleGT.T("选人后自动保存失败，请手动保存")+" "+fault.Message);
+                    try{four.SaveJoinedSeat113();}
+                    catch(Exception fault){
+                        saveWarning=LocaleGT.T("选人后自动保存失败，请手动保存")+" "+fault.Message;
                         Debug.LogWarning("[Galaxy Join] "+fault);
                     }
                 }
                 localCheck=null;fourIssue=null;
                 four.FinishRestore();
                 if(fromMenu)ContinueInRoom(m);
-                if(FourActive){fourPlaying=true;four.Connect();}
+                if(FourActive){
+                    fourPlaying=true;four.Connect();
+                    if(joined && fromMenu && FourGuest && c.SeatApproved && saveWarning==null)four.SaveLink(true);
+                }
                 RefreshSubscriptions();
                 Debug.Log("[Galaxy Four] local P"+(m.FourSeat+1)+" W"+cm.GetStartWorld().id+" crew="+Components.LiveMinionIdentities.Count);
                 Debug.Log("[Galaxy Seats] loaded P"+(m.FourSeat+1)+" W"+cm.GetStartWorld().id+" "+cm.GetStartWorld().worldName);
@@ -315,6 +361,7 @@ namespace GalaxyCoop.Native
                 else if(Published(m,m.FourSeat).Length==0)Show("暂无所属星球 · 保留席位，可查看好友星球并接收改派");
                 else Show("本地经营 · "+Player(m.FourSeat)+" · "+string.Join("、",Published(m,m.FourSeat).Select(i=>"W"+i).ToArray())+" · 好友星球只读");
                 if(!fromMenu && !FourActive)four.AfterLoad();
+                if(saveWarning!=null)SafetyAlert(saveWarning);
             }catch(Exception e){
                 if(four!=null){FourError(e);return;}
                 // Leave initialPath/seat bound until a successful check or an explicit room exit.

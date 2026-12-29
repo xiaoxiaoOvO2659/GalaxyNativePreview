@@ -16,6 +16,9 @@ namespace GalaxyCoop.Native
 
         internal static bool WaitingForWorld { get { return openingGuest!=null && (FourGuest || openingGuest.Loading); } }
         internal static bool HasOpeningGuest {get{return openingGuest!=null;}}
+        internal static OpeningGuest MapPreviewGuest {
+            get{return FourGuest && openingGuest!=null && openingGuest.LobbyPreview?openingGuest:null;}
+        }
         internal static bool HasOpeningTcp { get { return openingTcp; } }
 
         internal static bool CanHostOpeningTcp
@@ -203,6 +206,7 @@ namespace GalaxyCoop.Native
             if(FourActive && openingGuest==null && (mirrorScene || fourPlaying || FourGuest))return false;
             if (openingGuest != null)
             {
+                if(FourGuest && (openingGuest.LobbyPreview || openingGuest.WaitingInLobby))return false;
                 openingGuest.Draw();
                 return true;
             }

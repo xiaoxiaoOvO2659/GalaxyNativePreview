@@ -282,6 +282,10 @@ namespace GalaxyCoop.Native
         }
         private int commitFrame392=-1;
         private string commit392="",early392="";
+        // An IMGUI control can be recreated between key, composition and repaint.
+        // Keep the committed selection with this draft, outside the transient editor.
+        private string caretDraft112;
+        private int caret112,selection112;
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private static string FrameCommit392(){
             var raw=Application.isFocused?Input.inputString:null;
@@ -300,17 +304,17 @@ namespace GalaxyCoop.Native
             if(commit392.Length>0)imeFrame=Time.frameCount;
         }
         private static string Insert392(string draft,TextEditor editor,string value){
-            int a=editor==null?draft.Length:Mathf.Clamp(editor.cursorIndex,0,draft.Length);
-            int b=editor==null?a:Mathf.Clamp(editor.selectIndex,0,draft.Length);
-            int start=Math.Min(a,b),end=Math.Max(a,b);
-            int length=Math.Min(value.Length,PairProtocol.ChatLimit-draft.Length+end-start);
+            int selected=editor==null?0:editor.SelectedText.Length;
+            int length=Math.Min(value.Length,PairProtocol.ChatLimit-draft.Length+selected);
             if(length>0 && char.IsHighSurrogate(value[length-1]))length--;
             if(length<=0)return draft;
-            var result=draft.Substring(0,start)+value.Substring(0,length)+draft.Substring(end);
-            if(editor!=null){editor.text=result;editor.cursorIndex=editor.selectIndex=start+length;}
-            return result;
+            string word=length==value.Length?value:value.Substring(0,length);
+            if(editor==null)return draft+word;
+            // Unity tracks glyph positions separately from UTF-16 string offsets.
+            editor.ReplaceSelection(word);
+            return editor.text;
         }
-        private string ReadDraft(Rect box,string draft){
+        private string ReadDraft(Rect box,string draft,bool enter){
             if(!editorChecked){
                 editorChecked=true;
                 try{
@@ -324,34 +328,43 @@ namespace GalaxyCoop.Native
             // A committed word may be present without any character events. Consume it
             // before Enter is processed, then suppress matching events in this frame.
             var ev=Event.current;
+            if(ev.type==EventType.Used)return draft;
             string insert="";
             if(!composing && commit392.Length>0){
                 early392=insert=commit392;
                 commit392="";
             }
-            if(ev.type==EventType.KeyDown && ev.character>=128 && !char.IsControl(ev.character) && !char.IsSurrogate(ev.character)){
+            bool unicodeKey=ev.type==EventType.KeyDown && ev.character>=128 && !char.IsControl(ev.character) && !char.IsSurrogate(ev.character);
+            if(unicodeKey){
                 if(early392.Length>0 && early392[0]==ev.character)early392=early392.Substring(1);
                 else insert+=ev.character;
-                imeFrame=Time.frameCount;ev.Use();
+                imeFrame=Time.frameCount;
             }
             GUI.SetNextControlName(Composer);
             if(chatEditor==null){
+                if(unicodeKey || enter)ev.Use();
                 if(insert.Length>0)draft=Insert392(draft,null,insert);
                 string raw=GUI.TextField(box,draft,PairProtocol.ChatLimit,chatStyle);
                 GUI.FocusControl(Composer);
                 if(Event.current.type==EventType.Repaint)AnchorIme(box,chatStyle.GetCursorPixelPosition(box,new GUIContent(raw),raw.Length).x);
                 return raw;
             }
+            // Allocate the same editor as on repaint before consuming a committed key.
             composerId=GUIUtility.GetControlID(FocusType.Keyboard,box);
+            if(unicodeKey || enter || (composing && ev.type==EventType.KeyDown))ev.Use();
             if(focusDraft || GUIUtility.keyboardControl!=composerId)GUIUtility.keyboardControl=composerId;
-            // DoTextField can reuse a caret from the previous draft after a room change.
             var editor=(TextEditor)GUIUtility.GetStateObject(typeof(TextEditor),composerId);
-            if((focusDraft || (draft.Length==0 && !composing)) &&
-               (editor.cursorIndex>draft.Length || editor.selectIndex>draft.Length))
-                editor.cursorIndex=editor.selectIndex=draft.Length;
+            // OnFocus selects everything. Finish that transition before restoring
+            // the selection and applying the next committed word.
+            editor.position=box;editor.style=chatStyle;editor.controlID=composerId;
+            editor.text=draft;editor.DetectFocusChange();
+            if(caretDraft112!=draft)caret112=selection112=draft.Length;
+            editor.cursorIndex=caret112;editor.selectIndex=selection112;
             if(insert.Length>0)draft=Insert392(draft,editor,insert);
             var content=new GUIContent(draft);
             chatEditor(box,composerId,content,false,PairProtocol.ChatLimit,chatStyle);
+            caretDraft112=content.text;
+            caret112=editor.cursorIndex;selection112=editor.selectIndex;
             if(Event.current.type==EventType.Repaint){
                 var caret=chatStyle.GetCursorPixelPosition(box,content,Mathf.Clamp(editor.cursorIndex,0,content.text.Length));
                 float x=Mathf.Clamp(caret.x-editor.scrollOffset.x,box.x+8,box.xMax-8);
@@ -376,8 +389,14 @@ namespace GalaxyCoop.Native
         private string note;
         private Vector2 storyScroll;
         private Rect pane,launcher,toast;
-        private Vector2 dockPosition,grabOffset;
-        private bool customDock,dragDock;
+        // Keep the menu layout independent of the colony HUD. Both use logical
+        // IMGUI units and normalized travel so resizing does not strand a handle.
+        private sealed class DockLayout {
+            internal Vector2? Dock,Panel;
+        }
+        private readonly DockLayout menuLayout=new DockLayout(),colonyLayout=new DockLayout();
+        private Vector2 grabOffset;
+        private bool dragDock,dragPanel;
         private bool otherWays;
         private int uiFrame=-10;
         private float zoom;
@@ -464,7 +483,7 @@ namespace GalaxyCoop.Native
                 if(composerId!=0 && GUIUtility.keyboardControl==composerId)GUIUtility.keyboardControl=0;
                 GUI.FocusControl(null);
             }
-            composerId=0;imeFrame=-100;
+            composerId=0;imeFrame=-100;caretDraft112=null;
             focusDraft=false;EditMode(false);
         }
         private void Block(Rect r,Color c){
@@ -556,32 +575,55 @@ namespace GalaxyCoop.Native
             return edge>0 && edge<Screen.width/zoom?Mathf.Max(428f,edge+12f):580f;
         }
         private void PlaceDock(float w,float h,float width,bool colony){
-            float right=Mathf.Max(10,w-width-10),bottom=h-128;
-            float x=12,y=bottom;
-            if(colony){
-                if(customDock){
-                    x=Mathf.Lerp(10,right,dockPosition.x);y=Mathf.Lerp(268,bottom,dockPosition.y);
-                }
-                if(!dragDock && (NativeMod.FleetOpen || (PlanScreen.Instance!=null &&
-                    PlanScreen.Instance.ActiveCategoryToggleInfo!=null)))x=Mathf.Min(right,Mathf.Max(x,BuildPanelRight()));
-                var ev=Event.current;
-                var handle=new Rect(x,y,24,40);
-                if(ev.type==EventType.MouseDown && ev.button==0 && handle.Contains(ev.mousePosition)){
-                    dragDock=ev.clickCount==1;
-                    if(!dragDock)customDock=false;
-                    grabOffset=ev.mousePosition-handle.position;ev.Use();
-                }else if(dragDock && ev.type==EventType.MouseDrag){
-                    var p=ev.mousePosition-grabOffset;
-                    dockPosition=new Vector2(Mathf.InverseLerp(10,right,p.x),Mathf.InverseLerp(268,bottom,p.y));
-                    customDock=true;ev.Use();
-                }else if(dragDock && ev.rawType==EventType.MouseUp){dragDock=false;}
-                pane=new Rect((w-542)*.5f,(h-534)*.5f,542,534);
-                if(expanded && pane.Overlaps(new Rect(x,y,width,40)))y=pane.yMax+4;
-            }else{
-                dragDock=false;x=Mathf.Clamp(w*.022f,6,w-width-6);y=h*.73f;
-                pane=new Rect(Mathf.Clamp(x,6,w-548),Mathf.Clamp(y-542,6,h-542),542,534);
+            var layout=colony?colonyLayout:menuLayout;
+            float right=w-width-10,top=colony?268:6,bottom=h-(colony?128:46);
+            var ev=Event.current;
+            if(dragDock || dragPanel){
+                if(ev.rawType==EventType.MouseUp || ev.rawType==EventType.MouseDown ||
+                   ev.type==EventType.Ignore || (!expanded && dragPanel))dragDock=dragPanel=false;
+                if(ev.type==EventType.MouseUp && ev.button==0)ev.Use();
             }
+            if((dragDock || dragPanel) && ev.type==EventType.MouseDrag && ev.button==0){
+                var p=ev.mousePosition-grabOffset;
+                if(dragDock)layout.Dock=new Vector2(Mathf.InverseLerp(10,right,p.x),Mathf.InverseLerp(top,bottom,p.y));
+                else layout.Panel=new Vector2(Mathf.InverseLerp(6,w-548,p.x),Mathf.InverseLerp(6,h-540,p.y));
+                ev.Use();
+            }
+            float x=colony?12:w*.022f,y=colony?bottom:h*.73f;
+            if(layout.Dock.HasValue){
+                var pos=layout.Dock.Value;
+                x=Mathf.Lerp(10,right,pos.x);y=Mathf.Lerp(top,bottom,pos.y);
+            }
+            if(colony && !dragDock && (NativeMod.FleetOpen || (PlanScreen.Instance!=null &&
+                PlanScreen.Instance.ActiveCategoryToggleInfo!=null)))x=Mathf.Min(right,Mathf.Max(x,BuildPanelRight()));
             launcher=new Rect(x,y,width,40);
+            pane=colony?new Rect((w-542)*.5f,(h-534)*.5f,542,534):
+                new Rect(Mathf.Clamp(x,6,w-548),Mathf.Clamp(y-542,6,h-540),542,534);
+            if(layout.Panel.HasValue){
+                var pos=layout.Panel.Value;
+                pane.position=new Vector2(Mathf.Lerp(6,w-548,pos.x),Mathf.Lerp(6,h-540,pos.y));
+            }else if(!colony && layout.Dock.HasValue && pane.Overlaps(launcher)){
+                if(launcher.yMax+8<=h-540)pane.y=launcher.yMax+8;
+                else if(launcher.xMax+8<=w-548)pane.x=launcher.xMax+8;
+                else if(launcher.x>=556)pane.x=launcher.x-550;
+            }
+            if(expanded && !dragDock && pane.Overlaps(launcher))
+                launcher.y=pane.yMax+44<=h-6?pane.yMax+4:pane.y-44;
+            if(ev.type!=EventType.MouseDown || ev.button!=0 ||
+                (draftRoom392!=null && grip392.Contains(ev.mousePosition)))return;
+            if(new Rect(launcher.x,launcher.y,24,40).Contains(ev.mousePosition)){
+                dragDock=ev.clickCount<2;
+                if(!dragDock)layout.Dock=null;
+                grabOffset=ev.mousePosition-launcher.position;ev.Use();
+            }else if(expanded && new Rect(pane.x+2,pane.y+2,494,39).Contains(ev.mousePosition)){
+                // Save/reconnect and assignment actions can occupy the title bar.
+                float localX=ev.mousePosition.x-pane.x;
+                if((NativeMod.SaveInvitation || colony && !NativeMod.FourSave) && localX<200)return;
+                if(colony && showAssignment && localX>=194 && localX<354)return;
+                dragPanel=ev.clickCount<2;
+                if(!dragPanel)layout.Panel=null;
+                grabOffset=ev.mousePosition-pane.position;ev.Use();
+            }
         }
         private readonly GUIContent dockMeasure=new GUIContent();
         private float DockWidth(string value,int size,bool bold=false){
@@ -653,18 +695,19 @@ namespace GalaxyCoop.Native
             bool recover=!NativeMod.FourSave && NativeMod.CanReconnect && !working;
             bool colony=NativeMod.InColony;
             bool readOnly=colony && NativeMod.ViewingPeer;
-            float grip=colony?24:0;
+            const float grip=24;
             float chatWidth=room==null?0:colony?62:80;
             float pinWidth=room!=null && colony?48:0;
             float reconnectWidth=recover && room==null?98:0;
             float width=room!=null || recover?282:NativeMod.SaveInvitation?259:184+grip;
             PlaceDock(w,h,width,colony);
             // A route change can hide the composer before its usual close event.
-            if(colony && !expanded && !quickChat && typing)LeaveField();
-            bool openKey=room!=null && colony && !expanded && !quickChat && Event.current.type==EventType.KeyDown && !TextInputActive() &&
+            bool draft=room!=null && room==draftRoom392;
+            if((colony || draft) && !expanded && !quickChat && typing)LeaveField();
+            bool openKey=room!=null && (draft || colony && !expanded) && !quickChat && Event.current.type==EventType.KeyDown && !TextInputActive() &&
                 (Event.current.keyCode==KeyCode.Return || Event.current.keyCode==KeyCode.KeypadEnter) && !typing;
-            if(openKey){quickChat=focusDraft=true;EditMode(true);room.Follow=true;Event.current.Use();}
-            if(quickChat && (room==null || !colony || expanded ||
+            if(openKey){expanded=false;quickChat=focusDraft=true;EditMode(true);room.Follow=true;Event.current.Use();}
+            if(quickChat && (room==null || (!colony && !draft) || expanded ||
                 (Event.current.type==EventType.KeyDown && Event.current.keyCode==KeyCode.Escape && !composing))){
                 quickChat=false;LeaveField();
                 if(Event.current.type==EventType.KeyDown)Event.current.Use();
@@ -677,7 +720,7 @@ namespace GalaxyCoop.Native
                !(quickChat?transcript:pane).Contains(Event.current.mousePosition) && !launcher.Contains(Event.current.mousePosition)){
                 quickChat=false;LeaveField();
             }
-            if(colony)DockGrip396(launcher);
+            DockGrip396(launcher);
             var launch=launcher;launch.xMin+=grip;
             launch.width-=chatWidth+reconnectWidth+(pinWidth>0?pinWidth+2:0);
             var state=NativeMod.FourSave?(NativeMod.FourActive?(room!=null && room.Online?room.Ping:"等待队友"):"本地离线"):
@@ -686,7 +729,7 @@ namespace GalaxyCoop.Native
                 quickChat=false;expanded=!expanded;LeaveField();
             }
             if(NativeMod.SafetyReason!=null || IncomingRebuild372(false)>=0)state="待处理";
-            DockStatus(launch,room,readOnly,state);
+            DockStatus(launch,room,readOnly,draft?SetupDelay396(room):state);
             if(reconnectWidth>0 && Hit(new Rect(launch.xMax,launch.y,reconnectWidth,40),"一键重连",mint,ink))ReconnectButton();
             if(room!=null && Hit(new Rect(launch.xMax,launch.y,chatWidth,40),unread>0?"聊天 "+unread:"聊天",unread>0?mint:tile,unread>0?ink:light)){
                 if(quickChat){quickChat=false;LeaveField();}
@@ -701,7 +744,7 @@ namespace GalaxyCoop.Native
                 Transcript374(room,transcript);
                 return;
             }
-            if(!expanded && colony)RecentChat(room);
+            if(!expanded && (colony || draft))RecentChat(room);
             if(NativeMod.SaveInvitation && !expanded){
                 toast=new Rect(launcher.x,ChatTop(room)-40,launcher.width,36);
                 if(Hit(toast,NativeMod.UpgradeInvitation?"保留双人档   ·   同意升级多人":"房主请求共同保存   ·   同意并保存",mint,ink,14))NativeMod.QueuePoint();
@@ -713,6 +756,7 @@ namespace GalaxyCoop.Native
                 bool front=Game.Instance==null && room==null && !NativeMod.FourSave && !NativeMod.FourActive &&
                     !NativeMod.HasOpeningTcp && !NativeMod.PairConfigured && !HasLobby && !working && !recover;
                 WindowTitle(front?"联机游戏":NativeMod.IsLocalPair || NativeMod.FourActive || NativeMod.FourSave || steamFour?"多人联机":"联机游戏");
+                if(!colony && !NativeMod.SaveInvitation)DockGrip396(new Rect(10,2,24,40),true);
                 if(diagnosticOpen){DiagnosticPanel();return;}
                 if(RebuildPanel372())return;
                 if(SafetyPanel())return;
@@ -994,9 +1038,8 @@ namespace GalaxyCoop.Native
             if(composing)imeFrame=Time.frameCount;
             bool enter=e.type==EventType.KeyDown && (e.keyCode==KeyCode.Return || e.keyCode==KeyCode.KeypadEnter);
             bool send=typing && enter && !composing && Time.frameCount-imeFrame>1;
-            if(enter)e.Use();
             var box=new Rect(16,403,418,42);
-            string text=ReadDraft(box,room.Draft);
+            string text=ReadDraft(box,room.Draft,enter);
             if(text!=room.Draft){room.Draft=text;room.Error=null;}
             bool ok=room.Ready && PairProtocol.ValidMessage(room.Draft);
             bool click=Hit(new Rect(442,403,84,42),"发送",ok?mint:tile,ok?ink:muted);
@@ -1160,8 +1203,8 @@ namespace GalaxyCoop.Native
         }
         internal void CloseBuildPanel(){expanded=false;}
         private RoomChat draftRoom392;
-        private void DockGrip396(Rect r){
-            Block(new Rect(r.x,r.y,24,40),tile);
+        private void DockGrip396(Rect r,bool title=false){
+            if(!title)Block(new Rect(r.x,r.y,24,40),tile);
             for(int i=0;i<3;i++)Block(new Rect(r.x+6,r.y+14+i*5,12,2),muted);
         }
         private static string SetupDelay396(RoomChat room){
@@ -1178,21 +1221,19 @@ namespace GalaxyCoop.Native
         private Vector2? dock392;
         private Rect grip392,box392;
         private bool open392;
-        private void OpeningChat392(RoomChat room,bool setup){
+        private void OpeningChat392(RoomChat room){
             var ev=Event.current;
             float w=Screen.width/zoom,h=Screen.height/zoom;
-            float width=setup?Mathf.Clamp((w-h*1.06f)*.5f-16,196,232):232;
+            float width=Mathf.Clamp((w-h*1.06f)*.5f-16,196,232);
             var pos=new Rect(12,h-128,width,40);
-            if(!setup && !dock392.HasValue)pos.x=Mathf.Max(12,w-width-12);
             grip392=StartMap.FloatPanel(pos,ref dock392,724039,24);
             grip392.x=Mathf.Clamp(grip392.x,4,w-width-4);
-            grip392.y=Mathf.Clamp(grip392.y,92,h-(setup?98:44));
+            grip392.y=Mathf.Clamp(grip392.y,92,h-98);
             box392=new Rect(Mathf.Clamp(grip392.x,5,w-547),Mathf.Clamp(grip392.y-400,4,h-400),542,395);
             DockGrip396(grip392);
             var state396=new Rect(grip392.x+24,grip392.y,width-86,40);
             if(Hit(state396,"",tile,light)){
-                if(setup)StartMap.ToggleSetup396();
-                else expanded=!expanded;
+                StartMap.ToggleSetup396();
                 if(open392){open392=false;LeaveField();}
             }
             DockStatus(state396,room,false,SetupDelay396(room));
@@ -1232,7 +1273,8 @@ namespace GalaxyCoop.Native
                 uiFrame=-10;zoom=1;
                 if(draftChat!=null){
                     Init392();uiFrame=Time.frameCount;
-                    OpeningChat392(draftChat,true);
+                    if(quickChat){quickChat=false;LeaveField();}
+                    OpeningChat392(draftChat);
                 }else LeaveField();
                 if(Event.current.type==EventType.Repaint){
                     zoom=1;Shield();
@@ -1242,7 +1284,7 @@ namespace GalaxyCoop.Native
             }
             StartMap.HeaderBounds=default(Rect);
             NativeMod.DrawMovie();
-            var room=NativeMod.Chat;
+            var room=draftChat??NativeMod.Chat;
             if(room!=visibleRoom){
                 if(visibleRoom!=null && visibleRoom.Pending>0){
                     note="连接已结束，未确认的消息不会自动重发";noteUntil=Time.realtimeSinceStartup+6;
@@ -1262,11 +1304,12 @@ namespace GalaxyCoop.Native
                     if(Event.current.type==EventType.Repaint){Shield();SizeShield(shields[1],new Rect(0,0,Screen.width/zoom,Screen.height/zoom));}
                     return;
                 }
-                if(draftChat!=null && open392)OpeningChat392(draftChat,false);
-                else{
-                    PickPin(room);PaintPin(room);if(choosing!=null)return;Dash(room,Screen.width/zoom,Screen.height/zoom);
-                    if(draftChat!=null)OpeningChat392(draftChat,false);
-                }
+                // The invitation lobby and the colony share one launcher. Only the
+                // full-screen vanilla setup pages need a separate floating handle.
+                if(open392){open392=false;LeaveField();}
+                grip392=default(Rect);
+                PickPin(room);PaintPin(room);if(choosing!=null)return;
+                Dash(room,Screen.width/zoom,Screen.height/zoom);
                 if(NativeMod.GroupNotice!=null){
                     float cx=Screen.width/zoom/2-235;
                     Block(new Rect(cx,6,470,40),plum);

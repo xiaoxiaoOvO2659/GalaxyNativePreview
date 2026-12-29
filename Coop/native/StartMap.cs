@@ -288,15 +288,16 @@ namespace GalaxyCoop.Native
         internal static void ToggleSetup396(){setupExpanded=!(setupExpanded??true);}
         private static bool wasMap;
         private static Vector2? crewPos;
-        internal static Rect SetupHeader(bool map,string title,string status,OpeningRow[] rows=null){
+        internal static Rect SetupHeader(bool map,string title,string status,OpeningRow[] rows=null,bool backToRoom=false){
             bool show=rows!=null && rows.Length>=2 && rows.Length<=OpeningProtocol.SeatCapacity;
             float margin=(Screen.width-Screen.height*(map?1f:1.06f))*.5f;
             float width=Mathf.Clamp(margin-14,194,266);
             float list=show?26+46*Math.Min(4,rows.Length):0;
+            float backHeight=backToRoom && map?35:0;
             float controls=map?(NativeMod.FourHost?188:103):36;
-            if(map && NativeMod.FourHost && setupTab391==2)controls=Mathf.Clamp(Screen.height-list-114,188,350);
+            if(map && NativeMod.FourHost && setupTab391==2)controls=Mathf.Clamp(Screen.height-list-114-backHeight,188,350);
             if(show && !map && status!=null && status.StartsWith("独立选人    ",StringComparison.Ordinal))status=null;
-            float height=42+list+controls+(string.IsNullOrEmpty(status)?4:55);
+            float height=42+list+controls+backHeight+(string.IsNullOrEmpty(status)?4:55);
             if(!setupExpanded.HasValue || wasMap!=map){
                 setupExpanded=margin>=width+8 && Screen.height>=height+8;
                 wasMap=map;
@@ -320,7 +321,7 @@ namespace GalaxyCoop.Native
             var body=new Rect(area.x+8,area.y+38+list,width-16,controls);
             font.fontStyle=FontStyle.Normal;font.fontSize=12;font.wordWrap=true;
             font.normal.textColor=new Color(.86f,.88f,.93f);
-            if(!string.IsNullOrEmpty(status))GUI.Label(new Rect(body.x,body.yMax,body.width,54),LocaleGT.T(status??""),font);
+            if(!string.IsNullOrEmpty(status))GUI.Label(new Rect(body.x,body.yMax+backHeight,body.width,54),LocaleGT.T(status??""),font);
             return body;
         }
         internal static Rect SideButton(Rect area,bool second){
@@ -341,15 +342,41 @@ namespace GalaxyCoop.Native
                 }
             }
         }
+        // Leave the existing MainMenu and lobby running. Reloading the frontend
+        // would invoke MenuStart, which explicitly closes the previous room.
+        internal static void ReturnToLobby(){
+            var room=NativeMod.Opening;
+            if(!NativeMod.FourHost || room==null || !room.CanReturnToLobby || plan!=null ||
+               Game.Instance!=null || SteamLobby.Instance==null)return;
+            try{
+                var menu=UnityEngine.Object.FindFirstObjectByType<MainMenu>();
+                var flow=menu.GetComponent<NewGameFlow>();
+                if(screen!=null){
+                    var panel=AccessTools.Field(typeof(ColonyDestinationSelectScreen),"newGameSettingsPanel").GetValue(screen) as NewGameSettingsPanel;
+                    if(panel!=null)panel.Cancel();
+                }
+                AccessTools.DeclaredMethod(typeof(NewGameFlow),"ClearCurrentScreen").Invoke(flow,null);
+                screen=null;ResetPicker();refreshRoom=false;
+                NativeMod.ReopenInvitations();
+            }catch(Exception e){
+                error=LocaleGT.T("返回房间失败")+" · "+e.GetBaseException().Message;
+                Debug.LogWarning("[Galaxy Setup] "+error);
+            }
+        }
         internal static void HostHeader(bool map,string status){
             var room=NativeMod.Opening;
             var rows=room.Progress();
+            bool back=room.CanReturnToLobby && Game.Instance==null && plan==null;
             bool edit=map && screen!=null && screen.gameObject.activeInHierarchy && Layout!=null && plan==null;
             if(edit)status=error??(!Allowed(Layout)?"请先选择双方共有的原版星群":
                 room.AllGuestsReady()?"队友已确认，点击原版开始游戏即可确认并生成星图":"等待队友确认，房主可直接点击原版开始游戏");
-            var area=SetupHeader(map,map?"01   选择星球":"02   选择复制人",status,rows);
+            var area=SetupHeader(map,map?"01   选择星球":back?"联机大厅":"02   选择复制人",status,rows,back);
             if(area.width<=0)return;
-            if(!map && rows!=null && GUI.Button(SideButton(area,false),LocaleGT.T(ReadyRow(rows[0])?"取消确认":"确认名单")))
+            if(back && GUI.Button(new Rect(area.x,area.yMax-(map?0:31),area.width,31),LocaleGT.T("返回房间"))){
+                ReturnToLobby();
+                return;
+            }
+            if(!map && !back && rows!=null && GUI.Button(SideButton(area,false),LocaleGT.T(ReadyRow(rows[0])?"取消确认":"确认名单")))
                 room.ToggleHostCrew();
             if(!map && room.CanShowDepart && GUI.Button(SideButton(area,true),LocaleGT.T("出发")))room.DepartFromHeader();
             if(edit && Allowed(Layout)){

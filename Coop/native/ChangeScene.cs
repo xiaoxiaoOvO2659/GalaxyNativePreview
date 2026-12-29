@@ -123,6 +123,7 @@ namespace GalaxyCoop.Native {
                 }
                 destination=world;
                 if((layers&SceneBits)!=0){
+                    if((layers&Structures)!=0)PatchPods(id,rows,cells);
                     StageLayers(rows,layers,cells);
                     if(!staged.Any() && stageAt<=Time.realtimeSinceStartup){staged=null;patching=false;}
                     else if(stageAt<=Time.realtimeSinceStartup)TickScene();

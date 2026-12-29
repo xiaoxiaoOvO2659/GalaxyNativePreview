@@ -18,6 +18,37 @@ namespace GalaxyCoop.Native
             if(m.FourHomes!=null)return SeatOf(m,world)==m.FourSeat;
             return LocalScene(world);
         }
+
+        // Vanilla cycles through every Telepad, including subscribed worlds.
+        // The grouped notification already cycles through the real source pods.
+        [HarmonyPatch(typeof(NotificationScreen),"AddNotification")]
+        private static class PrinterNotice {
+            private static void Prefix(Notification __0){
+                if(__0==null || !(__0.customClickData is Telepad) || !SplitFlight())return;
+                var status=Db.Get().BuildingStatusItems.NewDuplicantsAvailable;
+                if(ReferenceEquals(__0.tooltipData,status) && __0.customClickCallback==status.notificationClickCallback)
+                    __0.customClickCallback=Focus;
+            }
+            private static bool Ready(Telepad pad){
+                if(!LocalPrinter(pad) || !pad.isActiveAndEnabled)return false;
+                var op=pad.GetComponent<Operational>();
+                return op!=null && op.IsOperational;
+            }
+            private static void Focus(object data){
+                if(!SplitFlight() || KMonoBehaviour.isLoadingScene || CameraController.Instance==null)return;
+                var pad=data as Telepad;
+                if(!Ready(pad))pad=Components.Telepads.Items.FirstOrDefault(Ready);
+                if(pad==null)return;
+                int world=pad.GetMyWorldId();
+                GameUtil.FocusCameraOnWorld(world,pad.transform.position,10f,()=>{
+                    if(SelectTool.Instance==null || !SplitFlight() || !Ready(pad) ||
+                       ClusterManager.Instance==null || ClusterManager.Instance.activeWorldId!=world)return;
+                    var target=pad.GetComponent<KSelectable>();
+                    if(target!=null)SelectTool.Instance.Select(target);
+                });
+            }
+        }
+
         [HarmonyPatch(typeof(Immigration),"IsHalted")]
         private static class PrinterClock {
             private static void Postfix(ref bool __result){

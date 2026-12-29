@@ -29,25 +29,49 @@ namespace GalaxyCoop.Native
         {
             return Required(SaveLoader.Instance.GameInfo.dlcIds);
         }
-        internal static void CheckHeader(string file,byte common)
+        internal static string MissingPacks(int missing)
+        {
+            return string.Join(" / ",Names.Where((name,i)=>(missing&(1<<i))!=0).Select(LocaleGT.T).ToArray());
+        }
+        internal static byte HeaderMask(string file)
         {
             SaveGame.Header header;
-            byte required=Required(SaveLoader.LoadHeader(file,out header).dlcIds);
-            if(header.buildVersion<=0 || OpeningProtocol.Shared(required,common)!=required)
+            var ids=SaveLoader.LoadHeader(file,out header).dlcIds;
+            if(header.buildVersion<=0)throw new InvalidDataException("开局检查点与双方共有 DLC 或版本不符，已停止读档");
+            return PackMask(ids);
+        }
+        internal static void CheckHeader(string file,byte common)
+        {
+            CheckMask(HeaderMask(file),common);
+        }
+        internal static void CheckMask(byte required,byte common)
+        {
+            RequireLocal(required);
+            if(OpeningProtocol.Shared(required,common)!=required)
                 throw new InvalidDataException("开局检查点与双方共有 DLC 或版本不符，已停止读档");
         }
         internal static byte Required(List<string> list)
+        {
+            return RequireLocal(PackMask(list));
+        }
+        private static byte RequireLocal(byte mask)
+        {
+            if((mask&~OpeningProtocol.Local)!=0)
+                throw new InvalidDataException("请启用存档所需的 DLC "+MissingPacks(mask&~OpeningProtocol.Local));
+            return OpeningProtocol.Shared(mask,OpeningProtocol.Local);
+        }
+        internal static byte PackMask(List<string> list)
         {
             int mask=0;
             if(list==null)throw new InvalidDataException("存档缺少 DLC 信息");
             foreach(var id in list){
                 if(string.IsNullOrEmpty(id) || DlcManager.CONTENT_ONLY_DLC_IDS.Contains(id))continue;
                 int i=Array.IndexOf(Packs,id);
-                if(i<0 || (OpeningProtocol.Local&(1<<i))==0)
+                if(i<0)
                     throw new InvalidDataException("请启用存档所需的 DLC "+id);
                 mask|=1<<i;
             }
-            return OpeningProtocol.Shared((byte)mask,OpeningProtocol.Local);
+            return (byte)mask;
         }
         private static byte Mask {
             get {

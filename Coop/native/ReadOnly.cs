@@ -21,7 +21,8 @@ namespace GalaxyCoop.Native
         private static float nextNoticeCheck;
         private static bool ForeignNotice(Notification n,SubscribedPlanet m){
             if(n==null || n is MessageNotification || m==null || !m.Crewless || Grid.WorldIdx==null || Grid.WidthInCells<=0)return false;
-            if(n.Type==NotificationType.Event || n.titleText==(string)STRINGS.MISC.NOTIFICATIONS.LARGE_IMPACTOR_GEYSER_ERUPTION.NAME ||
+            if(n.Type==NotificationType.Event || n.customNotificationID==LargeImpactorNotificationMonitor.NOTIFICATION_PREFAB_ID ||
+               n.titleText==(string)STRINGS.MISC.NOTIFICATIONS.LARGE_IMPACTOR_GEYSER_ERUPTION.NAME ||
                n.titleText==(string)STRINGS.BUILDING.STATUSITEMS.TEMPORAL_TEAR_OPENER_READY.NOTIFICATION)return false;
             var origin=n.Notifier!=null?n.Notifier.transform:n.clickFocus;
             // Tutorial positions its shared notifier at a printing pod, regardless of alert source.

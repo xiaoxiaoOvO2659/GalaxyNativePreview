@@ -8,6 +8,7 @@ using UnityEngine;
 using Impact=LargeImpactorEvent.StatesInstance;
 using RouteSM=ClusterMapLargeImpactor.Instance;
 using Rock=LargeImpactorStatus.Instance;
+using ImpactNotice=LargeImpactorNotificationMonitor.Instance;
 
 namespace GalaxyCoop.Native
 {
@@ -145,13 +146,98 @@ namespace GalaxyCoop.Native
                 __result.transform.SetPosition(p);
             }
         }
-        // If an owner is missing during reassignment, do not silently turn
-        // the host into the clock source. Mirrors only advance from owner samples.
+        // P1 still creates the unique event. Once identified, only its actual
+        // destination owner advances it, including when P1 is not connected.
+        private static bool OwnerFlight112(SubscribedPlanet mark,int world){
+            if(mark==null || mark.FourHomes==null || !mark.MapGuest || world<0 ||
+               mark.ImpactWorld!=world || string.IsNullOrEmpty(mark.ImpactId) ||
+               SeatOf(mark,world)!=mark.FourSeat)return false;
+            return !mark.LegacyImpactHost112;
+        }
         private static bool LocalImpactClock393(int world){
             var mark=SkyMarker();
             if(mark==null || !mark.Crewless)return true;
-            if(GuestChart() || world<0)return false;
+            if(world<0)return false;
+            if(mark.MapGuest)return mark.ImpactResult==0 && OwnerFlight112(mark,world);
             return mark.FourHomes==null?!PeerPlanet(mark,world):SeatOf(mark,world)==mark.FourSeat;
+        }
+        // The cluster object's transform may be in W0, even for an impact on W9.
+        // Match the gameplay event, not the transform, when the owner discovers space.
+        [HarmonyPatch(typeof(LargeImpactorNotificationMonitor),"OnDuplicantReachedSpace")]
+        private static class DiscoverTarget112 {
+            private static bool Prefix(ImpactNotice __0,object __1){
+                if(!SplitFlight())return true;
+                var smi=CurrentImpact();var actor=__1 as GameObject;
+                if(smi!=null && actor!=null && smi.impactorInstance==__0.gameObject &&
+                    actor.GetMyWorldId()==smi.eventInstance.worldId && LocalScene(smi.eventInstance.worldId))
+                    LargeImpactorNotificationMonitor.Discover(__0);
+                return false;
+            }
+        }
+        [HarmonyPatch(typeof(LargeImpactorNotificationMonitor),"OnPOIActivated")]
+        private static class DiscoverSite112 {
+            private static bool Prefix(ImpactNotice __0,object __1){
+                if(!SplitFlight())return true;
+                var smi=CurrentImpact();var site=__1 as GameObject;
+                return smi!=null && site!=null && smi.impactorInstance==__0.gameObject &&
+                    site.GetMyWorldId()==smi.eventInstance.worldId && LocalScene(smi.eventInstance.worldId);
+            }
+        }
+        // A different gameplay event may have consumed the one-shot vanilla
+        // listener before this impact started. Rebind its own camera effect once.
+        [HarmonyPatch(typeof(LargeImpactorNotificationMonitor),"SetLandingZoneVisualizationToActive")]
+        private static class BindZone112 {
+            private static void Postfix(ImpactNotice __0){
+                if(!SplitFlight())return;
+                try{
+                    var smi=CurrentImpact();
+                    if(smi==null || smi.impactorInstance!=__0.gameObject)return;
+                    var field=AccessTools.Field(typeof(LargeImpactorVisualizerEffect),"rangeVisualizer");
+                    var bind=AccessTools.Method(typeof(LargeImpactorVisualizerEffect),"SetLargeImpactObjectFromEventInstance");
+                    var reveal=AccessTools.Method(typeof(LargeImpactorVisualizerEffect),"OnAnySequenceRelatedToImpactorCompleted");
+                    if(field==null || bind==null)return;
+                    foreach(var view in UnityEngine.Object.FindObjectsByType<LargeImpactorVisualizerEffect>(FindObjectsSortMode.None)){
+                        var bound=(LargeImpactorVisualizer)field.GetValue(view);
+                        if(bound==null)
+                            bind.Invoke(view,new object[]{smi.eventInstance});
+                        // Mirrored notifications skip the local cinematic. Refresh
+                        // just this shader without firing a gameplay sequence event.
+                        else if(bound.gameObject==__0.gameObject && __0.HasRevealSequencePlayed && reveal!=null)
+                            reveal.Invoke(view,new object[]{null});
+                    }
+                }catch(Exception e){
+                    if(!PairRoom.ViewFault(e))throw;
+                    Debug.LogWarning("[Galaxy Impact] visualizer "+e.Message);
+                }
+            }
+        }
+        private static void ShareDiscovery112(GameObject obj){
+            var monitor=obj.GetSMI<ImpactNotice>();
+            if(monitor==null || !monitor.IsInsideState(monitor.sm.undiscovered))return;
+            // Skip the owner's cinematic on a mirror. Do not move the camera,
+            // pause that player, or reveal their map.
+            monitor.GoTo(monitor.sm.discovered.notification.delayEntry);
+            LargeImpactorNotificationMonitor.CompleteSequence(monitor);
+            LargeImpactorNotificationMonitor.Discover(monitor);
+        }
+        // The vanilla first-space event fires only once per save. A different
+        // world may have used it, or it may have fired before the flight arrived.
+        private static float nextSpace112;
+        private static void CheckSpace112(Rock rock,int world){
+            if(Time.realtimeSinceStartup<nextSpace112 || KMonoBehaviour.isLoadingScene ||
+               Game.Instance==null || !Game.Instance.savedInfo.discoveredSurface)return;
+            nextSpace112=Time.realtimeSinceStartup+1;
+            var notice=rock.GetSMI<ImpactNotice>();
+            if(notice==null || !notice.IsInsideState(notice.sm.undiscovered))return;
+            foreach(var person in Components.LiveMinionIdentities.GetWorldItems(world)){
+                if(person==null)continue;
+                int cell=Grid.PosToCell(person.gameObject);
+                if(Grid.IsValidCell(cell) && Grid.WorldIdx[cell]==world &&
+                    World.Instance.zoneRenderData.GetSubWorldZoneType(cell)==ProcGen.SubWorld.ZoneType.Space){
+                    LargeImpactorNotificationMonitor.Discover(notice);
+                    break;
+                }
+            }
         }
         [HarmonyPatch(typeof(LargeImpactorStatus),"CheckArrivalUpdate")]
         private static class ImpactArrival
@@ -160,13 +246,20 @@ namespace GalaxyCoop.Native
             {
                 if(!SplitFlight())return true;
                 var sm=__0.GetSMI<RouteSM>();
-                return sm!=null && LocalImpactClock393(sm.DestinationWorldID);
+                if(sm==null || !LocalImpactClock393(sm.DestinationWorldID))return false;
+                try{CheckSpace112(__0,sm.DestinationWorldID);}
+                catch(Exception e){if(!PairRoom.ViewFault(e))throw;nextSpace112=Time.realtimeSinceStartup+60;Debug.LogWarning("[Galaxy Impact] discovery "+e.Message);}
+                return true;
             }
         }
         [HarmonyPatch(typeof(Rock),"DealDamage")]
         private static class ImpactDamage
         {
-            private static bool Prefix(){return !GuestChart() || applyingImpact;}
+            private static bool Prefix(Rock __instance){
+                if(!GuestChart() || applyingImpact)return true;
+                var sm=__instance.GetSMI<RouteSM>();
+                return sm!=null && LocalImpactClock393(sm.DestinationWorldID);
+            }
         }
 
         // Both native terminal states first ask this question, before touching
@@ -182,6 +275,10 @@ namespace GalaxyCoop.Native
                 var obj=__0.impactorInstance;
                 int outcome=obj.GetSMI<Rock>().Health<=0?ImpactDestroyed:ImpactLanded;
                 var hex=obj.GetComponent<ClusterGridEntity>().Location;
+                if(mark.ImpactResult==0 && OwnerFlight112(mark,world)){
+                    mark.ImpactResult=outcome;mark.ImpactR=hex.r;mark.ImpactQ=hex.q;
+                    mark.ImpactReport112=true;
+                }
                 if(!GuestChart() && mark.ImpactResult==0){
                     if(string.IsNullOrEmpty(mark.ImpactId))IdentifyImpact(mark,Guid.NewGuid(),world);
                     mark.ImpactResult=outcome;mark.ImpactR=hex.r;mark.ImpactQ=hex.q;
@@ -215,7 +312,7 @@ namespace GalaxyCoop.Native
                 if(mark.ImpactResult==0 || mark.ImpactComplete)return;
                 mark.ImpactPlaying=false;
                 mark.ImpactComplete=true;
-                if(GuestChart())QueueSky(new Guid(mark.ImpactId),mark.ImpactWorld,"@impact/done");
+                if(GuestChart() && !mark.ImpactReport112)QueueSky(new Guid(mark.ImpactId),mark.ImpactWorld,"@impact/done");
                 Debug.Log("[Galaxy Impact] owner finished W"+mark.ImpactWorld+" outcome="+mark.ImpactResult);
             }
         }
@@ -229,6 +326,111 @@ namespace GalaxyCoop.Native
 
         private sealed partial class PairRoom
         {
+            private const int ImpactCapability112=1<<23,ImpactFlight112=0x31495447;
+            private bool skipImpact112,impactPeer112;
+            private float nextImpact112;
+            // Six optional eight-byte catalogue entries. Old protocol 74 readers
+            // can skip these. The simulation itself does not depend on a subscription.
+            private bool WriteOwnerFlight112(BinaryWriter w){
+                if(skipImpact112){skipImpact112=false;return false;}
+                if(!impactPeer112 || Time.realtimeSinceStartup<nextImpact112 || replica.ImpactWorld<0 ||
+                   SeatOf(replica,replica.ImpactWorld)!=replica.FourSeat ||
+                   (replica.MapGuest && !OwnerFlight112(replica,replica.ImpactWorld)))return false;
+                nextImpact112=Time.realtimeSinceStartup+.5f;
+                try{
+                    if(replica.ImpactResult!=0){
+                        if(!replica.MapGuest || !replica.ImpactComplete || peerSeat==0)return false;
+                        // Non-host peers may retire their own mirror only. P1 receives
+                        // the actual outcome from the persisted event stream below.
+                        nextImpact112+=9.5f;
+                        var terminal=new Guid(replica.ImpactId);
+                        w.Write((byte)5);w.Write(ImpactEnd112);w.Write(replica.ImpactWorld);
+                        w.Write(terminal.ToByteArray());w.Write(replica.ImpactResult);w.Write(replica.ImpactR);w.Write(replica.ImpactQ);w.Write(0);
+                        skipImpact112=true;return true;
+                    }
+                    var smi=CurrentImpact();
+                    if(smi==null || smi.eventInstance.worldId!=replica.ImpactWorld || smi.impactorInstance==null)return false;
+                    var obj=smi.impactorInstance;
+                    var notice=obj.GetSMI<ImpactNotice>();
+                    bool revealed=notice!=null && notice.HasRevealSequencePlayed;
+                    if(!replica.MapGuest && !revealed)return false;
+                    var route=obj.GetSMI<RouteSM>();var rock=obj.GetSMI<Rock>();
+                    if(route==null || route.DestinationWorldID!=replica.ImpactWorld || rock==null || rock.Health<=0)return false;
+                    var hex=route.ClusterGridPosition();
+                    float speed=route.GetSpeed(),eta=rock.TimeRemainingBeforeCollision;
+                    float energy=(float)moveEnergy.GetValue(obj.GetComponent<ClusterTraveler>());
+                    Guid id;
+                    if(!(eta>0 && eta<float.PositiveInfinity && speed>0 && speed<float.PositiveInfinity &&
+                        energy>=0 && energy<=600) || !Guid.TryParse(replica.ImpactId,out id) || id==Guid.Empty)return false;
+                    skipImpact112=true;
+                    w.Write((byte)6);w.Write(ImpactFlight112);w.Write(replica.ImpactWorld|(revealed?256:0));
+                    w.Write(id.ToByteArray());w.Write((int)hex.r);w.Write((int)hex.q);
+                    w.Write(speed);w.Write(energy);w.Write(rock.Health);w.Write(eta);
+                    return true;
+                }catch(Exception e){
+                    if(!ViewFault(e))throw;
+                    WarnFlight392("owner publish",e);return false;
+                }
+            }
+            private void ReadOwnerFlight112(int world,byte[] bytes){
+                bool revealed=(world&256)!=0;world&=~256;
+                if(!impactPeer112 || replica.ImpactResult!=0 || world!=replica.ImpactWorld ||
+                    SeatOf(replica,world)!=peerSeat || world<0)return;
+                using(var r=new BinaryReader(new MemoryStream(bytes,false))){
+                    var id=new Guid(r.ReadBytes(16));
+                    if(id==Guid.Empty || id.ToString()!=replica.ImpactId)return;
+                    var smi=CurrentImpact();
+                    if(smi==null || smi.eventInstance.worldId!=world || smi.impactorInstance==null)return;
+                    var hex=ReadHex(r);float speed=r.ReadSingle(),energy=r.ReadSingle();
+                    int hp=r.ReadInt32();float eta=r.ReadSingle();
+                    if(!(eta>0 && eta<float.PositiveInfinity && speed>0 && speed<float.PositiveInfinity &&
+                        energy>=0 && energy<=600 && hp>0 && hp<=LargeImpactorConfig.HEALTH))return;
+                    var obj=smi.impactorInstance;
+                    var route=obj.GetSMI<RouteSM>();var rock=obj.GetSMI<Rock>();
+                    if(route==null || route.DestinationWorldID!=world || rock==null || rock.Health<=0)return;
+                    if(revealed)ShareDiscovery112(obj);
+                    if(peerSeat==0)return;
+                    // No backtracking from delayed mail. The owner's arrival order
+                    // is delivered separately through the durable sky ledger.
+                    if(rock.TimeRemainingBeforeCollision>0 && eta>rock.TimeRemainingBeforeCollision+.1f)return;
+                    ApplyImpactFlight112(obj,route,rock,hex,speed,energy,hp,eta);
+                }
+            }
+            private const int ImpactEnd112=0x31455447;
+            private void ReadImpactEnd112(int world,Guid id,int outcome,int x,int y){
+                if(!impactPeer112 || peerSeat==0 || replica.FourSeat==0 || replica.ImpactResult!=0 ||
+                   replica.ImpactId!=id.ToString() || replica.ImpactWorld!=world || world<0 ||
+                   SeatOf(replica,world)!=peerSeat || (outcome!=ImpactLanded && outcome!=ImpactDestroyed) ||
+                   !ClusterGrid.Instance.IsValidCell(new AxialI(x,y)))return;
+                var current=CurrentImpact();
+                if(current!=null && current.eventInstance.worldId!=world)return;
+                replica.ImpactResult=outcome;replica.ImpactR=x;replica.ImpactQ=y;replica.ImpactComplete=true;
+                if(current!=null)current.GoTo(current.sm.finished);
+            }
+            private static bool ContainsReport112(byte[] queue,Guid id,int world,string order){
+                if(queue==null || queue.Length==0)return false;
+                using(var r=new BinaryReader(new MemoryStream(queue,false))){
+                    while(r.BaseStream.Position<queue.Length){
+                        var key=new Guid(r.ReadBytes(16));int target=r.ReadInt32();string value=r.ReadString();
+                        if(key==id && target==world && value==order)return true;
+                    }
+                }
+                return false;
+            }
+            private void QueueImpactReport112(){
+                if(!fourLane || peerSeat!=0 || !impactPeer112 || !replica.ImpactReport112 ||
+                   !replica.ImpactComplete || !OwnerFlight112(replica,replica.ImpactWorld))return;
+                Guid id;
+                if(!Guid.TryParse(replica.ImpactId,out id) || id==Guid.Empty)return;
+                string report="@impact/owner/"+replica.ImpactResult+"/"+replica.ImpactR+"/"+replica.ImpactQ;
+                // Keep the pending bit across failed writes, reconnects and public
+                // ledger resets. Only the durable receipt or P1's echo clears it.
+                if(ContainsReport112(sky.Cargo,id,replica.ImpactWorld,report)){
+                    if(skyAck)replica.ImpactReport112=false;
+                    return;
+                }
+                if(!ContainsReport112(Backlog,id,replica.ImpactWorld,report))Order(id,replica.ImpactWorld,report);
+            }
             private static readonly System.Reflection.FieldInfo impactSpeed=AccessTools.Field(typeof(RouteSM),"Speed");
             private static void SpawnDebris(int index,AxialI hex)
             {
@@ -285,11 +487,22 @@ namespace GalaxyCoop.Native
                     !(speed>0 && speed<float.PositiveInfinity && energy>=0 && energy<=600 && hp>0 &&
                       hp<=LargeImpactorConfig.HEALTH && eta>=0 && eta<float.PositiveInfinity) || replica.ImpactResult!=0)
                     throw new InvalidDataException("房主大型撞击体数据无效");
+                bool known=fourLane && replica.ImpactId==id.ToString() && CurrentImpact()!=null;
                 IdentifyImpact(replica,id,world);
                 var obj=EnsureImpact();
                 var route=obj.GetSMI<RouteSM>();var rock=obj.GetSMI<Rock>();
                 if(route==null || route.DestinationWorldID<0 || rock==null)return;
                 if(route.DestinationWorldID!=world)throw new InvalidDataException("大型撞击体飞向错误的星球");
+                // P1 still reports damage by other players. Its cached coordinates
+                // cannot override the simulation owner after a reconnect.
+                if(known && (OwnerFlight112(replica,world) || (impactPeer112 && rock.TimeRemainingBeforeCollision>0 &&
+                    eta>rock.TimeRemainingBeforeCollision+.1f))){
+                    ApplyImpactHealth112(rock,hp);
+                    return;
+                }
+                ApplyImpactFlight112(obj,route,rock,hex,speed,energy,hp,eta);
+            }
+            private static void ApplyImpactFlight112(GameObject obj,RouteSM route,Rock rock,AxialI hex,float speed,float energy,int hp,float eta){
                 var t=obj.GetComponent<ClusterTraveler>();
                 var grid=obj.GetComponent<ClusterGridEntity>();
                 if(grid.Location!=hex){
@@ -298,7 +511,10 @@ namespace GalaxyCoop.Native
                 }
                 impactSpeed.SetValue(route,speed);moveEnergy.SetValue(t,energy);
                 route.ArrivalTime=GameUtil.GetCurrentTimeInCycles()*600f+eta;
-                if(hp!=rock.Health){
+                ApplyImpactHealth112(rock,hp);
+            }
+            private static void ApplyImpactHealth112(Rock rock,int hp){
+                if(hp<rock.Health){
                     rock.sm.Health.Set(hp,rock);
                     if(rock.OnDamaged!=null)rock.OnDamaged(hp);
                 }
@@ -325,8 +541,28 @@ namespace GalaxyCoop.Native
                             throw new InvalidDataException("目标星球没有有效的大型撞击体季节");
                         IdentifyImpact(replica,id,world);EnsureImpact();return;
                     }
-                    if(item!="@impact/done" || replica.ImpactId!=id.ToString() || replica.ImpactWorld!=world ||
-                       replica.ImpactResult==0 || replica.ImpactComplete)
+                    if(fourLane && item.StartsWith("@impact/owner/",StringComparison.Ordinal)){
+                        int result,x,y;
+                        var values=item.Split('/');
+                        if(values.Length!=5 || !int.TryParse(values[2],out result) ||
+                           (result!=ImpactLanded && result!=ImpactDestroyed) ||
+                           !int.TryParse(values[3],out x) || !int.TryParse(values[4],out y) ||
+                           !ClusterGrid.Instance.IsValidCell(new AxialI(x,y)) ||
+                           replica.ImpactId!=id.ToString() || replica.ImpactWorld!=world)
+                            throw new InvalidDataException("撞击体事件来源错误");
+                        if(replica.ImpactComplete)return;
+                        if(replica.ImpactResult!=0 && replica.ImpactResult!=result)
+                            Debug.LogWarning("[Galaxy Impact] owner completed W"+world+" before host confirmation");
+                        if(replica.ImpactResult!=result){
+                            replica.ImpactResult=result;replica.ImpactR=x;replica.ImpactQ=y;
+                            var current=CurrentImpact();
+                            if(current!=null && current.eventInstance.worldId==world)current.GoTo(current.sm.finished);
+                            QueueSky(id,world,"@impact/"+result+"/"+x+"/"+y);
+                            Debug.Log("[Galaxy Impact] owner outcome accepted W"+world+" result="+result);
+                        }
+                    }else if(item=="@impact/done" && replica.ImpactId==id.ToString() && replica.ImpactWorld==world && replica.ImpactComplete)return;
+                    else if(item!="@impact/done" || replica.ImpactId!=id.ToString() || replica.ImpactWorld!=world ||
+                       replica.ImpactResult==0)
                         throw new InvalidDataException("未知撞击体完成回执");
                     if(replica.ImpactResult==ImpactDestroyed){
                         var hex=new AxialI(replica.ImpactR,replica.ImpactQ);
@@ -338,6 +574,13 @@ namespace GalaxyCoop.Native
                 }else{
                     var fields=item.Split('/');
                     int outcome,a,b;
+                    // The owner's own report is echoed by P1 to every seat.
+                    if(replica.ImpactResult!=0 && replica.ImpactId==id.ToString() && replica.ImpactWorld==world){
+                        if(fields.Length!=4 || fields[1]!=replica.ImpactResult.ToString())
+                            Debug.LogWarning("[Galaxy Impact] ignored conflicting echo W"+world);
+                        else if(replica.ImpactComplete)replica.ImpactReport112=false;
+                        return;
+                    }
                     if(fields.Length!=4 || !int.TryParse(fields[1],out outcome) ||
                        (outcome!=ImpactDestroyed && outcome!=ImpactLanded) || !int.TryParse(fields[2],out a) ||
                        !int.TryParse(fields[3],out b) || !ClusterGrid.Instance.IsValidCell(new AxialI(a,b)) ||
@@ -355,7 +598,7 @@ namespace GalaxyCoop.Native
 
             private void TickImpact()
             {
-                if(binding.Host || replica==null || replica.ImpactResult==0 || replica.ImpactComplete ||
+                if(binding.Host || replica==null || replica.ImpactResult==0 || replica.ImpactComplete || replica.ImpactReport112 ||
                    !LocalPlanet(replica.ImpactWorld) || skyWrite!=null || committing!=null ||
                    writing!=null || staged!=null || broken || fault!=null || SpeedControlScreen.Instance.IsPaused)return;
                 // The terminal order is already in the owner's durable save. Do not

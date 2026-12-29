@@ -43,7 +43,11 @@ namespace GalaxyCoop.Native {
             if(!sha.ComputeHash(visitSave).SequenceEqual(visitHash)){
                 File.Delete(tmp);throw new InvalidDataException("Invitation checksum failed");
             }
-        MapContent.CheckHeader(tmp,MapContent.Available());
+        // Older hosts have no pack hint. Keep the verified partial instead of
+        // downloading its final chunk every few seconds on an incompatible client.
+        visitPacks113=MapContent.HeaderMask(tmp);
+        if(MissingVisitPacks113())return null;
+        MapContent.CheckMask(visitPacks113,MapContent.Available());
         string path=Path.Combine(Path.GetDirectoryName(FourPath(expectedRoom,visitSeat)),FourName(expectedRoom,visitSeat)+"-observer-"+BitConverter.ToString(visitHash,0,12).Replace("-","")+".sav");
         Directory.CreateDirectory(Path.GetDirectoryName(path));
         if(File.Exists(path)){

@@ -151,8 +151,8 @@ namespace GalaxyCoop.Native
                 }
                 cm.SetActiveWorld(w.id);
                 int cell=Grid.PosToCell(pad.gameObject);
-                for(int i=0;i<m.Candidates387.Length;i++){
-                    var stats=m.Candidates387[i];
+                for(int i=0;i<m.SelectedCrew113.Length;i++){
+                    var stats=m.SelectedCrew113[i];
                     var dupe=GameUtil.KInstantiate(Assets.GetPrefab(BaseMinionConfig.GetMinionIDForModel(stats.personality.model)),Grid.CellToPosCBC(cell+i-1,Grid.SceneLayer.Move),Grid.SceneLayer.Move);
                     Immigration.Instance.ApplyDefaultPersonalPriorities(dupe);
                     dupe.SetActive(true);stats.Apply(dupe);pad.AddNewBaseMinion(dupe,false);
@@ -160,8 +160,8 @@ namespace GalaxyCoop.Native
                 }
                 pad.ScheduleNewBaseEvents();w.SetDupeVisited();
                 CameraController.Instance.SnapTo(pad.transform.position,9);
-                m.InitialPopulation=m.Candidates387.Length;
-                m.ReserveChoosing=false;m.Candidates387=null;return true;
+                m.InitialPopulation=m.SelectedCrew113.Length;
+                m.ReserveChoosing=false;m.SelectedCrew113=null;return true;
             }
             private static void PlaceBionicSupplies(int cell)
             {

@@ -15,6 +15,10 @@ namespace GalaxyCoop.Native
         internal static int Seats {get{return four==null?RoomSize:four.Mark.FourHomes.Length;}}
         private const int FourPort=39771;
         private static RoomServer[] fourServers;
+        // A sparse TCP roster retains its physical ports when compacted.
+        // Keep the other invitations so the host can go back without replacing the room.
+        private static string[] spareInvitations;
+        private static bool[] spareListening;
         internal static string[] FourCodes;
         internal static bool FourHost {get;private set;}
         internal static bool FourGuest {get;private set;}
@@ -46,6 +50,14 @@ namespace GalaxyCoop.Native
         private static byte[] visitHash,visitSave;
         private static float visitNext;
         internal static string VisitStatus,VisitFile;
+        // A resume hint may include the *save's* packs. Other installed DLC do not matter.
+        private static byte visitPacks113;
+        internal static bool VisitMissing113 {get{return (visitPacks113&~OpeningProtocol.Local)!=0;}}
+        private static bool MissingVisitPacks113(){
+            if(!VisitMissing113)return false;
+            VisitStatus=LocaleGT.T("此存档需要本机未启用的 DLC")+" · "+MapContent.MissingPacks(visitPacks113&~OpeningProtocol.Local);
+            visitNext=Time.realtimeSinceStartup+2;return true;
+        }
         private static void StartVisit(Guid room,int size,bool ownership=false){
             ResetVisit();expectedRoom=room;expectedSize=size;CanObserve=true;
             Observing=true;visitId=Guid.NewGuid();visitIndex=-1;
@@ -54,11 +66,13 @@ namespace GalaxyCoop.Native
         }
         private static void ResetVisit(){
             CanObserve=Observing=false;visitTask=null;visitId=Guid.Empty;visitIndex=-1;
-            visitSeat=0;visitSave=visitHash=null;visitNext=0;VisitStatus=VisitFile=null;
+            visitSeat=0;visitSave=visitHash=null;visitNext=0;VisitStatus=VisitFile=null;visitPacks113=0;
         }
         internal static void Observe(){
             if(!CanObserve || Observing || expectedRoom==Guid.Empty || !MenuRoom)return;
-            visitId=Visitor390(expectedRoom);Observing=true;visitIndex=-1;
+            Observing=true;visitIndex=-1;
+            if(MissingVisitPacks113())return;
+            visitId=Visitor390(expectedRoom);
             VisitStatus="等待房主分配星球或空席位";
         }
         internal static int VisitorIndex {
@@ -134,6 +148,11 @@ namespace GalaxyCoop.Native
             bool running=four!=null;
             if(!running && (!MenuRoom || Game.Instance!=null))return;
             try{
+                if(MissingVisitPacks113())return;
+                if(visitId==Guid.Empty){
+                    visitId=Visitor390(expectedRoom);
+                    VisitStatus="等待房主分配星球或空席位";
+                }
                 if(visitTask!=null){
                     if(!visitTask.IsCompleted)return;
                     var task=visitTask;visitTask=null;
@@ -152,6 +171,7 @@ namespace GalaxyCoop.Native
                         VisitStatus=LocaleGT.T(visitSeat==expectedSize?"正在接收新席位档":"正在接收观众档")+" "+Math.Min(100,100L*visitIndex*WorldProtocol.ChunkSize/visitSave.Length)+"%";
                         if(visitIndex*WorldProtocol.ChunkSize>=visitSave.Length){
                             string path=FinishChunks390();
+                            if(path==null){visitSave=null;visitIndex=-1;return;}
                             if(running){
                                 VisitFile=path;visitSave=null;
                                 VisitStatus="已收到观众档，请保存本地进度后载入";
@@ -180,6 +200,8 @@ namespace GalaxyCoop.Native
         private static void ClearRoomHint(){ResetVisit();ResumeHint=null;expectedRoom=Guid.Empty;expectedSize=0;}
         private static void WaitForSave(SteamLobby ui,OpeningSnapshot notice){
             ResetVisit();CanObserve=notice.Seed=="observer1";expectedRoom=notice.Draft;expectedSize=notice.Revision;
+            var packs=notice.Rows.FirstOrDefault(row=>row.Key=="@save-packs");
+            if(packs!=null && packs.Slot>0 && packs.Slot<=31)visitPacks113=(byte)packs.Slot;
             openingGuest.Release(false);openingGuest=null;
             var known=Enumerable.Range(1,expectedSize-1).Where(i=>File.Exists(Path.Combine(FreightRoot,"Reconnect",
                 "four-"+FourColony(expectedRoom,i).ToString("N")+".txt"))).ToArray();
@@ -275,16 +297,42 @@ namespace GalaxyCoop.Native
             if(joined==null || joined.Length==0)throw new InvalidOperationException("请等待至少一位好友加入");
             var keys=joined.Select(i=>playerKeys[i]).ToArray();
             var names=joined.Select(i=>lobbyNames[i+1]).ToArray();
+            var delays=joined.Select(i=>LobbyPing[i]).ToArray();
             var kept=fourServers==null?null:joined.Select(i=>fourServers[i]).ToArray();
             var codes=FourCodes==null?null:joined.Select((i,k)=>AssignedCode(k+1,FourCodes[i])).ToArray();
             var old=fourServers;
             Opening=Opening.LockGuests(joined);
+            if(old!=null){
+                var unused=Enumerable.Range(0,old.Length).Except(joined).ToArray();
+                spareInvitations=unused.Select(i=>FourCodes[i]).ToArray();
+                spareListening=unused.Select(i=>old[i]!=null).ToArray();
+            }
             RoomSize=joined.Length+1;
+            Array.Clear(LobbyPing,0,LobbyPing.Length);delays.CopyTo(LobbyPing,0);
             Array.Clear(playerKeys,0,playerKeys.Length);keys.CopyTo(playerKeys,0);
             Array.Clear(lobbyNames,1,lobbyNames.Length-1);names.CopyTo(lobbyNames,1);
             fourServers=kept;FourCodes=codes;
             if(old!=null)foreach(var unused in old.Except(kept))if(unused!=null)unused.Dispose();
             Debug.Log("[Galaxy Four] locked "+RoomSize+" players, DLC "+Opening.Common);
+        }
+        internal static void ReopenInvitations(){
+            if(!MenuRoom || !FourHost || Opening==null || !Opening.CanReturnToLobby)return;
+            Opening.ReopenSeats();
+            RoomSize=OpeningProtocol.SeatCapacity;
+            if(fourServers!=null && spareInvitations!=null){
+                int first=fourServers.Length;
+                Array.Resize(ref fourServers,RoomSize-1);
+                Array.Resize(ref FourCodes,RoomSize-1);
+                for(int i=first;i<fourServers.Length;i++){
+                    FourCodes[i]=AssignedCode(i+1,spareInvitations[i-first]);
+                    if(!spareListening[i-first])continue;
+                    try{ListenSeat(i);}
+                    catch(Exception e){PairRoom.ViewWarning("TCP P"+(i+2),e);}
+                }
+            }
+            spareInvitations=null;spareListening=null;openingStatusAt=0;
+            SteamLobby.Instance.ShowRoomMode(false);
+            Debug.Log("[Galaxy Four] returned to invitation lobby, joined="+JoinedCount);
         }
         internal static void ResumeTcpAddress(string address){
             var code=four==null?null:four.PreviousTcpCode();
@@ -323,7 +371,7 @@ namespace GalaxyCoop.Native
             Array.Clear(visitors,0,visitors.Length);
             ClearRoomHint();
             if(fourServers!=null)foreach(var listener in fourServers)if(listener!=null)listener.Dispose();
-            fourServers=null;FourCodes=null;joiningCode=joiningAddress=null;
+            fourServers=null;FourCodes=spareInvitations=null;spareListening=null;joiningCode=joiningAddress=null;
             if(four!=null){four.coldTcp=false;four.Disconnect();}
             InitialCounts=null;initialWorld=null;initialId=Guid.Empty;initialSeat=0;initialPath=null;seatFiles=null;fourExchange=null;loadingFour=false;
             if(FourHost)ResetOpening();
@@ -344,7 +392,10 @@ namespace GalaxyCoop.Native
                 if(four!=null && request.Length>=4 && BitConverter.ToInt32(request,0)==ObserverMagic)return AnswerVisitor(i,request);
                 if(four!=null && OpeningProtocol.Matches(request)){
                     OpeningProtocol.ReadRequest(request);
-                    return OpeningProtocol.ContinueRoom(Guid.Parse(four.Mark.FourId),Seats);
+                    byte required=0;
+                    try{required=MapContent.PackMask(SaveLoader.Instance.GameInfo.dlcIds);}
+                    catch(InvalidDataException){ /* An older/unknown header still gets checked before load. */ }
+                    return OpeningProtocol.ContinueRoom(Guid.Parse(four.Mark.FourId),Seats,required);
                 }
                 if(i>=Seats-1 && fourServers!=null)throw new InvalidDataException("无效多人席位");
                 if(four!=null && four.IsReturnProbe(request))return request;
@@ -521,8 +572,9 @@ namespace GalaxyCoop.Native
             if(NativeMod.ResumeHint!=null){
                 if(NativeMod.Observing){
                     Band(60,"加入已有殖民地","已保留房间连接");
-                    Text(new Rect(24,150,492,95),NativeMod.VisitStatus,mint,18,TextAnchor.MiddleCenter,true);
-                    Text(new Rect(28,260,480,92),"请留在房间。收到预留星球存档后自动载入，选好复制人即可开始经营。",light,16);
+                    bool missing=NativeMod.VisitMissing113;
+                    Text(new Rect(24,150,492,95),NativeMod.VisitStatus,missing?amber:mint,18,TextAnchor.MiddleCenter,true);
+                    Text(new Rect(28,260,480,92),missing?"已暂停接收。请启用所列 DLC 并重新加入，其他玩家可继续游戏。":"请留在房间。收到预留星球存档后自动载入，选好复制人即可开始经营。",light,16);
                     if(Hit(new Rect(342,387,180,45),"离开房间",tile,light))CloseFour();
                     return;
                 }
@@ -581,6 +633,12 @@ namespace GalaxyCoop.Native
                             if(NativeMod.Opening.HasSeat(i))Text(new Rect(380,y,126,46),NativeMod.LobbyPing[i]>0?NativeMod.LobbyPing[i]+" ms":"测量中",mint,15,TextAnchor.MiddleRight);
                         }
                         GUI.EndScrollView();}
+                    }else if(NativeMod.MapPreviewGuest!=null){
+                        var preview=NativeMod.MapPreviewGuest;
+                        Text(new Rect(25,146,490,67),preview.PreviewConfirmed?"星球已确认，房主开始后将自动继续。":"尚未确认星球，继续选星后才能开局。",light,16);
+                        if(Hit(new Rect(18,224,506,43),"继续选星",plum,light)){
+                            preview.SetLobbyPreview(false);expanded=false;LeaveField();return;
+                        }
                     }
                     if(waiting && KeyButton(new Rect(208,394,316,43),joined>1?"开始游戏   ·   "+joined+" 人":"开始游戏",joined>1 && !startPending,true))RequestLobbyStart();
                     if(!working && Hit(new Rect(18,394,waiting?181:506,43),host?"关闭房间":"离开房间",tile,light))CloseFour();

@@ -349,6 +349,7 @@ namespace GalaxyCoop.Native
                 return Structures;
             }
             private static int LayerOf(SceneEntry entry){
+                if(entry.Kind=="pod")return Structures;
                 if(entry.Kind=="relic")return Goods;
                 if(entry.Kind=="facility")return Networks;
                 if(entry.Kind=="item")return Goods;
@@ -414,6 +415,13 @@ namespace GalaxyCoop.Native
                     else
                     if (building != null)
                     {
+                        // Full snapshots use the site index. Cell events only scan
+                        // changed anchors and must never index a pod for removal.
+                        if(cells!=null && !indexOnly && !transferring && !world.IsModuleInterior &&
+                            (layers&Structures)!=0 && obj.GetComponent<Telepad>()!=null){
+                            CaptureSiteView(world,result,layers,obj,true);
+                            continue;
+                        }
                         if (!Buildable(building.Def) && !(world.IsModuleInterior && CabinBuildable(building.Def))) continue;
                         if(!indexOnly && ShadowDoor(obj,building,cell))continue;
                         var decon = obj.GetComponent<Deconstructable>();

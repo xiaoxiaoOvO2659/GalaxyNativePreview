@@ -22,11 +22,13 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int[] ReserveHistory110;
         [KSerialization.Serialize] public Dictionary<int,int> Yield110;
         [KSerialization.Serialize] public int RosterBase389;
+        // Zero-based vanilla day at enrollment. Local to this seat, never a shared clock.
+        [KSerialization.Serialize] public int CycleBase113;
         [KSerialization.Serialize] public bool ReserveChoosing;
         [KSerialization.Serialize] public string Enrollment390;
         [KSerialization.Serialize] public int[] ReservePairs;
-        internal MinionStartingStats[] Candidates387;
-        internal bool Confirm387;
+        // Only a confirmed vanilla roster survives while the host acknowledges this seat.
+        internal MinionStartingStats[] SelectedCrew113;
         // Fixed world IDs, never seat numbers. Null means pre-pairing/converted map.
         [KSerialization.Serialize] public int[] FourWarpPairs;
         [KSerialization.Serialize] public Dictionary<int,int> FourOwners=new Dictionary<int,int>();
@@ -79,6 +81,9 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int ImpactWorld=-1;
         [KSerialization.Serialize] public int ImpactResult;
         [KSerialization.Serialize] public bool ImpactComplete;
+        // Retained across offline saves until the owner's result enters the durable sky queue.
+        [KSerialization.Serialize] public bool ImpactReport112;
+        [KSerialization.Serialize] public bool LegacyImpactHost112;
         [KSerialization.Serialize] public int ImpactR,ImpactQ;
         [KSerialization.Serialize] public string TearRequest;
         [KSerialization.Serialize] public string TearOpened;

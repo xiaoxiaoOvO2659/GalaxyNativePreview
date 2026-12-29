@@ -305,6 +305,7 @@ namespace GalaxyCoop.Native
             private int sentCycle;
             private void WriteCatalogue(BinaryWriter w){
                 w.Write(true);
+                if(fourLane && WriteOwnerFlight112(w))return;
                 if(fourLane && WriteShape379(w))return;
                 if(fourLane && Time.realtimeSinceStartup>=nextWarpSiteRecord){
                     w.Write((byte)1);w.Write(WarpSiteRecord);w.Write(1);
@@ -326,6 +327,25 @@ namespace GalaxyCoop.Native
                 int n=r.ReadByte()-1;
                 if(n<0)return;
                 int kind=r.ReadInt32(),number=r.ReadInt32();
+                if(kind==ImpactEnd112 && fourLane && n==4){
+                    var id=new Guid(r.ReadBytes(16));
+                    int result=r.ReadInt32(),x=r.ReadInt32(),y=r.ReadInt32();r.ReadInt32();
+                    try{ReadImpactEnd112(number,id,result,x,y);}
+                    catch(Exception e){if(!ViewFault(e))throw;WarnFlight392("owner outcome",e);}
+                    return;
+                }
+                if(kind==ImpactFlight112 && fourLane && n==5){
+                    // Read the whole optional record before touching the game. A bad
+                    // trajectory cannot consume any bytes from the following cargo.
+                    var data=r.ReadBytes(40);
+                    if(data.Length!=40)throw new EndOfStreamException();
+                    try{ReadOwnerFlight112(number,data);}
+                    catch(Exception e){
+                        if(!ViewFault(e))throw;
+                        WarnFlight392("owner apply",e);
+                    }
+                    return;
+                }
                 if(kind==Profile379 && fourLane && n>=3 && n<=34){ReadShape379(r,n,number);return;}
                 if(kind==PlantRecord && n==0 && number==1 && fourLane)SplitPlants=true;
                 if(kind==WarpSiteRecord && n==0 && number==1 && fourLane)peerWarpSites=true;

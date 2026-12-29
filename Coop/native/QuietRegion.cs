@@ -52,7 +52,9 @@ namespace GalaxyCoop.Native
                 found++;
                 var region=current;
                 while(region!=null && (region.Id!=world.id || region.Marker!=marker))region=region.Next;
-                if(region==null)break;
+                // A new world can be encountered before an old one. A partial
+                // walk must never count as the same set just because its size fits.
+                if(region==null){found=-1;break;}
             }
             if(found==count && (current==null || current.Marker==marker) && (regionStamp==marker.Flipped))return;
             foreach(var world in ClusterManager.Instance.WorldContainers){

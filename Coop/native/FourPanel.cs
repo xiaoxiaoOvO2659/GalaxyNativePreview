@@ -15,7 +15,8 @@ namespace GalaxyCoop.Native
             if(c==null)return;
             bool failed=c.Error!=null, slow=c.TimedOut;
             string seat=c.Source.FourSeat==0?"房主":"好友";
-            string label=failed?"本地多人档核对失败":slow?"本地多人档核对超时":"正在核对本地多人档";
+            bool joining=c.Source.ReserveChoosing && c.Source.SelectedCrew113!=null;
+            string label=failed?"本地多人档核对失败":slow?"本地多人档核对超时":joining?"正在加入殖民地":"正在核对本地多人档";
             string detail=NativeMod.ClosingRoom?"上次房间仍在关闭，请返回主菜单重新读档":c.Error??c.Reason;
             Band(56,"本地存档",seat+"   ·   席位 "+(c.Source.FourSeat+1));
             Text(new Rect(20,107,502,42),label,failed||slow?amber:light,20,TextAnchor.MiddleCenter,true);
@@ -27,7 +28,7 @@ namespace GalaxyCoop.Native
             Block(new Rect(16,163,510,106),well);
             Text(new Rect(32,171,478,23),failed?"未通过的检查":"当前步骤",muted,14);
             Text(new Rect(32,196,478,64),detail,light,16,TextAnchor.MiddleLeft,true);
-            Text(new Rect(20,282,502,32),failed?"跨星操作已暂停":("已等待 "+c.Seconds+" 秒   ·   "+(slow?"仍在自动核对":"无需等待好友上线")),failed||slow?amber:muted,14,TextAnchor.MiddleCenter);
+            Text(new Rect(20,282,502,32),failed?"跨星操作已暂停":("已等待 "+c.Seconds+" 秒   ·   "+(slow||joining?"仍在自动核对":"无需等待好友上线")),failed||slow?amber:muted,14,TextAnchor.MiddleCenter);
             string action=failed?"请确认读入了自己席位的存档。问题仍在时，请返回主菜单，读取本人最新的安全档。":
                 slow?"可以重新核对，或先收起面板。若仍停在这一步，请返回主菜单，重新读取本人存档。":
                 "就绪后会自动打开联机面板。重新核对不会回档，也不会重新分配星球。";

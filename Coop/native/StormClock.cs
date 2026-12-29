@@ -93,10 +93,12 @@ namespace GalaxyCoop.Native
                 var impact=ImpactObject();
                 if(impact!=null && replica.ImpactResult==0 && PeerDestination(replica.ImpactWorld)){
                     var route=impact.GetSMI<ClusterMapLargeImpactor.Instance>();
-                    if(route!=null && route.DestinationWorldID==replica.ImpactWorld)
+                    if(!impactPeer112 && route!=null && route.DestinationWorldID==replica.ImpactWorld)
                         storms.Add(impact.GetComponent<ClusterTraveler>());
                 }
-                if(storms.Count==0)return;
+                // Missiles still fly on the owner's clock, even when the impactor
+                // itself is published by that owner instead of replayed on P1.
+                if(storms.Count==0 && (!impactPeer112 || impact==null || !PeerDestination(replica.ImpactWorld)))return;
                 var missiles=ClusterGrid.Instance.cellContents.Values.SelectMany(c=>c)
                     .OfType<ClusterMapLongRangeMissileGridEntity>().Where(o=>o!=null)
                     .Select(o=>o.GetSMI<Interceptor>()).Where(PeerInterceptor)

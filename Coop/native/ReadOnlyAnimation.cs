@@ -41,7 +41,7 @@ namespace GalaxyCoop.Native
             // A standalone controller has no building, SaveLoadRoot, collider, brain,
             // storage, KSelectable or KPrefabID. No Play/Stop on gameplay controllers.
             private static KBatchedAnimController DisplayController(GameObject go,KBatchedAnimController source,
-                DisplayPose pose,bool ui,bool rocket)
+                DisplayPose pose,bool ui,bool rocket,bool pod=false)
             {
                 ValidatePose(pose);
                 if(source==null || source.AnimFiles==null || source.AnimFiles.Length==0 ||
@@ -65,8 +65,8 @@ namespace GalaxyCoop.Native
                 go.SetActive(true);
                 HashedString clip=pose==null?HashedString.Invalid:new HashedString(pose.Clip);
                 if(!clip.IsValid || !a.HasAnimation(clip)){
-                    if(!rocket)return null;
-                    clip=new HashedString("grounded");
+                    if(!rocket && !pod)return null;
+                    clip=new HashedString(pod?"idle":"grounded");
                     if(!a.HasAnimation(clip))return null;
                 }
                 a.FlipX=pose!=null && pose.Left;
@@ -83,6 +83,7 @@ namespace GalaxyCoop.Native
                 internal KBatchedAnimController Original;
                 internal GameObject View;
                 internal int Cell;
+                internal bool Pod;
                 internal DisplayTarget Target;
                 internal void Release(){
                     if(View!=null){View.SetActive(false);UnityEngine.Object.Destroy(View);}
@@ -91,7 +92,7 @@ namespace GalaxyCoop.Native
             }
             private const int SiteLayers=Structures|Networks|Goods;
             private static bool IsViewSite(SceneEntry e){
-                return e.Kind=="spring" || e.Kind=="vent" || e.Kind=="facility" || e.Kind=="relic";
+                return e.Kind=="spring" || e.Kind=="vent" || e.Kind=="facility" || e.Kind=="relic" || e.Kind=="pod";
             }
             private static string SiteViewKind(GameObject prefab){
                 switch(KindOf(prefab)){
@@ -99,6 +100,9 @@ namespace GalaxyCoop.Native
                     case "vent":return "vent";
                     case "locker":case "pedestal":case "pajamas":case "mail":case "minor":return "relic";
                     case null:
+                        // A reserve pod is spawned only in its owner's save. Never restore
+                        // a Telepad or register it with immigration on the viewer.
+                        if(prefab.GetComponent<Telepad>()!=null && prefab.GetComponent<BuildingComplete>()!=null)return "pod";
                         if(prefab.GetComponent<Pickupable>()!=null || prefab.GetComponent<MinionIdentity>()!=null ||
                             LifeKind(prefab)!=null)return null;
                         var b=prefab.GetComponent<BuildingComplete>();
@@ -111,29 +115,51 @@ namespace GalaxyCoop.Native
             }
             private readonly Dictionary<int,List<SceneEntry>> siteViews=new Dictionary<int,List<SceneEntry>>();
             private void CaptureSiteViews(WorldContainer world,List<SceneEntry> rows,int layers){
-                foreach(var obj in captureIndex.Sites){
-                    if(obj==null || !obj.activeInHierarchy)continue;
-                    try{
-                        int cell=Grid.PosToCell(obj);
-                        if(!InWorld(world,cell) || Grid.Visible[cell]==0)continue;
-                        var tag=obj.GetComponent<KPrefabID>().PrefabTag.Name;
-                        var kind=SiteViewKind(Prefab(tag));
-                        if(kind==null)continue;
-                        var row=new SceneEntry{Kind=kind,Cell=cell,Tag=tag};
-                        if((LayerOf(row)&layers)==0)continue;
-                        var pose=SampleDisplay(obj,kind,null,true);
-                        if(pose==null){
-                            var anim=obj.GetComponent<KBatchedAnimController>();
-                            if(anim==null)continue;
-                            var initial=new HashedString(string.IsNullOrEmpty(anim.initialAnim) ?
-                                (kind=="spring"?"inactive":"idle"):anim.initialAnim);
-                            pose=new DisplayPose{Clip=initial.HashValue};
-                        }
-                        var pos=obj.transform.position;
-                        row.X=pos.x;row.Y=pos.y;row.Pose=pose;
-                        rows.Add(row);
-                    }catch(Exception ex){if(!ViewFault(ex))throw;ViewWarning("site capture",ex);}
+                foreach(var obj in captureIndex.Sites)CaptureSiteView(world,rows,layers,obj);
+            }
+            private static void CaptureSiteView(WorldContainer world,List<SceneEntry> rows,int layers,GameObject obj,bool podOnly=false){
+                if(obj==null || !obj.activeInHierarchy)return;
+                try{
+                    int cell=Grid.PosToCell(obj);
+                    if(!InWorld(world,cell) || Grid.Visible[cell]==0)return;
+                    var tag=obj.GetComponent<KPrefabID>().PrefabTag.Name;
+                    var kind=SiteViewKind(Prefab(tag));
+                    if(kind==null || (podOnly && kind!="pod"))return;
+                    var row=new SceneEntry{Kind=kind,Cell=cell,Tag=tag};
+                    if((LayerOf(row)&layers)==0)return;
+                    var pose=SampleDisplay(obj,kind,null,true);
+                    if(pose==null){
+                        var anim=obj.GetComponent<KBatchedAnimController>();
+                        if(anim==null)return;
+                        var initial=new HashedString(string.IsNullOrEmpty(anim.initialAnim) ?
+                            (kind=="spring"?"inactive":"idle"):anim.initialAnim);
+                        pose=new DisplayPose{Clip=initial.HashValue};
+                    }
+                    var pos=obj.transform.position;
+                    row.X=pos.x;row.Y=pos.y;row.Pose=pose;
+                    rows.Add(row);
+                }catch(Exception ex){if(!ViewFault(ex))throw;ViewWarning("site capture",ex);}
+            }
+            private static bool NativePodVisible(int cell){
+                foreach(var pad in Components.Telepads.Items){
+                    if(pad==null || !pad.gameObject.activeInHierarchy || Grid.PosToCell(pad.gameObject)!=cell)continue;
+                    var anim=pad.GetComponent<KBatchedAnimController>();
+                    if(anim!=null && anim.enabled)return true;
                 }
+                return false;
+            }
+            // Incremental building events may add or remove a pod. Preserve all
+            // unrelated sites, and strip visual rows before the native scene stage.
+            private void PatchPods(int id,List<SceneEntry> rows,HashSet<int> cells){
+                List<SceneEntry> list;
+                siteViews.TryGetValue(id,out list);
+                bool changed=list!=null && list.RemoveAll(row=>row.Kind=="pod" && cells.Contains(row.Cell))!=0;
+                foreach(var row in rows)if(row.Kind=="pod"){
+                    if(list==null)siteViews[id]=list=new List<SceneEntry>();
+                    list.Add(row);changed=true;
+                }
+                rows.RemoveAll(IsViewSite);
+                if(changed && showingWorld==id)refreshDisplay=true;
             }
             private void RememberSites(WorldContainer world,List<SceneEntry> rows,int layers){
                 List<SceneEntry> list;
@@ -157,21 +183,25 @@ namespace GalaxyCoop.Native
                 }
                 var seen=new HashSet<string>();
                 foreach(var row in list){
-                    string key=row.Cell+"/"+row.Tag;
-                    if((shownSiteMask&LayerOf(row))==0 || Grid.Visible[row.Cell]==0 || !seen.Add(key))continue;
+                    bool pod=row.Kind=="pod";
+                    string key=row.Cell+"/"+(pod?"pod":row.Tag);
+                    // A buildings-only subscription has no terrain visibility bytes.
+                    // The sender already checked its own fog before publishing this pod.
+                    if((shownSiteMask&LayerOf(row))==0 || (!pod && Grid.Visible[row.Cell]==0) || !seen.Add(key))continue;
                     GameObject view=null;
                     try{
+                        if(pod && NativePodVisible(row.Cell))continue;
                         var src=Prefab(row.Tag).GetComponent<KBatchedAnimController>();
                         if(src==null)continue;
                         view=new GameObject("Galaxy "+row.Kind+" "+row.Tag);
                         view.layer=src.gameObject.layer;
                         var pos=Grid.CellToPosCBC(row.Cell,src.sceneLayer);
                         pos.x=row.X;pos.y=row.Y;view.transform.position=pos;
-                        if(DisplayController(view,src,row.Pose,false,false)==null)continue;
+                        if(DisplayController(view,src,row.Pose,false,false,pod)==null)continue;
                         KBatchedAnimController original;
-                        if(originals.TryGetValue(key,out original) && original!=null && original.enabled)original.enabled=false;
+                        if(!pod && originals.TryGetValue(key,out original) && original!=null && original.enabled)original.enabled=false;
                         else original=null;
-                        showing.Add(new Visual{Target=new DisplayTarget(),Anchor=view,Cell=row.Cell,View=view,Original=original});
+                        showing.Add(new Visual{Target=new DisplayTarget(),Anchor=view,Cell=row.Cell,View=view,Original=original,Pod=pod});
                         view=null;
                     }catch(Exception ex){if(!ViewFault(ex))throw;ViewWarning("site display",ex);}
                     finally{if(view!=null){view.SetActive(false);UnityEngine.Object.Destroy(view);}}
@@ -284,7 +314,7 @@ namespace GalaxyCoop.Native
                     nextDisplay=Time.unscaledTime+0.25f;
                     for(int i=showing.Count-1;i>=0;i--){
                         var v=showing[i];
-                        if(v.Anchor!=null && v.Anchor.activeInHierarchy && Grid.Visible[v.Cell]!=0)continue;
+                        if(v.Anchor!=null && v.Anchor.activeInHierarchy && (v.Pod?!NativePodVisible(v.Cell):Grid.Visible[v.Cell]!=0))continue;
                         v.Release();showing.RemoveAt(i);
                     }
                     return;

@@ -42,7 +42,17 @@ namespace GalaxyCoop.Native
                 }
                 return;
             }
-            if(next.Phase==OpeningPhase.Waiting)return;
+            if(next.Phase==OpeningPhase.Waiting){
+                if(view!=null && view.Phase==OpeningPhase.Map){
+                    // The same room can now be started with a different roster.
+                    // Drop only pending map edits. Keep the connection and chat.
+                    mapSeat=lockedSeat=0;
+                    confirmedLabel=confirmedKey=assignedKey=worldKeys=null;
+                    queued=null;error=null;resetOptions=false;
+                    SteamLobby.Instance.ShowRoomMode(false);
+                }
+                return;
+            }
             var home=next.Rows.SingleOrDefault(r=>r.Key=="@home");
             int seat;
             if(home==null || !int.TryParse(home.Detail,out seat) || seat<1 || seat>=OpeningProtocol.SeatCapacity ||

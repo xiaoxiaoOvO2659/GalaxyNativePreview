@@ -256,6 +256,24 @@ namespace GalaxyCoop.Native
             for(int i=1;i<group.Length;i++){group[i].index=i+1;group[i].group=group;}
         }
         internal bool AllOnline(){return group.All(g=>g.HasGuest);}
+        internal bool CanReturnToLobby {
+            get{return group!=null && Common!=0 && !Continuing &&
+                (phase==OpeningPhase.Waiting || phase==OpeningPhase.Map);}
+        }
+        internal void ReopenSeats(){
+            // Keep every active seat and its draft ID. Discard votes and receipts
+            // so delayed edits from the previous map cannot confirm the new one.
+            var pages=new OpeningHost[OpeningProtocol.SeatCapacity-1];
+            group.CopyTo(pages,0);
+            for(int i=0;i<pages.Length;i++){
+                var page=pages[i]??(pages[i]=new OpeningHost());
+                page.index=i+1;page.group=pages;
+                page.Common=0;page.phase=OpeningPhase.Waiting;page.mapWasOpened=false;
+                page.map=null;page.origin=null;page.notice=null;
+                page.board=null;page.refreshProgress=0;
+                page.draft.Invalidate();
+            }
+        }
         private void AgreeGroup(byte mask){
             OpeningProtocol.Shared(OpeningProtocol.Local,mask);
             if(Common!=0 && (mask&Common)!=Common)throw new InvalidDataException("缺少多人开局的共有 DLC");

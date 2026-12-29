@@ -588,6 +588,8 @@ namespace GalaxyCoop.Native
             private bool ReadWarnings(BinaryReader r,bool publicFrame=false){
                 bool mismatch=r.ReadBoolean(),stock=r.ReadBoolean();
                 int alerts=r.ReadInt32();
+                impactPeer112=(alerts&ImpactCapability112)!=0;
+                if(publicFrame && peerSeat==0 && replica.MapGuest)replica.LegacyImpactHost112=!impactPeer112;
                 four.Announce(alerts,peerSeat);
                 var generation=new Guid(r.ReadBytes(16));
                 var approval=new Guid(r.ReadBytes(16));
@@ -623,7 +625,7 @@ namespace GalaxyCoop.Native
                 return !Diverged || (!publicFrame && !CargoBlocked108);
             }
             private void WriteWarnings(BinaryWriter w,bool publicFrame=false){
-                int flags=RebuildFlags372(publicFrame);
+                int flags=RebuildFlags372(publicFrame)|ImpactCapability112;
                 w.Write(Diverged);w.Write(publicConflict);w.Write(four.Alerts | LedgerFlags370 | flags | (!publicFrame && four.DreamSourceLive109?DreamFlag109:0));
                 w.Write(baselineId.ToByteArray());
                 w.Write((awaitEcho?proposal:Guid.Empty).ToByteArray());
@@ -901,6 +903,7 @@ namespace GalaxyCoop.Native
                 CheckManifest(content,inbound);
             }
             internal void ClearLane(){
+                skipImpact112=impactPeer112=false;nextImpact112=0;
                 ForgetRules();
                 SplitPlants=false;nextPlants=0;peerWarpSites=false;nextWarpSiteRecord=0;
                 if(rejectedFrame!=null && !broken && writing==null){

@@ -110,10 +110,11 @@ namespace GalaxyCoop.Native
 
         // A menu poll must get a valid opening envelope even after the host
         // loads a save. No slot credentials or save data travel in this hint.
-        internal static byte[] ContinueRoom(Guid room,int size){
+        internal static byte[] ContinueRoom(Guid room,int size,byte required=0){
             if(room==Guid.Empty || size<2 || size>SeatCapacity)throw new InvalidDataException("多人档标记无效");
             return Reply(new OpeningSnapshot{Draft=room,Continuing=true,Revision=size,
-                Receipt="resume",Seed="observer1",Error="房主正在续玩，请读取自己的多人档"});
+                Receipt="resume",Seed="observer1",Error="房主正在续玩，请读取自己的多人档",
+                Rows=required==0?new OpeningRow[0]:new[]{new OpeningRow{Key="@save-packs",Label="",Detail="",Slot=required}}});
         }
         internal static byte[] Reply(OpeningSnapshot snapshot)
         {
