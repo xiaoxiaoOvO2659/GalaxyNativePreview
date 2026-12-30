@@ -70,11 +70,14 @@ namespace GalaxyCoop.Native {
             survey115=null;reviewCopies115=null;choices115.Clear();
             releaseWorld114=releaseTo114=-1;retry114=0;
         }
+        private bool ParticipantWriting121(int a,int b){
+            return (a!=me && lanes[a]!=null && lanes[a].InWrite) || (b!=me && lanes[b]!=null && lanes[b].InWrite);
+        }
         private bool Busy114(){
             return Frozen || damaged || change!=null || committing!=null || activeSave!=null || Applying ||
                 decode!=null || retiring>=0 || Mark.ImpactPlaying || Mark.StoryPlaying>0 ||
                 LocalUnsafe370 || finishingScene!=null || (!TakeoverLocked117 && delayedSaves.Count!=0) ||
-                lanes.Any(l=>l!=null && l.InWrite) || !(TakeoverLocked117?CanWriteGroup():Game.Instance.CanSave());
+                lanes.Any(l=>l!=null && l.BlocksUnrelated121) || !(TakeoverLocked117?CanWriteGroup():Game.Instance.CanSave());
         }
         private bool Observer120(int dest){
             return dest>0 && dest<Size && Mark.FourHomes[dest]<0 && Published(Mark,dest).Length==0;
@@ -91,7 +94,7 @@ namespace GalaxyCoop.Native {
                 source==dest || world<0 || world>=255 || ClusterManager.Instance.GetWorld(world)==null ||
                 ClusterManager.Instance.GetWorld(world).IsModuleInterior || Enrolling110(world) || Disputed(world) ||
                 (!observer && Online(source) && Online(dest)))throw new IOException("归属不符或改派目标无效");
-            if(Busy114() || current114!=null || reviewCopies115!=null || PendingDecision114(world) || pending389!=null || ownershipPending || Mark.FourPending.Count>0)
+            if(ParticipantWriting121(source,dest) || Busy114() || current114!=null || reviewCopies115!=null || PendingDecision114(world) || pending389!=null || Mark.FourPending.ContainsKey(source) || Mark.FourPending.ContainsKey(dest))
                 throw new IOException("请房主先完成当前交接");
             var d=new Decision114{Observer120=observer,World=world,From=source,To=dest,Id=Guid.NewGuid()};
             if(!SpeedControlScreen.Instance.IsPaused)SpeedControlScreen.Instance.Pause(false);
@@ -109,7 +112,7 @@ namespace GalaxyCoop.Native {
             approved114=true;releaseWorld114=releaseTo114=-1;retry114=0;
         }
         private void TickDecision114(){
-            if(current114==null || applied114 || !approved114 || Time.realtimeSinceStartup<retry114 || Busy114())return;
+            if(current114==null || applied114 || !approved114 || Time.realtimeSinceStartup<retry114 || Busy114() || ParticipantWriting121(current114.From,current114.To))return;
             if(me!=0 && current114.To==me && (current114.ReviewBranch117 || failedReceipts117.Contains(current114.Id))){
                 approved114=false;releaseWorld114=current114.World;releaseTo114=me;
                 SteamLobby.Instance.ShowRelease114();return;
@@ -339,8 +342,14 @@ namespace GalaxyCoop.Native {
         // The optional extension follows the ordinary human-readable error.
         // Old clients see the update hint. New clients answer only on the same
         // authenticated room/seat/nonce, before any obsolete view or lane is read.
+        private bool normalPoll121;
         private bool WriteDecisionReply114(BinaryWriter w){
-            if(current114==null || me==0)return false;
+            if(current114==null || me==0){normalPoll121=false;return false;}
+            // Alternate ordinary data and transfer control only on the same branch before mutation.
+            if(normalPoll121 && !applied114 && !TakeoverLocked117 && current114.OfferedBranch117==Branch){
+                normalPoll121=false;return false;
+            }
+            normalPoll121=!applied114;
             w.Write(Control114);w.Write(current114.OfferedBranch117??Branch);w.Write(current114.Id.ToByteArray());w.Write(applied114);
             if(!applied114){
                 w.Write(current114.Count);
@@ -376,7 +385,7 @@ namespace GalaxyCoop.Native {
                 if((seat!=from && seat!=to) || p.acknowledged114.Contains(id) || SeatOf(Mark,row.Key)!=to)continue;
                 nextOrder=new Decision114{Id=id,World=row.Key,From=from,To=to};break;
             }
-            if(nextOrder==null && !special)return false;
+            if(!special && (nextOrder==null || (count==Size && branch==Branch && p.offered114==nextOrder.Id && p.Plan115==nextOrder.Id)))return false;
             Guid validBranch;
             if(!special && !Guid.TryParseExact(branch,"N",out validBranch))throw new IOException("改派指令不匹配");
             w.Write((byte)2);w.Write(LocaleGT.T(Update114));w.Write(Signature114);w.Write(serial);

@@ -1,4 +1,20 @@
-# Galaxy Together · 0.3.120 实验版 / Experimental
+# Galaxy Together · 0.3.123 实验版 / Experimental
+
+## V0.3.123 订阅内存优化 / Subscription memory
+
+- 逐星球请求，重连时沿用本地只读场景并重新核对。分帧创建建筑及物品，内存紧张时延后自动后台请求，手动刷新仍可用。
+- Pull one planet at a time and revalidate existing read-only scenes on reconnect. Spread object creation over frames and defer automatic background pulls under memory pressure. Manual refresh stays available.
+
+## V0.3.122 占领与席位恢复 / Colony claims and seat recovery
+
+- 房主保存占领归属失败时恢复原归属并重试，保存成功后再发布。修复预留星耗尽且席位名单不同步时老玩家误入观战的问题。
+- Failed ownership saves roll back and retry before publication. Returning players can reclaim their existing seats when rosters differ and no reserved worlds remain.
+
+## V0.3.121 联机与交割隔离 / Multiplayer fault isolation
+
+修正含观战席的好友直连。只涉及其他人的归属差异不再限制这条路线。同一分支等待改派或选人时穿插普通通信。公共结算等待确认时，凭据一致的运输可继续。已安全暂存的写盘重试不再阻止无关改派。订阅异常按星球重试，辅助任务延后恢复并合并重复提示。实际写入与人员迁移仍保留保存保护。建议所有玩家更新。
+
+Direct peer links now support spectator slots and tolerate ownership differences between other players. Same-branch assignment and crew selection can exchange regular traffic while waiting. Freight with matching records can proceed during public review. Safely parked writes allow unrelated assignments. Failed previews retry per world, and independent tasks retry with grouped warnings. Save protection remains active during live changes and crew migration. Update all clients.
 
 ## V0.3.120 订阅历史与观战席 / Subscription history and spectators
 

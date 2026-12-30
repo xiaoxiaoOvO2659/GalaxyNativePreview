@@ -24,6 +24,11 @@ namespace GalaxyCoop.Native {
         if(PeerMode && !four.SafeReturn)throw new IOException("请等待本地保存完成再返回原房间");
         four.SetOffline(false);
         four.CancelAuto();
+        // A partial preview must finish before the session resets. Keep the user's
+        // request pending without turning a render delay into a freight error.
+        if(four.WaitPreview123()){
+            Show(LocaleGT.T("正在完成只读订阅，随后自动重连。"));return;
+        }
         try{four.ConnectLast(ui);}
         catch(InvalidDataException){throw;}
         catch(Exception){four.Later();throw;}
@@ -119,8 +124,15 @@ namespace GalaxyCoop.Native {
         internal void CancelAuto(){attempts=0;retryAt=0;steamRetry=false;}
         internal bool DeferConnection {get{return enrollPath!=null || damaged || restoring || InChange || retiring>=0 ||
             committing!=null || Codec.FourStaged || activeSave!=null;}}
+        internal bool WaitPreview123(){
+            if(!Codec.FourStaged || !Codec.PreviewOnly121 || damaged || restoring ||
+               InChange || retiring>=0 || committing!=null || activeSave!=null || enrollPath!=null)return false;
+            retryAt=Time.realtimeSinceStartup+.1f;
+            return true;
+        }
         internal void Later(){
             if(manualOffline || ClosingRoom){CancelAuto();return;}
+            if(WaitPreview123())return;
             attempts=Math.Min(8,attempts+1);
             retryAt=Time.realtimeSinceStartup+attempts;
             Show(DeferConnection?"请先完成交割或读入正确的存档":

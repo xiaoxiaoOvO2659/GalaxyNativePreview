@@ -279,20 +279,22 @@ namespace GalaxyCoop.Native {
             return true;
         }
         private bool AssignmentReady(Assignment a){
-            if(instance==Guid.Empty || Applying || ownershipPending || clashes.Count!=0 || committing!=null || damaged)return false;
+            if(instance==Guid.Empty || Applying || (a.World<0?ownershipPending || clashes.Count!=0:Disputed(a.World)) || committing!=null || damaged ||
+               Mark.FourPending.ContainsKey(a.From) || Mark.FourPending.ContainsKey(a.To))return false;
             for(int i=0;i<Size;i++)if(i!=me){
                 if((a.Members&(System.Numerics.BigInteger.One<<i))!=0){
                     if(!Online(i) || !confirmed[i] || (change==null && !lanes[i].IdleLane()))return false;
-                }else if(lanes[i].InWrite)return false;
+                }else if(lanes[i].BlocksUnrelated121)return false;
             }
             return true;
         }
         private bool ReadyForAssignment(){
-            bool draining=Codec.FourStaged && !damaged && !ownershipPending && clashes.Count==0 && committing==null &&
-                Enumerable.Range(0,Size).All(i=>i==me || (Online(i) && confirmed[i]));
-            return SpeedControlScreen.Instance.IsPaused && (draining || (instance!=Guid.Empty && !Applying && !damaged && !ownershipPending && clashes.Count==0 && committing==null && Game.Instance.CanSave())) && activeSave==null &&
-                !Mark.ImpactPlaying && Mark.StoryPlaying==0 && Mark.PendingMine==null && Mark.FourPending.Count==0 &&
-                (askAt>0?QuietLanes(true,false) && SnapshotReady():!lanes.Any(l=>l!=null && l.InWrite));
+            bool global=askAt>0;
+            bool draining=Codec.FourStaged && !damaged && committing==null &&
+                (!global || (!ownershipPending && clashes.Count==0 && Enumerable.Range(0,Size).All(i=>i==me || (Online(i) && confirmed[i]))));
+            return SpeedControlScreen.Instance.IsPaused && (draining || (instance!=Guid.Empty && !Applying && !damaged && (!global || (!ownershipPending && clashes.Count==0)) && committing==null && Game.Instance.CanSave())) && activeSave==null &&
+                !Mark.ImpactPlaying && Mark.StoryPlaying==0 && Mark.PendingMine==null && (!global || Mark.FourPending.Count==0) &&
+                (askAt>0?QuietLanes(true,false) && SnapshotReady():!lanes.Any(l=>l!=null && l.BlocksUnrelated121));
         }
         private void RequestAssignment(int source,int dest,int world,Guid ship){
             if(me!=0 || change!=null || Frozen)throw new IOException("请房主先完成当前交接");
@@ -330,7 +332,7 @@ namespace GalaxyCoop.Native {
             if((a.Members&(System.Numerics.BigInteger.One<<me))==0 || (a.Members&ConnectedSeats())!=a.Members)throw new IOException("改派参与方尚未上线");
             bool finishing=me!=0 && Codec.FourStaged && !damaged && !ownershipPending && committing==null;
             if(!SpeedControlScreen.Instance.IsPaused || (!finishing && (!(a.World>=-1?AssignmentReady(a):a.World==-2?SnapshotReady():CanRotate) || !Game.Instance.CanSave())) || activeSave!=null ||
-                Mark.ImpactPlaying || Mark.StoryPlaying>0 || Mark.PendingMine!=null || Mark.FourPending.Count!=0 ||
+                Mark.ImpactPlaying || Mark.StoryPlaying>0 || Mark.PendingMine!=null || (a.World< -1 && Mark.FourPending.Count!=0) ||
                 (a.World< -1 && !QuietLanes(a.World==-2,true)))throw new IOException(Player(me)+" 请先暂停，等待参与者订阅和交割完成");
             var p=Participant(a);
             if(p!=null && me==a.To)a.TargetOffer=p.AssignmentOffer(a.Id);

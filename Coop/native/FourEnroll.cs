@@ -334,7 +334,11 @@ namespace GalaxyCoop.Native {
             var add=new List<int>();
             for(int i=Size;i<n;i++){
                 int world=r.ReadInt32();
-                if(!Reserved387(Mark,world) || world<0 || Mark.FourHomes.Contains(world) || Mark.FourOwners.ContainsKey(world) ||
+                // A previously registered reserve can reappear as a home after a host rollback.
+                // Retain the local claim for the existing reserve arbitration protocol.
+                int previous;
+                if(!WasReserve110(Mark,world) || world<0 || Mark.FourHomes.Contains(world) ||
+                   (Mark.FourOwners.TryGetValue(world,out previous) && previous==me && !PendingColony(Mark,world)) ||
                    add.Contains(world) || ClusterManager.Instance.GetWorld(world)==null)
                     throw new InvalidDataException("Invalid reserve W"+world);
                 add.Add(world);
@@ -357,9 +361,12 @@ namespace GalaxyCoop.Native {
             var homes=Mark.FourHomes.Concat(new[]{id}).ToArray();
             var rulers=Mark.FourRulers.Concat(new[]{added}).ToArray();
             RememberReserves110(Mark);
-            var pairs=Mark.ReservePairs==null?Mark.FourWarpPairs:ActiveEdges387(homes.Concat(Mark.FourOwners.Keys).ToArray(),Mark.ReservePairs);
+            var pairs=Mark.ReservePairs==null?Mark.FourWarpPairs:ActiveEdges387(homes.Concat(Mark.FourOwners.Keys.Where(w=>w!=id)).ToArray(),Mark.ReservePairs);
             var expandedMail=Grow388(mail,n);var expandedSecrets=Grow388(secrets,n);
-            Mark.ReserveIds=Mark.ReserveIds.Where(x=>x!=id).ToArray();
+            Mark.ReserveIds=(Mark.ReserveIds??new int[0]).Where(x=>x!=id).ToArray();
+            if(me!=0 && Mark.FourOwners.Remove(id)){
+                Mark.PeerClaims=Mark.FourOwners.Where(x=>x.Value!=me).Select(x=>x.Key).ToArray();
+            }
             Mark.FourHomes=homes;Mark.FourRulers=rulers;Mark.FourWarpPairs=pairs;
             RoomSize=n;
             if(me==0)Mark.FourKeys=enrollmentKeys;

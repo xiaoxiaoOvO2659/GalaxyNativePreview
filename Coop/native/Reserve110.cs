@@ -80,12 +80,13 @@ namespace GalaxyCoop.Native {
         }
         private void SettleReserve110(int id,int winner){
             int home=Array.IndexOf(Mark.FourHomes,id);
-            if(home>=0)Mark.FourRulers[home]=winner;
-            else Mark.FourOwners[id]=winner;
-            EndChallenge110();
-            Mark.PeerClaims=Mark.FourOwners.Where(x=>x.Value!=me).Select(x=>x.Key).ToArray();
-            RefreshSubscriptions();probe=0;
-            try{Checkpoint("Reserve-W"+id);}catch{damaged=true;throw;}
+            CommitOwners122("Reserve-W"+id,()=>{
+                if(home>=0){Mark.FourRulers=(int[])Mark.FourRulers.Clone();Mark.FourRulers[home]=winner;}
+                else{Mark.FourOwners=new Dictionary<int,int>(Mark.FourOwners);Mark.FourOwners[id]=winner;}
+                EndChallenge110();
+                Mark.PeerClaims=Mark.FourOwners.Where(x=>x.Value!=me).Select(x=>x.Key).ToArray();
+                RefreshSubscriptions();probe=0;
+            });
             Refresh();
         }
     }

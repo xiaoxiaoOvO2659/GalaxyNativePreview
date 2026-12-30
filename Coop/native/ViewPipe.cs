@@ -28,6 +28,8 @@ namespace GalaxyCoop.Native {
             internal int Retries104;
             internal byte[] Previous,DecodedBasis;
             internal int BackgroundCursor,ActiveBurst;
+            internal readonly System.Collections.Generic.HashSet<int> Initial123=new System.Collections.Generic.HashSet<int>();
+            internal float Resume123;
             internal float Published115;
             internal Task<SnapshotCodec.Frame> Packing;
         }
@@ -44,6 +46,47 @@ namespace GalaxyCoop.Native {
         }
         // One outstanding pull per peer. A new request acknowledges a completed
         // view only. Freight receipts always travel on the original durable lane.
+        // Only read-only pulls observe memory pressure. No game IPC, save or freight
+        // code waits for this sample. Unavailable counters leave scheduling unchanged.
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct Memory123 {
+            internal uint Size,Load;
+            internal ulong Total,Available,Commit,FreeCommit,Virtual,FreeVirtual,Extended;
+        }
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        private static extern bool GlobalMemoryStatusEx(ref Memory123 sample);
+        private static bool low123,unsupported123;
+        private static float sampleAt123;
+        internal static bool LowMemory123(){
+            if(unsupported123)return false;
+            float now=Time.realtimeSinceStartup;
+            if(now<sampleAt123)return low123;
+            sampleAt123=now+1;
+            try{
+                var m=new Memory123{Size=64};
+                if(!GlobalMemoryStatusEx(ref m))return low123=false;
+                return low123=m.Available<(low123?2048UL:1536UL)*1048576UL ||
+                    m.FreeCommit<(low123?3072UL:2048UL)*1048576UL;
+            }catch(Exception){unsupported123=true;return low123=false;}
+        }
+        private int Choose123(Pipe p,int[] ids,int focus,float now){
+            // A previously applied local replica remains visible while revalidating.
+            // Never trust its old wire serial after a reconnect.
+            int chosen=-1,best=0,start=p.BackgroundCursor%ids.Length;
+            for(int k=0;k<ids.Length;k++){
+                int pos=(start+k)%ids.Length,id=ids[pos];
+                bool first=p.Initial123.Contains(id);
+                if(Due(id,first,false)==0)continue;
+                var timer=Timer(id);
+                int rank=timer.Manual?6:first?(timer.Last<0?4:3):1;
+                if(id==focus && p.ActiveBurst<2)rank=timer.Manual?7:5;
+                if(rank>best){chosen=id;best=rank;p.BackgroundCursor=(pos+1)%ids.Length;}
+            }
+            if(chosen<0)return -1;
+            if(chosen!=focus && !Timer(chosen).Manual && now<p.Resume123 && LowMemory123())return -2;
+            p.ActiveBurst=chosen==focus?Math.Min(2,p.ActiveBurst+1):0;
+            return chosen;
+        }
         private void WritePlan(BinaryWriter w,int seat){
             var p=links[seat];
             // Only a stalled wire request can expire. Never cancel decoding or a staged scene.
@@ -79,27 +122,22 @@ namespace GalaxyCoop.Native {
             foreach(int id in ids)if(p.MissingBaseline.Contains(id) && Timer(id).Manual && Views.Rule(id).Mask!=0){
                 repair=id;p.ForceFull=true;break;
             }
-            // Bootstrap and manual pulls retain all selected layers. Separate a busy
-            // foreground world from overdue background work without starving it.
-            bool batch=LocaleGT.Auto && ids.Length>1 && p.Ask>0 && !p.ForceFull && !ids.Any(id=>Timer(id).Manual);
-            int chosen=-1;
-            if(batch){
-                if(p.ActiveBurst<2 && ids.Contains(focus) && Due(focus,false,false)!=0)chosen=focus;
-                else for(int k=0;k<ids.Length;k++){
-                    int pos=(p.BackgroundCursor+k)%ids.Length;
-                    if(ids[pos]==focus || Due(ids[pos],false,false)==0)continue;
-                    chosen=ids[pos];p.BackgroundCursor=(pos+1)%ids.Length;break;
-                }
-                if(chosen<0 && ids.Contains(focus) && Due(focus,false,false)!=0)chosen=focus;
-                p.ActiveBurst=chosen==focus?Math.Min(2,p.ActiveBurst+1):0;
-            }
+            // Keep initial/on-demand layers pending until this world actually gets its turn.
+            if(p.Ask==0)foreach(int id in ids)if(Views.Rule(id).Mask!=0)p.Initial123.Add(id);
+            bool batch=ids.Length>1 && repair<0;
+            int chosen=batch?Choose123(p,ids,focus,now):-1;
+            if(chosen==-2){w.Write(0);return;}
             p.Audit=p.ForceFull || p.Ask%12==0;
             p.Dirty=false;
             foreach(int id in ids){
-                if(repair>=0 && id!=repair){if(Due(id,false,false)!=0)p.Dirty=true;continue;}
-                if(batch && id!=chosen){if(Due(id,false,false)!=0)p.Dirty=true;continue;}
+                bool first=p.Initial123.Contains(id);
+                if((repair>=0 && id!=repair) || (batch && id!=chosen)){
+                    if(Due(id,first,false)!=0)p.Dirty=true;
+                    continue;
+                }
+                if(first){p.Initial123.Remove(id);p.ForceFull=true;p.Audit=true;}
                 if(Timer(id).Manual)p.Audit=true;
-                int mask=Due(id,p.Ask==0,true);
+                int mask=Due(id,first,true);
                 if(mask!=0)plan.Layers.Add(id,WireLife(mask,lanes[seat]!=null && lanes[seat].SplitPlants));
             }
             p.Awaiting=plan;p.ViewProgress104=now;
@@ -215,7 +253,7 @@ namespace GalaxyCoop.Native {
                 p.Send=new Frame{Seat=me,Version=p.Requested,Body=f.Bytes,Hash=f.Hash,Base=f.Delta?p.Known:0,Source115=p.Published115};
                 RawPublished+=f.Original;PackedPublished+=f.Bytes.Length;
                 p.HistoryLength120=p.PackingLength120;p.Head120=p.PackingHead120;
-                p.Previous=f.Next.Length<=CacheLimit?f.Next:null;
+                p.Previous=f.Next.Length<=(LowMemory123()?2*1024*1024:CacheLimit)?f.Next:null;
             }
         }
         private void FinishView(){
@@ -232,6 +270,7 @@ namespace GalaxyCoop.Native {
             p.ChangedSince.Clear();
             foreach(var id in rejectedViews)p.ChangedSince.Add(id);
             p.Regions=null;
+            p.Resume123=Time.realtimeSinceStartup+(LowMemory123()?1.25f:0f);
             p.Delivered=p.Ask;
             confirmed[i]=true;ViewPackets++;p.Awaiting=null;
             if(Codec.RefreshedHistory && applied){

@@ -426,9 +426,10 @@ namespace GalaxyCoop.Native
                         continue;
                     }
                     if(lanes[i].Parked370 || lanes[i].Unsafe370 || lanes[i].LedgerHeld)continue;
-                    if(Time.realtimeSinceStartup<repairAfter[i])continue;
+                    bool publicOnly=lanes[i].IndependentPublic121;
+                    if(!publicOnly && Time.realtimeSinceStartup<repairAfter[i])continue;
                     try{
-                        if(lanes[i].RepairLane()){
+                        if(Time.realtimeSinceStartup>=repairAfter[i] && lanes[i].RepairLane()){
                             lanes[i].EndRepairNotice(repairNotice[i]);repairNotice[i]=null;
                             return true;
                         }
@@ -436,7 +437,7 @@ namespace GalaxyCoop.Native
                         if(committing!=null || lanes[i].InWrite || !PairRoom.ViewFault(e))throw;
                         Debug.LogWarning("[Galaxy Settlement] repair deferred P"+(i+1)+" "+e);
                         repairAfter[i]=Time.realtimeSinceStartup+10;
-                        if(lanes[i].PausedReason==null){
+                        if(!publicOnly && lanes[i].PausedReason==null){
                             lanes[i].PauseInvalidTransfer(e);repairNotice[i]=lanes[i].decisionId;
                         }
                         continue;
@@ -486,9 +487,11 @@ namespace GalaxyCoop.Native
             // Public and freight envelopes share a header, not a receipt ledger.
             // A generation change, a pending decision or a real cargo fork is never waived.
             private bool cargoFork108;
+            internal bool IndependentPublic121 {get{return publicLane && publicConflict && !cargoFork108 &&
+                !needProof && remoteKnown && peerBaseline==baselineId;}}
             private bool PublicHold108 {get{return publicLane && (Diverged || publicConflict || awaitEcho);}}
-            private bool CargoBlocked108 {get{return cargoFork108 || awaitEcho || (Diverged &&
-                (!publicLane || !publicConflict || proposal!=Guid.Empty || !remoteKnown || peerBaseline!=baselineId));}}
+            private bool CargoBlocked108 {get{return cargoFork108 || ((awaitEcho || Diverged) &&
+                (!publicLane || !publicConflict || !remoteKnown || peerBaseline!=baselineId));}}
             internal bool PublicWarning372 {get{return publicLane && publicConflict;}}
             internal bool deferredPublic;
             // Control frame only in the unused cell slot of a divergent public lane.
@@ -974,6 +977,9 @@ namespace GalaxyCoop.Native
             // Only the durable pair ledger is visible on the wire. While a
             // vehicle is being assembled, a repeated ticket is harmless.
             internal bool FreightPriority {get{return waiting!=null || writing!=null || pendingReply!=null || !delivered && durable!=null && durable.Cargo!=null;}}
+            internal bool BlocksUnrelated121 {get{return Unsafe370 || broken || staged!=null ||
+                (writing!=null && !(Parked370 && pendingPersist && !string.IsNullOrEmpty(parkStamp370) && LaneStamp()==parkStamp370 &&
+                 replica.ParkedBooks370!=null && peerSeat<replica.ParkedBooks370.Length && replica.ParkedBooks370[peerSeat]==parkStamp370));}}
             internal bool InWrite {get{return broken || writing!=null || staged!=null;}}
             private float warnRadioAt;
             private bool sendHeld;

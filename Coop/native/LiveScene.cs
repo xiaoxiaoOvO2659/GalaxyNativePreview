@@ -1224,9 +1224,14 @@ namespace GalaxyCoop.Native
                     throw new InvalidOperationException("订阅场景归属改变");
                 long deadline=slicedPreview?PreviewDeadline():System.Diagnostics.Stopwatch.GetTimestamp()+System.Diagnostics.Stopwatch.Frequency/125;
                 int start=stageCursor;
+                // Bound native allocations as well as elapsed time. Reconciled objects
+                // already in the read-only scene don't consume the creation budget.
+                int creates123=slicedPreview && stage==1 && !ReplicaActive115 && !destination.IsModuleInterior &&
+                    (move==null || !move.Importing)?(FourSession.LowMemory123()?40:80):int.MaxValue;
                 while(stageCursor<staged.Count)
                 {
                     if(stageCursor>start && (stageCursor-start)%8==0 && System.Diagnostics.Stopwatch.GetTimestamp()>=deadline)return;
+                    if(creates123==0)return;
                     var e=staged[stageCursor++];
                     var obj=e.Local;
                     try{
@@ -1284,7 +1289,7 @@ namespace GalaxyCoop.Native
                             else if(e.Kind=="animal")obj.transform.SetPosition(new Vector3(e.X,e.Y,obj.transform.position.z));
                             if(e.Tag==VineBranchConfig.ID)AttachVine(e,obj);
                         }
-                        if(slicedPreview && e.Local==null && obj!=null)createdPreview=true;
+                        if(slicedPreview && e.Local==null && obj!=null){createdPreview=true;creates123--;}
                         e.Local=obj;
                     }
                     else if(obj!=null && InWorld(destination,Grid.PosToCell(obj)))

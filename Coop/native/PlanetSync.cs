@@ -554,6 +554,24 @@ namespace GalaxyCoop.Native
                 internal byte Disease;
             }
 
+            // Fixed pages avoid copying a growing list of grid updates during validation.
+            private sealed class GridBatch123<T> where T:struct {
+                private readonly List<T[]> pages=new List<T[]>();
+                internal int Count;
+                internal void Add(T value){
+                    if((Count&1023)==0)pages.Add(new T[1024]);
+                    pages[Count>>10][Count&1023]=value;
+                    Count++;
+                }
+                public IEnumerator<T> GetEnumerator(){
+                    for(int k=0;k<pages.Count;k++){
+                        var page=pages[k];
+                        int end=Math.Min(1024,Count-k*1024);
+                        for(int j=0;j<end;j++)yield return page[j];
+                        pages[k]=null;
+                    }
+                }
+            }
             private int ApplyPlanet(WorldContainer world, byte[] bytes,bool transferring=false,int layers=0,RegionView regions=null)
             {
                 // Handoffs and the legacy pair codec run through the same checks synchronously.
@@ -561,12 +579,12 @@ namespace GalaxyCoop.Native
                 foreach(int value in PlanetSteps(world,bytes,transferring,layers,regions,null))count=value;
                 return count;
             }
-            private IEnumerable<int> PlanetSteps(WorldContainer world,byte[] bytes,bool transferring,int layers,RegionView regions,PreviewWork work)
+            private IEnumerable<int> PlanetSteps(WorldContainer world,byte[] bytes,bool transferring,int layers,RegionView regions,PreviewWork work,int offset123=0,int length123=-1)
             {
-                var changes = new List<UpdateCell>();
-                var reveals = new List<KeyValuePair<int,byte>>();
+                var changes = new GridBatch123<UpdateCell>();
+                var reveals = new GridBatch123<KeyValuePair<int,byte>>();
                 var spawnability=transferring?new List<KeyValuePair<int,byte>>():null;
-                using (var stream = new MemoryStream(bytes,0,bytes.Length,false,true))
+                using (var stream = new MemoryStream(bytes,offset123,length123<0?bytes.Length:length123,false,true))
                 using (var reader = new BinaryReader(stream))
                 {
                     if (reader.ReadInt32() != 0x38504E4F || reader.ReadInt32() != world.id) throw new InvalidDataException("订阅星球不匹配");
@@ -633,7 +651,7 @@ namespace GalaxyCoop.Native
                         int length=reader.ReadInt32();
                         if(length<2 || length>SceneLimit || length>stream.Length-stream.Position-4)
                             throw new InvalidDataException("星球场景包长度错误");
-                        var parse=UnpackPreview(bytes,(int)stream.Position,length,width*height);
+                        var parse=UnpackPreview(bytes,checked(offset123+(int)stream.Position),length,width*height);
                         stream.Position+=length;
                         while(!parse.IsCompleted)yield return 0;
                         scene=parse.GetAwaiter().GetResult();

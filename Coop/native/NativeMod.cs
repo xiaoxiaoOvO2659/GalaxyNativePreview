@@ -84,7 +84,7 @@ namespace GalaxyCoop.Native
         {
             if(FourActive){
                 try{TickFour(steam);}
-                catch(Exception ex){Debug.LogWarning("[Galaxy Four] "+ex);EndFour();steam.FourFailure(ex.GetBaseException().Message);}
+                catch(Exception ex){RetryNotice121("transport",ex);}
                 return;
             }
             if(FourSave)return;

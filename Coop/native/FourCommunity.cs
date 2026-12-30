@@ -301,11 +301,11 @@ namespace GalaxyCoop.Native {
                 int[] ids=i==me?Mine():reports[i];
                 if(ids==null || !Online(i) || ids.Contains(id)!=(i==winner))return;
             }
-            clashes.Remove(id);decisions.Remove(id);
             if(WasReserve110(Mark,id) && Incumbent110(id)>=0){
-                proposals.Remove(id);
                 if(Incumbent110(id)!=winner)SettleReserve110(id,winner);
+                proposals.Remove(id);
             }else if(!Mark.FourOwners.ContainsKey(id))proposals[id]=winner;
+            clashes.Remove(id);decisions.Remove(id);
             ownershipPending=clashes.Count>0 || proposals.Count>0;
             if(!Disputed(id))QueueViews(id,true);
         }
@@ -346,7 +346,24 @@ namespace GalaxyCoop.Native {
             ReviewOwners117(seat,false,missing);
             reports[seat]=ids;
         }
-        private void InstallOwners(Dictionary<int,int> owners){
+        // Metadata only. Never use this rollback for an actual transfer or a detached colony.
+        private void CommitOwners122(string label,System.Action update){
+            var owners=Mark.FourOwners;var rulers=Mark.FourRulers;
+            var claims=Mark.OfflineClaims;var peers=Mark.PeerClaims;
+            var reserves=Mark.ReserveIds;var history=Mark.ReserveHistory110;var pairs=Mark.FourWarpPairs;
+            var yield=Mark.Yield110;var lineage=Mark.FourHistory;
+            try{
+                if(yield!=null)Mark.Yield110=new Dictionary<int,int>(yield);
+                update();
+                Checkpoint(label);
+            }catch{
+                Mark.FourOwners=owners;Mark.FourRulers=rulers;Mark.OfflineClaims=claims;Mark.PeerClaims=peers;
+                Mark.ReserveIds=reserves;Mark.ReserveHistory110=history;Mark.FourWarpPairs=pairs;
+                Mark.Yield110=yield;Mark.FourHistory=lineage;
+                RefreshSubscriptions();throw;
+            }
+        }
+        private void InstallOwners(Dictionary<int,int> owners,bool persist=false){
             foreach(var row in owners){
                 ValidateClaim(row.Key);
                 int old;
@@ -355,10 +372,14 @@ namespace GalaxyCoop.Native {
                     throw new InvalidDataException("W"+row.Key+" 归属不一致，停止订阅");
             }
             var added=owners.Where(x=>x.Value!=me && (!Mark.FourOwners.ContainsKey(x.Key) || Mark.FourOwners[x.Key]!=x.Value)).ToArray();
-            Mark.FourOwners=owners;
-            RegisterReserves110();EndChallenge110();
-            Mark.PeerClaims=owners.Where(x=>x.Value!=me).Select(x=>x.Key).ToArray();
-            RefreshSubscriptions();
+            System.Action update=()=>{
+                Mark.FourOwners=owners;
+                RegisterReserves110();EndChallenge110();
+                Mark.PeerClaims=owners.Where(x=>x.Value!=me).Select(x=>x.Key).ToArray();
+                RefreshSubscriptions();
+            };
+            if(persist)CommitOwners122("Ownership",update);else update();
+            if(persist){proposals.Clear();ownershipPending=false;}
             foreach(var claim in added)QueueViews(claim.Key,true);
         }
         private void CommunityTick(){
@@ -392,9 +413,7 @@ namespace GalaxyCoop.Native {
                    proposals.All(e=>e.Value==me || (Online(e.Value) && reports[e.Value]!=null && reports[e.Value].Contains(e.Key)))){
                     var next=new Dictionary<int,int>(Mark.FourOwners);
                     foreach(var row in proposals)next.Add(row.Key,row.Value);
-                    InstallOwners(next);
-                    try{Checkpoint("Ownership");}catch{damaged=true;throw;}
-                    proposals.Clear();ownershipPending=false;Refresh();
+                    InstallOwners(next,true);Refresh();
                 }
             }
             PublicTick();ObserveLife();
@@ -423,7 +442,7 @@ namespace GalaxyCoop.Native {
                 else if(latency>0){Group.Sample(latency);ObserveDelay(from,latency);}
                 int count=r.ReadInt32();if(count<0 || count>byte.MaxValue)throw new InvalidDataException("占领记录过多");
                 var ids=new int[count];for(int i=0;i<count;i++)ids[i]=r.ReadInt32();
-                Plan(from,ids);
+                if(links[from].offered114==Guid.Empty)Plan(from,ids);
             }else{
                 int rtt=Math.Min(15000,Math.Max(1,(int)((Group.Last-pollTime)*1000)));Group.Sample(rtt);ObserveDelay(from,rtt);
                 challenge=r.ReadInt32();ending=r.ReadInt32();
@@ -442,6 +461,7 @@ namespace GalaxyCoop.Native {
                 if(clashes.Count==0){
                     List<int> unresolved=null;
                     foreach(var row in next.ToArray()){
+                        if(current114!=null && !applied114 && row.Key==current114.World){int keep;if(Mark.FourOwners.TryGetValue(row.Key,out keep))next[row.Key]=keep;else next.Remove(row.Key);continue;}
                         ValidateClaim(row.Key);
                         if(row.Value<0 || row.Value>=Size)throw new InvalidDataException("归属表异常");
                         int old;

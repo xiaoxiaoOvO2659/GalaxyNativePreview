@@ -260,20 +260,26 @@ namespace GalaxyCoop.Native {
             foreach(int id in Mark.FourHomes){
                 if(r.ReadInt32()!=id)throw new InvalidDataException("好友初始星球归属不一致");
                 int owner=r.ReadInt32();
-                if(owner<0 || owner>=Size)throw new InvalidDataException("归属表异常");
-                if(owner!=SeatOf(Mark,id))limited=true;
+                if(id==-1 && owner==-1)continue;
+                if(id<0 || owner<0 || owner>=Size)throw new InvalidDataException("归属表异常");
+                int local=SeatOf(Mark,id);
+                if(owner!=local && (owner==me || owner==seat || local==me || local==seat))limited=true;
             }
             int count=r.ReadInt32(),previous=-1;
             if(count<0 || count>255)throw new InvalidDataException("归属表异常");
-            if(count!=Mark.FourOwners.Count)limited=true;
+            int relevant=0;
+            foreach(var row in Mark.FourOwners)if(row.Value==me || row.Value==seat)relevant++;
             for(int k=0;k<count;k++){
                 int id=r.ReadInt32(),owner=r.ReadInt32(),local;
                 if(id<=previous || id>=255 || owner<0 || owner>=Size || Mark.FourHomes.Contains(id))
                     throw new InvalidDataException("好友星球归属表不一致");
-                if(!Mark.FourOwners.TryGetValue(id,out local) || local!=owner)limited=true;
+                bool known=Mark.FourOwners.TryGetValue(id,out local);
+                bool personal=known && (local==me || local==seat);
+                if(personal)relevant--;
+                if((personal || owner==seat || owner==me) && (!known || local!=owner))limited=true;
                 previous=id;
             }
-            return limited;
+            return limited || relevant!=0;
         }
         private void RetryPeerLater(int i,string reason){
             links[i].Contact=-100;confirmed[i]=false;
