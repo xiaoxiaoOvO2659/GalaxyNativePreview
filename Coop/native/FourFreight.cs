@@ -36,10 +36,27 @@ namespace GalaxyCoop.Native
             if(PendingGoodsCount==0)return new string[0];
             return four.Mark.DeferredGoods.Keys.Where(k=>k!=null && k.Contains("/hold/")).OrderBy(k=>k).ToArray();
         }
+        // Seat 1 may also occur in the key. Only the fourth field is a disposition.
+        private static bool ManualRocket124(string key){
+            var parts=key.Split('/');
+            return parts.Length==5 && parts[3]=="1";
+        }
+        private static void ReturnHeld124(Dictionary<string,byte[]> rows,string key){
+            if(rows==null || key==null)return;
+            var parts=key.Split('/');
+            byte[] data;
+            if(parts.Length!=5 || (parts[3]!="0" && parts[3]!="1") || !rows.TryGetValue(key,out data))return;
+            parts[3]="hold";
+            string held=string.Join("/",parts);
+            if(rows.ContainsKey(held))return;
+            rows.Add(held,data);rows.Remove(key);
+        }
         internal static bool RetryStoredOne(string key){
             if(four==null || !four.SafeSwitch || !HeldGoods().Contains(key))return false;
             try{four.Codec.Materialize(key);return true;}
-            catch(Exception e){PairRoom.ViewWarning("held "+key,e);Show(LocaleGT.T("暂时无法还原，货物仍在搁置列表"));return false;}
+            catch(Exception e){
+                if(HeldRocket119(key)){PairRoom.Record124(four.Mark,key.Split('/')[2],e);Show(RocketNote124(key));return false;}
+                PairRoom.ViewWarning("held "+key,e);Show(LocaleGT.T("暂时无法还原，货物仍在搁置列表"));return false;}
         }
         internal static bool ReleaseGoods(string key,bool delete){
             if(four==null || !four.SafeSwitch || !HeldGoods().Contains(key))return false;
@@ -64,6 +81,7 @@ namespace GalaxyCoop.Native
             private bool manual119;
             internal void QueueStored(bool manual=false){manual119|=manual;storedKeys=null;nextStored=0;}
             private void RestoreStored(){
+                if(rescue125!=null){TickRescue125();return;}
                 if(Time.realtimeSinceStartup>=nextRegistry){
                     nextRegistry=Time.realtimeSinceStartup+2;
                     int version=GalaxyContent.Generation;
@@ -73,7 +91,7 @@ namespace GalaxyCoop.Native
                 if(Mark.DeferredGoods==null || Mark.DeferredGoods.Count==0){storedKeys=null;return;}
                 if(storedKeys==null){
                     storedKeys=new Queue<string>(Mark.DeferredGoods.Keys.Where(k=>k!=null && !k.Contains("/hold/") &&
-                        (manual119 || !k.Contains("/1/") || !PairRoom.Rocket119(Mark.DeferredGoods[k]))));
+                        (manual119 || !ManualRocket124(k) || !PairRoom.Rocket119(Mark.DeferredGoods[k]))));
                     manual119=false;
                 }
                 if(storedKeys.Count==0)return;
@@ -81,6 +99,12 @@ namespace GalaxyCoop.Native
                 string key=storedKeys.Dequeue();
                 try{Codec.Materialize(key);}
                 catch(Exception ex){
+                    if(HeldRocket119(key) && key.Split('/').Length==5){
+                        PairRoom.Record124(Mark,key.Split('/')[2],ex);
+                        ReturnHeld124(Mark.DeferredGoods,key);
+                        Show(LocaleGT.T("火箭已搁置，人员及货物保留，可在搁置列表重试"));
+                        return;
+                    }
                     PairRoom.ViewWarning("deferred "+key,ex);
                     if(storedKeys.Count==0)Show("仍有物品待还原，请在更多中查看");
                 }
@@ -110,6 +134,7 @@ namespace GalaxyCoop.Native
                     Stamp(row)!=fields[4])throw new InvalidDataException("Deferred item identity mismatch");
                 int from=BitConverter.ToInt32(row,0),to=BitConverter.ToInt32(row,4);
                 if(!LocalPlanet(to))throw new InvalidDataException("Deferred destination unavailable");
+                if(BitConverter.ToInt32(row,8)==Remainder125){Salvage125(key,row);return;}
                 if(Rocket119(row)){
                     Guid id=Guid.ParseExact(fields[2],"N");
                     if(!fourCodec || fourLane || four==null || !four.SafeSwitch || this!=four.Codec ||

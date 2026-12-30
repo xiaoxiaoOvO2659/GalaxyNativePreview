@@ -273,7 +273,7 @@ namespace GalaxyCoop.Native
                 p.Mass=v.Mass;
                 RestoreStack(obj,v);
             }
-            private static void PutUnit(Storage store,int cell,StackView v)
+            private static GameObject SpawnUnit125(int cell,StackView v)
             {
                 var obj=Util.KInstantiate(Prefab(v.Tag),Grid.CellToPosCBC(cell,Grid.SceneLayer.Creatures));
                 var u=v.Unit;
@@ -291,6 +291,11 @@ namespace GalaxyCoop.Native
                 if(u.Life!=null)RestoreLifeValues(new SceneEntry{Kind="animal",Life=u.Life,EggWeights=u.Eggs},obj);
                 if(u.Age.HasValue)Db.Get().Amounts.Age.Lookup(obj).SetValue(u.Age.Value);
                 if(u.Battery.HasValue)Db.Get().Amounts.InternalChemicalBattery.Lookup(obj).SetValue(u.Battery.Value);
+                return obj;
+            }
+            private static void PutUnit(Storage store,int cell,StackView v)
+            {
+                var obj=SpawnUnit125(cell,v);
                 var bay=store.GetComponent<SpecialCargoBayClusterReceptacle>();
                 store.Store(obj);
                 if(bay!=null){

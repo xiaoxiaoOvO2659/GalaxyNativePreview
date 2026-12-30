@@ -706,21 +706,22 @@ namespace GalaxyCoop.Native
             private readonly List<MinionIdentity> arrivingCrew=new List<MinionIdentity>();
             private readonly List<Carry> arrivingLoad=new List<Carry>();
             private bool restoringOrbit118;
-            private GameObject RestoreShip(byte[] data)
+            private GameObject RestoreShip(byte[] data){return ReadShip124(data,false);}
+            private GameObject ReadShip124(byte[] data,bool inspect)
             {
-                var route=placing==null && replay119==null?ReadRoute(data,true):new RouteIds(BitConverter.ToInt32(data,0),BitConverter.ToInt32(data,4));
+                var route=!inspect && placing==null && replay119==null?ReadRoute(data,true):new RouteIds(BitConverter.ToInt32(data,0),BitConverter.ToInt32(data,4));
                 ValidateTransfer(data,route.From,route.To);
-                restoringOrbit118=InOrbitMove || (placing==null && (fourLane || replay119!=null) && IsOrbitRocket118(data));
+                bool orbit124=InOrbitMove || (placing==null && (inspect || fourLane || replay119!=null) && IsOrbitRocket118(data));
                 var owned=ClusterManager.Instance.GetWorld(route.To);
-                var hex=InOrbitMove?placing.Location:restoringOrbit118?owned.GetComponent<ClusterGridEntity>().Location:default(AxialI);
-                if(restoringOrbit118 && !InOrbitMove && ClusterUtil.GetAsteroidWorldIdAtLocation(hex)!=route.To)
+                var hex=InOrbitMove?placing.Location:orbit124?owned.GetComponent<ClusterGridEntity>().Location:default(AxialI);
+                if(orbit124 && !InOrbitMove && ClusterUtil.GetAsteroidWorldIdAtLocation(hex)!=route.To)
                     throw new InvalidDataException("跨星交割归属无效 "+route);
                 using(var r=new CrewReader(data)){
                     r.SkipBytes(12);
                     int cell=r.ReadInt32();
-                    var pad=restoringOrbit118?null:placing==null?PadAt(cell):Components.BuildingCompletes.GetWorldItems(route.To)
+                    var pad=orbit124?null:placing==null?PadAt(cell):Components.BuildingCompletes.GetWorldItems(route.To)
                         .Where(b=>b!=null && Grid.PosToCell(b)==cell).Select(b=>b.GetComponent<LaunchPad>()).FirstOrDefault(p=>p!=null);
-                    if(!restoringOrbit118 && (pad==null || pad.HasRocket() || !pad.GetComponent<Operational>().IsOperational))
+                    if(!orbit124 && (pad==null || pad.HasRocket() || !pad.GetComponent<Operational>().IsOperational))
                         throw new InvalidDataException("目标平台不可用，请清空平台后以交割档重连");
                     var name=r.ReadString();
                     int n=r.ReadInt32();
@@ -730,26 +731,27 @@ namespace GalaxyCoop.Native
                         if(entity==Guid.Empty)throw new InvalidDataException("火箭身份无效");
                     }
                     if(name.Length>256 || n<1 || n>32)throw new InvalidDataException("火箭结构错误");
-                    arrivingModules=new List<SceneEntry>();
-                    arrivingCrew.Clear();arrivingLoad.Clear();
+                    var modules124=new List<SceneEntry>();
                     // The manifest cell is a valid world anchor for inventory
                     // restoration only. Orbit modules never mark a ground tile.
-                    int pos=restoringOrbit118?cell:pad.RocketBottomPosition;
+                    int pos=orbit124?cell:pad.RocketBottomPosition;
                     // Resolve all module definitions, materials and storage layouts
                     // before touching the scene. A missing mod can then be retried.
                     var definitions=new BuildingDef[n];
                     var materials=new List<Tag>[n];
                     for(int i=0;i<n;i++){
-                        var def=DefFor(r.ReadString());
-                        if(def==null || def.BuildingComplete.GetComponent<RocketModuleCluster>()==null ||
-                            (!restoringOrbit118 && (!InWorld(owned,pos) || !InWorld(owned,Grid.OffsetCell(pos,0,def.HeightInCells-1)))))
+                        string moduleId=r.ReadString();
+                        var def=DefFor(moduleId);
+                        if(def==null || def.BuildingComplete==null || def.BuildingComplete.GetComponent<RocketModuleCluster>()==null)
+                            throw Issue124("module",moduleId);
+                        if(!orbit124 && (!InWorld(owned,pos) || !InWorld(owned,Grid.OffsetCell(pos,0,def.HeightInCells-1))))
                             throw new InvalidDataException("火箭模块或平台空间异常");
                         var mats=new List<Tag>();
                         int count=r.ReadInt32();
                         if(count<1 || count>16)throw new InvalidDataException("模块材料数错误");
                         for(int j=0;j<count;j++){
                             string mat=r.ReadString();
-                            if(Prefab(mat)==null)throw new InvalidDataException("未知模块材料");
+                            if(Prefab(mat)==null)throw Issue124("material",mat);
                             mats.Add(new Tag(mat));
                         }
                         var temp=r.ReadSingle();
@@ -758,25 +760,28 @@ namespace GalaxyCoop.Native
                         var settings=ReadDetail<CabinSettings>(r);
                         if(settings.Planned || settings.Connections!=-1 || device.Stores==null ||
                             def.BuildingComplete.GetComponents<Storage>().Length!=device.Stores.Length)
-                            throw new InvalidDataException("模块仓位不同");
-                        if(restoringOrbit118 && (def.IsFoundation || ElementLoader.GetElement(mats[0])==null))
-                            throw new InvalidDataException("未知模块材料");
+                            throw Issue124("storage",moduleId);
+                        if(orbit124 && (def.IsFoundation || ElementLoader.GetElement(mats[0])==null))
+                            throw Issue124("material",mats[0].ToString());
                         definitions[i]=def;materials[i]=mats;
-                        arrivingModules.Add(new SceneEntry{Cell=pos,Temp=temp,Tag=def.PrefabID,Device=device,Cabin=settings});
-                        if(!restoringOrbit118)pos=Grid.OffsetCell(pos,0,def.HeightInCells);
+                        modules124.Add(new SceneEntry{Cell=pos,Temp=temp,Tag=def.PrefabID,Device=device,Cabin=settings});
+                        if(!orbit124)pos=Grid.OffsetCell(pos,0,def.HeightInCells);
                     }
                     bool hasInterior=r.ReadBoolean();
                     if(hasInterior==r.IsFinished || hasInterior!=definitions.Any(d=>d.BuildingComplete.GetComponent<ClustercraftExteriorDoor>()!=null))
                         throw new InvalidDataException("舱内世界不匹配");
-                    if(manifest119!=null){
-                        foreach(var module in arrivingModules)Stock119(module.Device);
+                    if(inspect || manifest119!=null){
+                        foreach(var module in modules124)Stock119(module.Device);
                         if(hasInterior){
                             int offset=r.Position;
                             Interior119(r);
                             r.BaseStream.Position=offset;
                         }
+                        if(inspect)return null;
                         committing=this;
                     }
+                    restoringOrbit118=orbit124;arrivingModules=modules124;
+                    arrivingCrew.Clear();arrivingLoad.Clear();
                     var go=Util.KInstantiate(Assets.GetPrefab(ClustercraftConfig.ID));
                     if(manifest119!=null)hull119=go;
                     go.SetActive(true);

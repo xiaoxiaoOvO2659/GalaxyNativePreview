@@ -45,6 +45,7 @@ namespace GalaxyCoop.Native
         }
         private static readonly Visitor[] visitors=new Visitor[OpeningProtocol.SeatCapacity-1];
         private static Guid visitId;
+        private static float visitSent126;
         private static Task<byte[]> visitTask;
         private static int visitIndex,visitSeat;
         private static byte[] visitHash,visitSave;
@@ -154,7 +155,11 @@ namespace GalaxyCoop.Native
                     VisitStatus="等待房主分配星球或空席位";
                 }
                 if(visitTask!=null){
-                    if(!visitTask.IsCompleted)return;
+                    if(!visitTask.IsCompleted){
+                    if(Time.realtimeSinceStartup-visitSent126<135f)return;
+                    visitTask.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                    visitTask=null;throw new TimeoutException();
+                }
                     var task=visitTask;visitTask=null;
                     var bytes=task.GetAwaiter().GetResult();
                     if(bytes.Length==1 && bytes[0]==0){visitNext=Time.realtimeSinceStartup+2;return;}
@@ -187,7 +192,7 @@ namespace GalaxyCoop.Native
                 using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
                     w.Write(ObserverMagic);w.Write(PairProtocol.Profile);w.Write(expectedRoom.ToByteArray());
                     w.Write(visitId.ToByteArray());w.Write(visitIndex);w.Write("GT390|"+LocalNickname);
-                    visitTask=fourExchange(s.ToArray());
+                    visitSent126=Time.realtimeSinceStartup;visitTask=fourExchange(s.ToArray());
                 }
             }catch(Exception ex){
                 visitNext=Time.realtimeSinceStartup+4;
@@ -438,6 +443,7 @@ namespace GalaxyCoop.Native
                     if(!SpeedControlScreen.Instance.IsPaused)SpeedControlScreen.Instance.Pause(false);
                     initialId=Guid.NewGuid();initialSeat=0;initialWorld=Opening.HomeKey(0);
                     new LocalStart(true,initialId,null,null).MakeFour();
+                    high126=new int[Seats-1];splitProgress126=Time.realtimeSinceStartup;
                     fourPlaying=true;Opening.Started();
                     Show("共同开局已完成，等待好友下载初始档");
                 }
@@ -446,7 +452,7 @@ namespace GalaxyCoop.Native
                     try{fourServers[i].Tick(bytes=>FourRequest(seat,bytes));}
                     catch(Exception fault){PairRoom.ViewWarning("TCP P"+(seat+2),fault);}
                 }
-                if(!loadingFour && four==null && seatFiles!=null && delivered.Take(Seats-1).All(x=>x))LoadFour(initialPath);
+                if(!loadingFour && four==null && seatFiles!=null && ReadyToLoad126())LoadFour(initialPath);
                 return;
             }
             if(openingGuest!=null){

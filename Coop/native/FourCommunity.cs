@@ -153,7 +153,7 @@ namespace GalaxyCoop.Native {
             // The host republishes its authoritative set on the next normal poll.
             proposals.Clear();decisions.Clear();
             rollback=surrender=armed=-1;claimDeadline=0;
-            if(retiring>=0)damaged=true;
+            // A pending local release finishes independently of the connection.
             ownershipPending=clashes.Count!=0 || Mine().Any(id=>!Mark.FourOwners.ContainsKey(id));
             lastTraffic=0;
             Codec.CloseFleet();Codec.ClearMapRockets();
@@ -212,14 +212,14 @@ namespace GalaxyCoop.Native {
             if(CanEnd && !GameFlowManager.Instance.IsGameOver())GameFlowManager.Instance.smi.CheckForGameOver();
         }
         private int surrender=-1,retiring=-1,armed=-1,rollback=-1;
-        private int claimPage117,claimWorld117=-1;
+        private int claimPage117,claimWorld117=-1,selected124=-1;
         private void DrawClaims117(SteamLobby ui,Rect area,int id,int[] seats,string[] names,bool[] enabled){
             if(claimWorld117!=id){claimWorld117=id;claimPage117=0;}
             int pages=Math.Max(1,(seats.Length+7)/8);
             claimPage117=Math.Min(claimPage117,pages-1);
-            ui.Card(area);
+            if(selected124<0)ui.Card(area);
             float x=area.x+20,y=area.y+12,w=area.width-40;
-            ui.Caption(new Rect(x,y,w,32),"多人占领冲突   ·   "+ColonyLabel(id),1,18);
+            ui.Caption(new Rect(x,y,w-(selected124<0?0:110),32),"多人占领冲突   ·   "+ColonyLabel(id),1,18);
             bool fixedOwner=Mark.FourOwners.ContainsKey(id) && !WasReserve110(Mark,id);
             ui.Caption(new Rect(x,y+33,w,56),fixedOwner?
                 "该星已经登记并可能产生交割。只能保留登记所有者，避免其他交割记录失效。":
@@ -239,7 +239,22 @@ namespace GalaxyCoop.Native {
         }
         internal bool ConflictDialog(SteamLobby ui,Rect area){
             if(instance==Guid.Empty || clashes.Count==0)return false;
-            int id=clashes.Keys.Min(),winner;var mask=clashes[id];
+            var visible=clashes.Keys.Where(k=>me==0 || (clashes[k]&(System.Numerics.BigInteger.One<<me))!=0)
+                .OrderBy(k=>decisions.ContainsKey(k) && decisions[k]!=me && OwnCopy110(k)?0:
+                    me==0 && !decisions.ContainsKey(k)?1:2).ThenBy(k=>k).ToArray();
+            if(visible.Length==0)return false;
+            if(visible.Length==1)selected124=-1;
+            else if(!visible.Contains(selected124))selected124=visible[0];
+            int id=visible[0],winner;var mask=clashes[id];
+            if(visible.Length>1){
+                ui.Card(area);
+                int index=Array.IndexOf(visible,selected124);
+                if(index>=0)id=visible[index];
+                if(ui.KeyButton(new Rect(area.x+area.width-122,area.y+10,106,32),"W"+id+"  > ",true)){
+                    selected124=visible[(Math.Max(index,0)+1)%visible.Length];armed=-1;return true;
+                }
+                mask=clashes[id];
+            }
             if(me!=0 && (mask&(System.Numerics.BigInteger.One<<me))==0)return false;
             bool decided=decisions.TryGetValue(id,out winner);
             if(!decided && me==0){
@@ -251,9 +266,9 @@ namespace GalaxyCoop.Native {
                     candidates.Select(i=>fixedOwner || Online(i)).ToArray());
                 return true;
             }
-            ui.Card(area);
+            if(visible.Length==1)ui.Card(area);
             float x=area.x+20,y=area.y+16,w=area.width-40;
-            ui.Caption(new Rect(x,y,w,34),"多人占领冲突   ·   "+ColonyLabel(id),1,18);
+            ui.Caption(new Rect(x,y,w-(visible.Length==1?0:110),34),"多人占领冲突   ·   "+ColonyLabel(id),1,18);
             if(!decided){
                 ui.Caption(new Rect(x,y+39,w,75),"等待房主核对双方的存档和归属。",2,15);
             }else if(winner!=me && OwnCopy110(id)){
@@ -265,9 +280,23 @@ namespace GalaxyCoop.Native {
             }else ui.Caption(new Rect(x,y+55,w,76),"保留 "+Player(winner)+" 的进度。等待其他占领者完成选择。",0,16);
             return true;
         }
+        private readonly Dictionary<int,float> claimRetry124=new Dictionary<int,float>();
         private void ConflictTick(){
-            int id=clashes.Keys.Min(),winner;
-            if(!decisions.TryGetValue(id,out winner))return;
+            foreach(int world in clashes.Keys.OrderBy(k=>k).ToArray()){
+                int choice;
+                if(!decisions.TryGetValue(world,out choice))continue;
+                bool requested=rollback==world || surrender==world;
+                float retry;
+                if(!requested && claimRetry124.TryGetValue(world,out retry) && Time.realtimeSinceStartup<retry)continue;
+                try{Resolve124(world,choice);claimRetry124.Remove(world);}
+                catch(Exception ex){
+                    claimRetry124[world]=Time.realtimeSinceStartup+10;
+                    RetryNotice121("claim W"+world,ex);
+                }
+                if(requested || retiring>=0 || damaged || instance==Guid.Empty)return;
+            }
+        }
+        private void Resolve124(int id,int winner){
             if(rollback==id && winner!=me && OwnCopy110(id)){
                 string path;rollback=-1;
                 if(Mark.ColonyBackups==null || !Mark.ColonyBackups.TryGetValue(id,out path) || !File.Exists(path) ||
@@ -279,13 +308,8 @@ namespace GalaxyCoop.Native {
             if(surrender==id && winner!=me && OwnCopy110(id)){
                 if(Mark.FourOwners.ContainsKey(id) && !WasReserve110(Mark,id))throw new IOException("已登记的星球不能清退");
                 surrender=armed=-1;
-                try{if(Mark.OfflineClaims==null)Mark.OfflineClaims=new int[0];Codec.DetachColony(id);YieldReserve110(id,winner);retiring=id;}
-                catch{damaged=true;throw;}
+                StartRelease124(id,winner);
                 return;
-            }
-            if(retiring==id){
-                if(Components.LiveMinionIdentities.GetWorldItems(id).Count!=0)return;
-                try{Checkpoint("Relinquish-W"+id);retiring=-1;}catch{damaged=true;throw;}
             }
             if(me!=0)return;
             for(int i=0;i<Size;i++){
@@ -365,6 +389,7 @@ namespace GalaxyCoop.Native {
         }
         private void InstallOwners(Dictionary<int,int> owners,bool persist=false){
             foreach(var row in owners){
+                int original124;if(clashes.ContainsKey(row.Key) && Mark.FourOwners.TryGetValue(row.Key,out original124) && original124==row.Value)continue;
                 ValidateClaim(row.Key);
                 int old;
                 if(row.Value<0 || row.Value>=Size || (Mark.FourOwners.TryGetValue(row.Key,out old) && old!=row.Value && (me==0 || old==me || row.Value==me && !WasReserve110(Mark,row.Key))) ||
@@ -379,12 +404,13 @@ namespace GalaxyCoop.Native {
                 RefreshSubscriptions();
             };
             if(persist)CommitOwners122("Ownership",update);else update();
-            if(persist){proposals.Clear();ownershipPending=false;}
+            if(persist){foreach(int id in owners.Keys)proposals.Remove(id);ownershipPending=clashes.Count!=0 || proposals.Count!=0;}
             foreach(var claim in added)QueueViews(claim.Key,true);
         }
         private void CommunityTick(){
             if(instance==Guid.Empty)return;
             if(clashes.Count>0)ConflictTick();
+            if(retiring>=0 || damaged || instance==Guid.Empty)return;
             if(Group.Online && Time.realtimeSinceStartup>=lastTraffic){
                 lastTraffic=Time.realtimeSinceStartup+1;
                 if(Time.realtimeSinceStartup>=resumeAux[3])try{Codec.TouchTraffic();}catch(Exception fault){DelayAux(3,"TouchTraffic",fault);}
@@ -408,12 +434,13 @@ namespace GalaxyCoop.Native {
                 }
                 // Collect the other seats' offline reports before finalising an unclaimed
                 // world. A prior durable grant may already have resulted in cargo.
-                if(proposals.Count>0 && clashes.Count==0 &&
-                   Enumerable.Range(1,Size-1).All(i=>reports[i]!=null || (!Online(i) && Time.realtimeSinceStartup>=claimDeadline)) &&
-                   proposals.All(e=>e.Value==me || (Online(e.Value) && reports[e.Value]!=null && reports[e.Value].Contains(e.Key)))){
+                if(proposals.Count>0 &&
+                   Enumerable.Range(1,Size-1).All(i=>reports[i]!=null || (!Online(i) && Time.realtimeSinceStartup>=claimDeadline))){
                     var next=new Dictionary<int,int>(Mark.FourOwners);
-                    foreach(var row in proposals)next.Add(row.Key,row.Value);
-                    InstallOwners(next,true);Refresh();
+                    foreach(var row in proposals)if(!Disputed(row.Key) && (row.Value==me ||
+                        Online(row.Value) && reports[row.Value]!=null && reports[row.Value].Contains(row.Key)))
+                        next.Add(row.Key,row.Value);
+                    if(next.Count>Mark.FourOwners.Count){InstallOwners(next,true);Refresh();}
                 }
             }
             PublicTick();ObserveLife();
@@ -452,15 +479,36 @@ namespace GalaxyCoop.Native {
                 for(int i=0;i<n;i++)next.Add(r.ReadInt32(),r.ReadInt32());
                 n=r.ReadInt32();if(n<0 || n>255)throw new InvalidDataException("占领冲突记录异常");
                 var previous=clashes.Count==0?null:clashes.Keys.ToArray();
-                clashes.Clear();decisions.Clear();for(int i=0;i<n;i++){
+                var incomingClaims=new Dictionary<int,System.Numerics.BigInteger>();
+                var incomingChoices=new Dictionary<int,int>();
+                for(int i=0;i<n;i++){
                     int id=r.ReadInt32();var mask=Size<=30?r.ReadInt32():System.Numerics.BigInteger.Parse(r.ReadString());int winner=r.ReadInt32();if(!ChallengedHome110(id))ValidateClaim(id);
                     if(mask<1 || mask>=(System.Numerics.BigInteger.One<<Size) || winner>=Size || winner< -1 || (winner>=0 && (mask&(System.Numerics.BigInteger.One<<winner))==0))throw new InvalidDataException("无效的占领裁决");
-                    clashes.Add(id,mask);if(winner>=0)decisions.Add(id,winner);
+                    incomingClaims.Add(id,mask);if(winner>=0)incomingChoices.Add(id,winner);
                 }
+                foreach(int id in new[]{armed,surrender,rollback}){
+                    if(id<0)continue;
+                    int oldChoice,newChoice;
+                    if(!incomingChoices.TryGetValue(id,out newChoice) || !decisions.TryGetValue(id,out oldChoice) ||
+                       oldChoice!=newChoice || (incomingClaims[id]&(System.Numerics.BigInteger.One<<me))==0){
+                        if(id==armed)armed=-1;
+                        if(id==surrender)surrender=-1;
+                        if(id==rollback)rollback=-1;
+                    }
+                }
+                clashes.Clear();decisions.Clear();
+                foreach(var entry in incomingClaims)clashes.Add(entry.Key,entry.Value);
+                foreach(var entry in incomingChoices)decisions.Add(entry.Key,entry.Value);
+                if(retiring>=0)return;
                 ownershipPending=n>0 || Mine().Any(id=>!next.ContainsKey(id));
-                if(clashes.Count==0){
+                {
+                    foreach(int key in clashes.Keys){
+                        int existing;
+                        if(Mark.FourOwners.TryGetValue(key,out existing))next[key]=existing;else next.Remove(key);
+                    }
                     List<int> unresolved=null;
                     foreach(var row in next.ToArray()){
+                        if(clashes.ContainsKey(row.Key))continue;
                         if(current114!=null && !applied114 && row.Key==current114.World){int keep;if(Mark.FourOwners.TryGetValue(row.Key,out keep))next[row.Key]=keep;else next.Remove(row.Key);continue;}
                         ValidateClaim(row.Key);
                         if(row.Value<0 || row.Value>=Size)throw new InvalidDataException("归属表异常");

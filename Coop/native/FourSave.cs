@@ -151,7 +151,13 @@ namespace GalaxyCoop.Native
                     if(fourSeat==0)initialPath=path;
                     else{
                         seatFiles[fourSeat-1]=File.ReadAllBytes(path);
-                        File.Delete(path);
+                        // Same-volume rename of the generated seat file. Sending the last chunk
+                        // is not evidence that the other computer committed its local save.
+                        try{
+                            string backup=OpeningPath126(Room,fourSeat);
+                            Directory.CreateDirectory(Path.GetDirectoryName(backup));
+                            File.Move(path,backup);
+                        }catch(Exception e){Debug.LogWarning("[Galaxy Four] retained split cache "+path+" "+e.Message);}
                     }
                 }
                 Debug.Log("[Galaxy Four] split "+string.Join(",",InitialCounts)+" worlds="+string.Join(",",fourHomes));
@@ -160,6 +166,47 @@ namespace GalaxyCoop.Native
         private static void LoadFour(string path){
             initialPath=path;loadingFour=true;
             LoadingOverlay.Load(()=>LoadScreen.DoLoad(path));
+        }
+        // Never expose a partial download under the actual colony filename.
+        internal static void InstallInitial126(string path,byte[] data,byte common){
+            string partial=path+"."+Guid.NewGuid().ToString("N")+".partial";
+            try{
+                if(!File.Exists(path)){
+                    using(var output=new FileStream(partial,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                        output.Write(data,0,data.Length);output.Flush(true);
+                    }
+                    MapContent.CheckHeader(partial,common);
+                    File.Move(partial,path);
+                    return;
+                }
+                using(var input=File.OpenRead(path))
+                using(var hash=System.Security.Cryptography.SHA256.Create()){
+                    if(input.Length!=data.Length || !hash.ComputeHash(input).SequenceEqual(hash.ComputeHash(data)))
+                        throw new InvalidDataException(LocaleGT.T("已有不同的席位档，已保留。请从主菜单读取自己的存档。"));
+                }
+                MapContent.CheckHeader(path,common);
+            }finally{if(File.Exists(partial))File.Delete(partial);}
+        }
+        private static string OpeningPath126(Guid id,int seat){
+            return Path.Combine(FreightRoot,"Four","Opening",id.ToString("N"),FourName(id,seat)+".sav");
+        }
+        private static float splitProgress126;
+        private static int[] high126;
+        private static bool ReadyToLoad126(){
+            if(delivered.Take(Seats-1).All(x=>x))return true;
+            if(Time.realtimeSinceStartup-splitProgress126<180f)return false;
+            splitProgress126=Time.realtimeSinceStartup;
+            try{
+                string directory=Path.Combine(FreightRoot,"Four","Opening",initialId.ToString("N"));
+                Directory.CreateDirectory(directory);
+                for(int i=0;i<Seats-1;i++)if(!delivered[i])
+                    InstallInitial126(OpeningPath126(initialId,i+1),seatFiles[i],Opening.Common);
+                Debug.LogWarning("[Galaxy Four] missing initial seats saved to "+directory);
+                Show(LocaleGT.T("未下载的初始档已备份至 GalaxyFreight/Four/Opening。仅向缺档玩家提供本人席位。"));
+                return true;
+            }catch(Exception e){
+                Show(LocaleGT.T("初始档备份失败，保留下载并稍后重试。")+" "+e.Message);return false;
+            }
         }
         private static byte[] InitialFile(int seat,byte[] request){
             if(seatFiles==null)return WorldProtocol.Failure("本房间仅允许读入自己的多人档续玩");
@@ -170,6 +217,7 @@ namespace GalaxyCoop.Native
             }
             if(r.Kind!=WorldRequestKind.Chunk || r.Session!=initialId)throw new InvalidDataException("多人初始档匹配失败");
             var result=WorldProtocol.Chunk(r.Index,file);
+            if(r.Index>=high126[seat]){high126[seat]=r.Index+1;splitProgress126=Time.realtimeSinceStartup;}
             if(r.Index==(file.Length-1)/WorldProtocol.ChunkSize)delivered[seat]=true;
             return result;
         }

@@ -178,7 +178,16 @@ namespace GalaxyCoop.Native
                 }catch(Exception ex){RejectPreview(id,ex);return;}
                 AdvancePreview();
             }
-            internal bool PreviewOnly121 {get{return !ReplicaActive115 && (staged==null || slicedPreview);}}
+            internal bool PreviewOnly121 {get{return !ReplicaActive115 && move==null && (staged==null || slicedPreview);}}
+            internal bool DropReadOnly124(Exception error){
+                if(!PreviewOnly121 || !ViewFault(error))return false;
+                int id=previewWork!=null?previewWork.World:previewWorld;
+                try{DiscardPreview();}catch(Exception cleanup){ViewWarning("dispose W"+id,cleanup);}
+                staged=null;slicedPreview=createdPreview=false;stageCursor=0;
+                fourQueue.Clear();
+                ViewWarning("preview W"+id,error);
+                return true;
+            }
             internal bool FourStaged {get{return previewWork!=null || staged!=null || fourQueue.Count!=0;}}
             internal void FinishFour(){
                 if(previewWork!=null)AdvancePreview();
@@ -323,7 +332,7 @@ namespace GalaxyCoop.Native
                     if(change.World!=-2 && change.Local>0 && !change.Finished && !SuspendAssignment(change))Block("改派未确认");
                     change=null;
                 }
-                retryPrimaryAt=0;ClearMatch();instance=Guid.Empty;sequence=0;pending=null;next=0;decode=null;decodingPipe=null;decodingSeat=-1;
+                Clear126();retryPrimaryAt=0;ClearMatch();instance=Guid.Empty;sequence=0;pending=null;next=0;decode=null;decodingPipe=null;decodingSeat=-1;
                 for(int i=0;i<Size;i++){baseline[i]=null;basisVersion[i]=0;links[i]=new Pipe();ready[i]=null;}
                 DreamTick109(true);CloseCommunity();CloseTrade();Array.Clear(confirmed,0,OpeningProtocol.SeatCapacity);
             }
@@ -400,6 +409,83 @@ namespace GalaxyCoop.Native
                 }
             }
 
+            // A lost acknowledgement must not advance a second chunk, save or vote.
+            // Keep one authenticated request/reply per seat, never ordinary view frames.
+            private sealed partial class Pipe {
+                internal byte[] query126,answer126;
+                internal byte[] Remember126(byte[] query,byte[] answer){
+                    query126=(byte[])query.Clone();answer126=(byte[])answer.Clone();return answer;
+                }
+                internal byte[] Repeat126(byte[] query){
+                    return query126!=null && query.SequenceEqual(query126)?(byte[])answer126.Clone():null;
+                }
+            }
+            private byte[] control126;
+            private int losses126;
+            private float retry126;
+            private bool Control126 {get{return change!=null || recovering || waitingMatch;}}
+            private void Clear126(){control126=null;losses126=0;retry126=0;}
+            private bool Delay126(Exception error){
+                if(me==0 || ClosingRoom || manualOffline || damaged || !Control126 || control126==null ||
+                   error is InvalidDataException || !(error is IOException || error is System.Net.Sockets.SocketException ||
+                   error is TimeoutException || error is OperationCanceledException))return false;
+                losses126=Math.Min(8,losses126+1);
+                retry126=Time.realtimeSinceStartup+losses126;
+                if(losses126==1)Show(LocaleGT.T("等待房主回复，已保留当前进度，将自动重试。请勿重复操作。"));
+                return true;
+            }
+            private bool Receive126(){
+                // Group saves only create immutable checkpoints. Never release ownership,
+                // enrollment or freight this way, even if their peers are gone.
+                if(me!=0 && change!=null && change.World==-2 && change.Phase==1 &&
+                    Time.realtimeSinceStartup-change.Last>100f && (pending==null || !pending.IsCompleted)){
+                    if(pending!=null)pending.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                    pending=null;change=null;Clear126();
+                    NotifySave(LocaleGT.T("共同存档确认超时，已有本地存档保留，正在重连。"),8);
+                    SoftLoss(new TimeoutException());return false;
+                }
+                if(pending==null)return true;
+                if(!pending.IsCompleted){
+                    if(Time.realtimeSinceStartup-pollTime<135f)return true;
+                    var stale=pending;pending=null;
+                    stale.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                    var timeout=new TimeoutException();
+                    if(Delay126(timeout) || SoftLoss(timeout))return false;
+                    throw timeout;
+                }
+                var done=pending;pending=null;
+                if(done.Status!=TaskStatus.RanToCompletion){
+                    var why=done.Exception==null?(Exception)new OperationCanceledException():done.Exception.GetBaseException();
+                    if(Delay126(why))return false;
+                    if(joiningCode!=null && TryContinue(done))return false;
+                    if(SoftLoss(why))return false;
+                }
+                byte[] response=Response(done);
+                Clear126();
+                Accept(response);
+                if(instance==Guid.Empty)return false;
+                primaryFailures=0;return true;
+            }
+            private void Send126(){
+                if(instance==Guid.Empty || pending!=null || Time.realtimeSinceStartup<next || Time.realtimeSinceStartup<retry126)return;
+                pollTime=Time.realtimeSinceStartup;
+                var request=control126??Poll();
+                if(Control126)control126=request;
+                try{pending=fourExchange(request);}
+                catch(Exception ex){if(!Delay126(ex) && !SoftLoss(ex))throw;}
+            }
+            private void Rejoin126(){
+                // The host restarted or the lease expired. Preserve the local prepare/commit
+                // record, and ask for the current order before sending any more fragments.
+                priorPrimary=instance;instance=Guid.NewGuid();sequence=0;
+                links[0].Contact=-100;confirmed[0]=false;
+                if(change!=null){
+                    if(change.Phase>=2)change.AwaitOrder=true;
+                    if(change.From==me)change.Sent=0;
+                }
+                Clear126();next=Time.realtimeSinceStartup+2;
+                Show(LocaleGT.T("房间连接已变化，正在按原编号核对进度。"));
+            }
             private byte[] Poll(){
                 using(var s=new MemoryStream())
                 using(var w=new BinaryWriter(s)){
@@ -441,6 +527,10 @@ namespace GalaxyCoop.Native
                         var replacing=serial==1?new Guid(r.ReadBytes(16)):Guid.Empty;
                         var p=links[i];
                         if(nonce==Guid.Empty)throw new IOException("缺少连接编号");
+                        if(p.Instance==nonce && serial==p.Sequence){
+                            var cached=p.Repeat126(bytes);
+                            if(cached!=null){p.Contact=Time.realtimeSinceStartup;return cached;}
+                        }
                         if(p.Instance!=nonce){
                             if(Online(i) && (replacing==Guid.Empty || replacing!=p.Instance || committing!=null || change!=null))return new byte[]{0};
                             if(serial!=1)throw new IOException("房间已变化，请重新连接");
@@ -455,11 +545,11 @@ namespace GalaxyCoop.Native
                             ready[i]=null;confirmed[i]=false;baseline[i]=null;basisVersion[i]=0;
                         }else if(!Online(i))throw new IOException("席位连接已过期，请重新连接");
                         if(serial!=p.Sequence+1)throw new IOException("连接请求次序异常");
-                        p.Sequence=serial;p.Contact=Time.realtimeSinceStartup;
+                        p.query126=p.answer126=null;p.Sequence=serial;p.Contact=Time.realtimeSinceStartup;
                         NoteEndpoint(i,channel,steam);ReadNickname(r,i);
                         bool rescue=r.ReadBoolean();
                         if(!rescue)finishMove[i]=null;
-                        if(recovering || waitingMatch || rescue){AnswerMatch(i,r,w,rescue);return s.ToArray();}
+                        if(recovering || waitingMatch || rescue){AnswerMatch(i,r,w,rescue);return p.Remember126(bytes,s.ToArray());}
                         var reportedBranch=r.ReadString();
                         if(OfferDecision114(p,i,serial,senderSize,reportedBranch,r,w))return s.ToArray();
                         bool branchDiff=reportedBranch!=Branch;
@@ -485,9 +575,9 @@ namespace GalaxyCoop.Native
                             Guid vote=new Guid(r.ReadBytes(16));int phase=r.ReadInt32();
                             if(change!=null && !excluded && change.Id==vote && phase==-1 && change.Phase==1)AbortPrepared(change);
                             if(abandoned.Contains(vote)){
-                                w.Write((byte)9);w.Write(serial);w.Write(vote.ToByteArray());return s.ToArray();
+                                w.Write((byte)9);w.Write(serial);w.Write(vote.ToByteArray());return p.Remember126(bytes,s.ToArray());
                             }
-                            if(change==null && !branchDiff && ReplyFinished(vote,phase,i,serial,r,w))return s.ToArray();
+                            if(change==null && !branchDiff && ReplyFinished(vote,phase,i,serial,r,w))return p.Remember126(bytes,s.ToArray());
                             if(change==null || excluded || change.Id!=vote)throw new IOException("改派已结束，请核对参与者存档");
                             if(phase!=-1){r.BaseStream.Position=start;ReadVote(r,i);}
                         }else{
@@ -509,7 +599,7 @@ namespace GalaxyCoop.Native
                         bool arm=!excluded && change!=null && change.World==-2 && change.Phase==1 && !moving;
                         if(!excluded && change!=null && !arm && !(change.Phase==5 && change.Votes[i]==5 && !moving)){
                             w.Write((byte)3);w.Write(serial);WriteOrder(w,i);
-                            return s.ToArray();
+                            return p.Remember126(bytes,s.ToArray());
                         }
                         HostIn+=bytes.Length;ReadPlan(r,i);ReadCommunity(r,i);ReadAtHost(i,r,senderSize);ReadFrame(r,p,i);
                         if(senderSize<Size){
@@ -537,6 +627,9 @@ namespace GalaxyCoop.Native
                 using(var r=new BinaryReader(new MemoryStream(data,false))){
                     int status=r.ReadByte();
                     if(status==12){ReadGrowth389(r);status=r.ReadByte();}
+                    if(status==0 && data.Length==1 && sequence!=1 && Control126){
+                        Rejoin126();return;
+                    }
                     if(status==0 && data.Length==1 && sequence==1){
                         // The previous lease is still live. The host rejected this
                         // poll before ReadPlan, so replay its exact pull (including
@@ -554,6 +647,14 @@ namespace GalaxyCoop.Native
                     if(status==2){
                         string error=r.ReadString();
                         if(r.BaseStream.Position<r.BaseStream.Length && ReadDecision114(r))return;
+                        if(Control126 && (error=="房间已变化，请重新连接" || error=="席位连接已过期，请重新连接" || error=="连接请求次序异常")){
+                            Rejoin126();return;
+                        }
+                        if(change!=null && change.World==-2 && error=="改派已结束，请核对参与者存档"){
+                            change=null;askAt=0;next=Time.realtimeSinceStartup+1;
+                            SafetyAlert(LocaleGT.T("房主已结束本次共同存档。已有本地存档保留，需要时请重新发起。"));return;
+                        }
+                        if(Control126){next=Time.realtimeSinceStartup+4;SafetyAlert(error);return;}
                         if(SoftLoss(new IOException(error))){SafetyAlert(error);return;}
                         throw new IOException(error);
                     }
@@ -631,7 +732,7 @@ namespace GalaxyCoop.Native
             private void RejectView(Exception error){
                 if(!PairRoom.ViewFault(error))throw error;
                 var failed=decodingPipe;
-                if(failed!=null)failed.DecodedBasis=null;
+                if(failed!=null){failed.DecodedBasis=null;failed.ForceFull=true;failed.Dirty=true;}
                 if(failed!=null && decodingSeat>=0 && decodingSeat<Size && failed==links[decodingSeat] && failed.Awaiting!=null){
                     ResetViewRequest(failed,decodingSeat,error);
                 }
@@ -679,6 +780,8 @@ namespace GalaxyCoop.Native
             private void TickCore121(){
                 // While native objects are detached or imported, only advance
                 // this operation. A normal save must never capture its midpoint.
+                if(Codec.finishRescue125!=null){Codec.finishRescue125();return;}
+                if(Releasing124){TickRelease124();return;}
                 if(TakeoverLocked117){
                     if(Time.realtimeSinceStartup-current114.LastProgress>100)
                         RollbackDecision117(new TimeoutException(LocaleGT.T("改派保存不完整")));
@@ -700,8 +803,7 @@ namespace GalaxyCoop.Native
                 if(damaged)return;
                 if(recovering || blocked && !waitingMatch){
                     if(instance!=Guid.Empty && me!=0){
-                        if(pending!=null && pending.IsCompleted){var response=pending;pending=null;Accept(Response(response));}
-                        if(instance!=Guid.Empty && pending==null && Time.realtimeSinceStartup>=next)pending=fourExchange(Poll());
+                        if(Receive126() && (recovering || blocked))Send126();
                     }
                     return;
                 }
@@ -711,7 +813,7 @@ namespace GalaxyCoop.Native
                     try{
                         Codec.FinishFour();
                         if(!Codec.FourStaged && decode==null)FinishView();
-                    }catch(Exception e){if(Codec.FourStaged){damaged=true;throw;}RejectView(e);}
+                    }catch(Exception e){if(Codec.FourStaged && !Codec.DropReadOnly124(e)){damaged=true;throw;}RejectView(e);}
                 }
                 if(committing!=null){
                     try{committing.CommitTick();}catch{damaged=true;throw;}
@@ -722,8 +824,10 @@ namespace GalaxyCoop.Native
                     TickDecision114();
                     if(TakeoverLocked117 || damaged)return;
                     if(Time.realtimeSinceStartup>=resumeAux[14])try{CommunityTick();}catch(Exception e){DelayAux(14,"CommunityTick",e);}
+                    if(Releasing124 || damaged)return;
                 }
                 if(Time.realtimeSinceStartup>=resumeAux[4])try{RestoreStored();}catch(Exception fault){DelayAux(4,"RestoreStored",fault);}
+                if(Codec.finishRescue125!=null)return;
                 if(instance==Guid.Empty)return;
                 if(Time.realtimeSinceStartup>=resumeAux[13])try{ServeSurvey115();}catch(Exception e){DelayAux(13,"ServeSurvey115",e);}
                 if(me==0){if(pending389!=null)CommitReserve389();if(Time.realtimeSinceStartup>=resumeAux[16])try{Finalize390();}catch(Exception e){DelayAux(16,"Finalize390",e);}
@@ -735,18 +839,9 @@ namespace GalaxyCoop.Native
                 if(switching){if(SafeReturn)BeginPeers();return;}
                 if(peersOnly){PeerTick();if(!peersOnly)return;}
                 else if(me!=0){
-                    if(pending!=null && pending.IsCompleted){
-                        var done=pending;pending=null;
-                        if(done.Status!=TaskStatus.RanToCompletion){
-                            if(joiningCode!=null && TryContinue(done))return;
-                            var why=done.Exception==null?(Exception)new OperationCanceledException():done.Exception.GetBaseException();
-                            if(SoftLoss(why))return;
-                        }
-                        Accept(Response(done));if(instance==Guid.Empty)return;primaryFailures=0;
-                    }
-                    if(change!=null){TickChange();if(instance==Guid.Empty)return;}
-                    if(pending==null && Time.realtimeSinceStartup>=next){pollTime=Time.realtimeSinceStartup;var request=Poll();
-                        try{pending=fourExchange(request);}catch(Exception ex){if(SoftLoss(ex))return;throw;}}
+                    if(!Receive126())return;
+                    if(change!=null && control126==null){TickChange();if(instance==Guid.Empty)return;}
+                    Send126();
                 }
                 if(recovering || waitingMatch)return;
                 if(change!=null){if(me==0)TickChange();return;}
@@ -778,8 +873,7 @@ namespace GalaxyCoop.Native
                         if(!Codec.FourStaged)FinishView();
                     }
                     catch(Exception ex){if(Codec.FourStaged){
-                            if(!Codec.PreviewOnly121 || !PairRoom.ViewFault(ex)){damaged=true;throw;}
-                            PairRoom.ViewWarning("preview cache",ex);return;
+                            if(!Codec.DropReadOnly124(ex)){damaged=true;throw;}
                         }
                         RejectView(ex);return;}
                     return;

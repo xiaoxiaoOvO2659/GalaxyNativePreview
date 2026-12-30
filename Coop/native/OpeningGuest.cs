@@ -83,7 +83,11 @@ namespace GalaxyCoop.Native
         {
             if (pending != null)
             {
-                if (!pending.IsCompleted) return false;
+                if(!pending.IsCompleted){
+                    if(Time.realtimeSinceStartup-sentAt<135f)return false;
+                    pending.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                    Retry392();return false;
+                }
                 if(!pending.IsFaulted && !pending.IsCanceled)Ping=Math.Max(1,(int)((Time.realtimeSinceStartup-sentAt)*1000));
                 // Vanilla world generation can block the host thread longer than a TCP read.
                 // Recover by reading the room. Never replay an edit or confirmation.

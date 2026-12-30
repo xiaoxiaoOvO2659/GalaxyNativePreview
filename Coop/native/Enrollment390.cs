@@ -56,6 +56,7 @@ namespace GalaxyCoop.Native {
         }else File.Move(tmp,path);
         return path;
     }
+    private static float crewSent126;
     private static Task<byte[]> crewTask390;
     private static SubscribedPlanet selecting390;
     private static float retry390;
@@ -69,7 +70,11 @@ namespace GalaxyCoop.Native {
         }
         try{
             if(crewTask390!=null){
-                if(!crewTask390.IsCompleted)return false;
+                if(!crewTask390.IsCompleted){
+                    if(Time.realtimeSinceStartup-crewSent126<135f)return false;
+                    crewTask390.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                    crewTask390=null;throw new TimeoutException();
+                }
                 var response=crewTask390;crewTask390=null;
                 var b=response.GetAwaiter().GetResult();
                 if(b.Length==17 && b[0]==90 && new Guid(b.Skip(1).ToArray())==Guid.Parse(m.Enrollment390)){
@@ -80,7 +85,7 @@ namespace GalaxyCoop.Native {
             using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
                 w.Write(ObserverMagic);w.Write(PairProtocol.Profile);w.Write(Guid.Parse(m.FourId).ToByteArray());
                 w.Write(Guid.Parse(m.Enrollment390).ToByteArray());w.Write(-2);w.Write(m.FourKeys);
-                w.Write(m.FourSeat);crewTask390=fourExchange(s.ToArray());
+                w.Write(m.FourSeat);crewSent126=Time.realtimeSinceStartup;crewTask390=fourExchange(s.ToArray());
             }
         }catch(Exception e){retry390+=2;Debug.LogWarning("[Galaxy Join] confirmation retry "+e.GetBaseException().Message);}
         return false;

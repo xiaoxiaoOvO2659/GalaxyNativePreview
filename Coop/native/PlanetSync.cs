@@ -39,6 +39,7 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public string[] FourSeen;
         [KSerialization.Serialize] public Dictionary<int,string> CrewTransfers=new Dictionary<int,string>();
         [KSerialization.Serialize] public string[] FourNames;
+        [KSerialization.Serialize] public Dictionary<string,string> RocketIssues124;
         [KSerialization.Serialize] public Dictionary<string,byte[]> DeferredGoods=new Dictionary<string,byte[]>();
         [KSerialization.Serialize] public Dictionary<int,byte[]> FourBooks=new Dictionary<int,byte[]>();
         // A different lane may save while this journal is waiting for the filesystem.
@@ -581,6 +582,8 @@ namespace GalaxyCoop.Native
             }
             private IEnumerable<int> PlanetSteps(WorldContainer world,byte[] bytes,bool transferring,int layers,RegionView regions,PreviewWork work,int offset123=0,int length123=-1)
             {
+                if(!transferring && work!=null && started127.Add(world.id))
+                    Debug.Log("[Galaxy View] first decode W"+world.id+" DLC="+ContentLabel+" layers="+layers);
                 var changes = new GridBatch123<UpdateCell>();
                 var reveals = new GridBatch123<KeyValuePair<int,byte>>();
                 var spawnability=transferring?new List<KeyValuePair<int,byte>>():null;
@@ -620,7 +623,7 @@ namespace GalaxyCoop.Native
                         var change = new UpdateCell { Cell = cell, Element = (SimHashes)reader.ReadInt32(),
                             Mass = reader.ReadSingle(), Temperature = fine?reader.ReadSingle():Grid.Temperature[cell],
                             Disease = fine?reader.ReadByte():Grid.DiseaseIdx[cell], DiseaseCount = fine?reader.ReadInt32():Grid.DiseaseCount[cell] };
-                        if(!transferring && ElementLoader.FindElementByHash(change.Element)==null){SkipView(change.Element.ToString());continue;}
+                        if(!transferring && !Element127(ElementLoader.FindElementByHash(change.Element))){SkipView(change.Element.ToString());continue;}
                         if(!transferring)Cell382(ref change);
                         else CleanGerms382(ref change.Disease,ref change.DiseaseCount);
                         if (!(change.Mass >= 0 && change.Mass <= float.MaxValue) || change.DiseaseCount < 0 ||

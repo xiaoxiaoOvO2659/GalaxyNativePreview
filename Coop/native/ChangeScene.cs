@@ -118,7 +118,7 @@ namespace GalaxyCoop.Native {
                     reveal.Add(r.ReadByte());
                     var u=new UpdateCell{Cell=c,Element=(SimHashes)r.ReadInt32(),Mass=r.ReadSingle()};
                     var element=ElementLoader.FindElementByHash(u.Element);
-                    if(element==null){
+                    if(!Element127(element)){
                         if((layers&Detail)!=0){r.ReadSingle();r.ReadByte();r.ReadInt32();}
                         reveal.RemoveAt(reveal.Count-1);SkipView(u.Element.ToString());continue;
                     }

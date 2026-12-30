@@ -243,8 +243,58 @@ namespace GalaxyCoop.Native
     if(missingViews.Count<128 && missingViews.Add(id))
      Debug.LogWarning("[Galaxy View] 缺少兼容的本地定义，仅跳过只读显示 "+id);
    }
+   // Only the read-only receiver consults this cache. A transfer must retain its full payload.
+   private static readonly Dictionary<KPrefabID,bool> viewIds127=new Dictionary<KPrefabID,bool>();
+   private static readonly Dictionary<BuildingDef,bool> viewDefs127=new Dictionary<BuildingDef,bool>();
+   private static readonly Dictionary<SimHashes,bool> viewElements127=new Dictionary<SimHashes,bool>();
+   private static readonly HashSet<int> started127=new HashSet<int>();
+   private static readonly HashSet<int> finished127=new HashSet<int>();
+   private static bool Element127(Element element){
+       if(element==null)return false;
+       if(string.IsNullOrEmpty(element.dlcId) || element.dlcId=="EXPANSION1_ID")return true;
+       bool ok;
+       if(!viewElements127.TryGetValue(element.id,out ok)){
+           // Leave mod-specific identifiers to their own registered definitions.
+           ok=!DlcManager.CONTENT_ONLY_DLC_IDS.Contains(element.dlcId) ||
+              (DlcManager.IsContentSubscribed(element.dlcId) && Game.IsDlcActiveForCurrentSave(element.dlcId));
+           viewElements127[element.id]=ok;
+       }
+       return ok;
+   }
+   private static bool Prefab127(GameObject prefab){
+       if(prefab==null)return false;
+       var id=prefab.GetComponent<KPrefabID>();
+       if(id==null)return false;
+       bool ok;
+       if(!viewIds127.TryGetValue(id,out ok)){
+           ok=prefab.GetDef<PlantBranch.Def>()==null && DlcManager.IsCorrectDlcSubscribed(id) && Game.IsCorrectDlcActiveForCurrentSave(id);
+           viewIds127[id]=ok;
+       }
+       return ok;
+   }
+   private static bool Building127(BuildingDef def,bool site){
+       if(def==null)return false;
+       bool ok;
+       if(!viewDefs127.TryGetValue(def,out ok)){
+           ok=DlcManager.IsCorrectDlcSubscribed(def) && Game.IsCorrectDlcActiveForCurrentSave(def) && Prefab127(def.BuildingComplete);
+           viewDefs127[def]=ok;
+       }
+       return ok && (!site || Prefab127(def.BuildingUnderConstruction));
+   }
+   private static bool Stack127(StackView v,int depth){
+       if(v==null || depth>16 || !Element127(ElementLoader.FindElementByHash(v.Element)) ||
+          (v.Tag!=null && !Prefab127(Prefab(v.Tag))))return false;
+       var ext=v.Extra;
+       if(ext==null)return true;
+       if(ext.Contents!=null)foreach(var child in ext.Contents)if(!Stack127(child,depth+1))return false;
+       if(ext.Bins!=null)foreach(var bin in ext.Bins)if(bin!=null)foreach(var child in bin)
+           if(!Stack127(child,depth+1))return false;
+       return true;
+   }
    private static bool VisibleStack(StackView v){
-    try{PreviewStack382(v);ValidateCargoStack(v,true);return true;}
+    try{
+        if(!Stack127(v,0)){SkipView(v==null?"stack":v.Tag??v.Element.ToString());return false;}
+        PreviewStack382(v);ValidateCargoStack(v,true);return true;}
     catch(Exception ex){
         if(!ViewFault(ex))throw;
         WarnItem(v==null?"?":v.Tag??v.Element.ToString(),ex);return false;
@@ -282,11 +332,11 @@ namespace GalaxyCoop.Native
    private static bool VisibleRow(SceneEntry e){
     if(e.Kind=="item")return e.Items==null || e.Items.All(VisibleStack);
     if(e.Kind=="animal" || e.Kind=="plant"){
-     if(Prefab(e.Tag)==null){SkipView(e.Tag);return false;}
+     if(!Prefab127(Prefab(e.Tag))){SkipView(e.Tag);return false;}
     }
     if(e.Kind!="building")return true;
     var def=DefFor(e.Tag);
-    if(def==null || !Buildable(def) || (e.Materials!=null && e.Materials.Any(x=>!string.IsNullOrEmpty(x) && Prefab(x)==null))){
+    if(!Building127(def,IsSite(e)) || !Buildable(def) || (e.Materials!=null && e.Materials.Any(x=>!string.IsNullOrEmpty(x) && !Prefab127(Prefab(x))))){
      SkipView(e.Tag);return false;
     }
     var d=e.Device;
@@ -554,7 +604,7 @@ namespace GalaxyCoop.Native
                 }
                 return def;
             }
-            internal static void ClearDefinitions(){missingViews.Clear();buildingDefs.Clear();supportedDefs.Clear();passiveDefs.Clear();}
+            internal static void ClearDefinitions(){viewIds127.Clear();viewDefs127.Clear();viewElements127.Clear();started127.Clear();finished127.Clear();missingViews.Clear();buildingDefs.Clear();supportedDefs.Clear();passiveDefs.Clear();}
 
             private static bool InWorld(WorldContainer w,int cell)
             {
@@ -612,6 +662,11 @@ namespace GalaxyCoop.Native
                     if(!transferring && !world.IsModuleInterior)Preview382(e,world);
                     if(IsViewSite(e)){
                         var source=Prefab(e.Tag);
+                        if(!world.IsModuleInterior && !transferring && !Prefab127(source)){
+                            SkipView(e.Tag);
+                            if(omitted==null)omitted=new HashSet<SceneEntry>();
+                            omitted.Add(e);continue;
+                        }
                         if(world.IsModuleInterior || transferring || source==null || SiteViewKind(source)!=e.Kind || e.Pose==null)
                             throw new InvalidDataException("Unknown site display");
                         ValidatePose(e.Pose);continue;
@@ -643,6 +698,8 @@ namespace GalaxyCoop.Native
                             throw new InvalidDataException("订阅发射塔信息无效");
                         if(e.Parked!=null)CheckParked(e,def,world);
                         if(IsSite(e))ValidateSite(e,def);
+                        if(!transferring && !world.IsModuleInterior && !IsSite(e) && e.Tag==NuclearReactorConfig.ID && (e.Device==null || e.Device.Reaction==null))
+                            throw new InvalidDataException("缺少反应堆阶段，停止覆盖");
                         if((!Buildable(def) && !(world.IsModuleInterior && CabinBuildable(def))) || e.Materials==null || e.Materials.Length==0 || e.Materials.Length>16 ||
                             !Enum.IsDefined(typeof(Orientation),(Orientation)e.Rotation) ||
                             e.Materials.Any(m=>string.IsNullOrEmpty(m) || m.Length>160 || Assets.TryGetPrefab(new Tag(m))==null))
@@ -1353,6 +1410,8 @@ namespace GalaxyCoop.Native
                 else if(patching){
                     patching=false;staged=null;
                 }else{
+                    if(slicedPreview && finished127.Add(destination.id))
+                        Debug.Log("[Galaxy View] first apply W"+destination.id+" rows="+staged.Count+" managedBytes="+GC.GetTotalMemory(false));
                     Debug.Log("[Galaxy Native] Applied W"+destination.id+" live scene "+staged.Count+" records");
                     if((stagedLayers&Structures)!=0 && (move==null || !move.Importing))RememberParked(destination.id,staged);
                     CommitScene();

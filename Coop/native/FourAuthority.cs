@@ -460,6 +460,12 @@ namespace GalaxyCoop.Native {
             var a=change;
             if(a.AwaitOrder)return;
             bool timeout=Time.realtimeSinceStartup-a.Last>100;
+            // All group snapshots were already persisted before phase 5. A disconnected
+            // recipient cannot hold the coordinator here just to collect its notification.
+            if(me==0 && a.World==-2 && a.Phase==5 && timeout){
+                change=null;TrimGroups();
+                NotifySave(LocaleGT.T("共同存档已写入，部分玩家未收到完成通知。"),8);return;
+            }
             if(a.Phase==1 && (a.Cancel || timeout || !SpeedControlScreen.Instance.IsPaused)){
                 if(me==0)AbortPrepared(a);else a.Cancel=true;
                 return;

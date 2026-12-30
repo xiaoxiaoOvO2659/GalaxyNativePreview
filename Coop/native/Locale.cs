@@ -5,6 +5,7 @@ namespace GalaxyCoop.Native {
  internal static class LocaleGT {
     internal static bool Auto=true;
     internal static int mode;
+    internal static bool English124 {get{return mode==2 || mode==0 && Localization.GetLocale()!=null && !(Localization.GetLocale().Code??"").StartsWith("zh",StringComparison.OrdinalIgnoreCase);}}
     private static string PathName {get{return Path.Combine(Util.RootFolder(),"GalaxyDisplay.txt");}}
     static LocaleGT(){
         try{int n=int.Parse(File.ReadAllText(PathName));if(n>=0 && n<=5){mode=n%3;Auto=n<3;}}catch(IOException){}catch(Exception e){UnityEngine.Debug.LogWarning(e.Message);}
@@ -16,6 +17,33 @@ namespace GalaxyCoop.Native {
     internal static void Toggle(){Auto=!Auto;Save();}
     internal static string Language {get{return mode==0?T("语言：自动"):mode==1?"语言：中文":"Language: English";}}
     private static readonly Dictionary<string,string> labels=new Dictionary<string,string>{
+        {"房主已结束本次共同存档。已有本地存档保留，需要时请重新发起。","The host ended the group save. Existing local saves are retained. Start another group save if needed."},
+        {"已有不同的席位档，已保留。请从主菜单读取自己的存档。","A different seat save already exists. Load your own save from the main menu."},
+        {"未下载的初始档已备份至 GalaxyFreight/Four/Opening。仅向缺档玩家提供本人席位。","Missing initial saves backed up under GalaxyFreight/Four/Opening. Share only the matching seat with a player who has no save."},
+        {"初始档备份失败，保留下载并稍后重试。","Backup failed. Downloads remain open. Retrying later."},
+        {"共同存档已写入，部分玩家未收到完成通知。","Group saves written. Some players may have missed the completion notice."},
+        {"共同存档确认超时，已有本地存档保留，正在重连。","Group save confirmation timed out. Existing local saves retained. Reconnecting."},
+        {"初始档下载中断，正在从当前分片重试。","Initial save download interrupted. Retrying the current chunk."},
+        {"等待房主回复，已保留当前进度，将自动重试。请勿重复操作。","Waiting for the host. Progress retained. Retrying automatically. Do not repeat the action."},
+        {"房间连接已变化，正在按原编号核对进度。","Reconnecting and checking the original operation ID."},
+        {"紧急拆船","Salvage"},
+        {"确认拆船","Salvage now"},
+        {"确认永久拆除这艘火箭？乘员及库存将转移到目标星球，无法解析的物品暂存。船体、舱内建筑和环境不会保留。","Permanently dismantle this rocket? Crew and cargo go to the destination. Unknown items stay in storage. Hull, cabin buildings and atmosphere will be lost."},
+        {"拆船未完成，请检查目标星球、落脚点及存档空间。","Salvage incomplete. Check the destination, safe landing spot and disk space."},
+        {"拆船救援前","Before salvage"},
+        {"拆船救援后","After salvage"},
+        {"拆船失败，正在恢复救援前存档","Salvage failed. Reloading the previous save."},
+        {"已救出乘员","Crew rescued"},
+        {"物资组数","Stacks recovered"},
+        {"暂存","Stored"},
+        {"重新检查","Recheck"},
+        {"确认自动还原整艘火箭？失败后将返回搁置列表，无需重新发送。","Recover the whole rocket automatically? On failure it returns to this list. Do not resend."},
+        {"保留整船、乘员和货物，无需重发。重新检查不会生成火箭。诊断包仅供排查，含玩家数据，请妥善保管。","Ship, crew and cargo retained. Do not resend. Recheck creates no rocket. The diagnostic copy contains player data. Keep it private."},
+        {"导出诊断包","Export diagnostics"},
+        {"诊断包已导出","Diagnostics saved"},
+        {"导出失败，请检查本地目录和磁盘空间","Export failed. Check folder access and free space."},
+        {"清退失败，正在恢复清退前存档","Release failed. Restoring pre-release save"},
+        {"火箭清理较慢，正在等待原版释放舱室","Waiting for the game to release the rocket interior"},
         {"先选接收人。在线交接需双方暂停。有人离线时仅星球可按副本改派。","Choose a recipient. Pause both sides for live transfers. Offline reassignment uses local copies of asteroids only."},
         {"建房后即可改派星球，队友无需全部在线。","Open a room to reassign asteroids even if teammates are offline."},
         {"离线改派…","Reassign offline…"},

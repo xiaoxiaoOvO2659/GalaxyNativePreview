@@ -1,4 +1,42 @@
-# Galaxy Together · 0.3.123 实验版 / Experimental
+# Galaxy Together · 0.3.127 实验版 / Experimental
+
+## V0.3.127 新星球占领与首次订阅 / Claims and first subscriptions
+
+- 副机在星图上找不到流星雨航线时，暂缓创建该航迹，下次同步时重新检查。星球所有者的实际事件不变。
+- 只读订阅跳过本地缺少或未启用的内容、无法独立显示的树枝和不完整的反应堆记录。保留交割凭据及存档确认流程。
+- A missing local meteor route defers just that mirror until a later update. The owner's event continues.
+- Read-only views omit unavailable content, detached branches and incomplete reactor entries. Transfer receipts and save acknowledgements are unchanged.
+
+## V0.3.126 掉线恢复 / Disconnect recovery
+
+- 选星、选人时请求超时会重读房间状态。请核对选项再确认。增员下载及首次确认也会重试。
+- 初始档分片下载失败会重试当前分片。副机先检查文件再安装，已有不同进度的档不会被覆盖。房主在 GalaxyFreight/Four/Opening 下保留初始席位副本。连续 180 秒没有新分片进展且缺席副本核验成功，房主可继续。仅向从未进图且没有存档的玩家私下提供对应席位文件，切勿整包分享。
+- 共同存档、改派和安全档匹配在原连接短暂中断后重试相同请求。共同存档完成通知丢失不会无限等待。若房间已关闭，请读自己的存档重连。人员、物资及星球交接仍核对原记录。
+
+- After a timeout during map or crew selection, check the refreshed choices before confirming. Late-join downloads and first crew approvals retry automatically.
+- Interrupted initial downloads retry the current chunk. Validated files are installed without overwriting different saves. The host retains initial seat copies under GalaxyFreight/Four/Opening. After 180 seconds without new chunk progress, the host can proceed once missing copies are verified. Share only the matching seat file privately with a player who never entered the colony and has no save.
+- Brief interruptions during group saves, reassignment and recovery matching retry the same request. A missed group save notice no longer holds the session indefinitely. If the room closed, reload your own save and reconnect. Crew, cargo and ownership changes still require their original records.
+
+## V0.3.125 火箭紧急拆船 / Emergency rocket salvage
+
+- 接收方从「更多 → 已搁置货物」选择火箭。优先修复缺失内容并尝试整船还原。如需保留排查数据，先导出诊断包，包内含玩家数据和原始交割记录，请妥善保管。
+- 如无法还原整船，点「紧急拆船」并确认。救援会放弃船体、舱内建筑和环境，不返还建材。乘员与可还原库存送至目标星球打印舱附近，找不到位置时尝试当地复制人附近。找不到落脚点时保留原单。
+- 暂时无法解析的物品单独保留。补齐对应内容后重启，必要时用「更多 → 还原暂存物品」。如意外退出，请读取最近一份完整的本机存档，核对搁置列表后处理，不要让发送方重发。
+- On the receiving side, open More and select a held rocket. Try restoring the ship first. Export diagnostics before dismantling if needed. Keep the package private because it contains the original transfer and player data.
+- Confirm Salvage to permanently give up the hull, cabin buildings and atmosphere without a construction refund. Crew and compatible inventory move near the destination Printing Pod or a local Duplicant. Without a safe spot, the original shipment stays on hold.
+- Missing items remain in storage. Restart after installing the required content and use More → Restore cargo if needed. After interruption load the latest complete local save and check the held list. Do not resend the ship.
+
+## V0.3.124 联机与异常恢复 / Multiplayer recovery
+
+- 多颗争议星球可分别裁决。清退前保存恢复点，清退期间保护普通存档，清退或写盘失败时尝试读取清退前的本地存档。
+- Resolve disputed planets independently. Save a recovery point before relinquishing a colony, protect intermediate state and attempt a local reload on failure.
+- 只读画面异常按星球重试，允许在应用只读订阅时重连。实际写盘和实体交割仍需完成安全核对。
+- Retry failed previews per planet and reconnect during read-only updates. Real transfers and pending writes retain their safety checks.
+- 火箭还原失败时按清理进度延长等待。缺少模块时请先安装对应内容，再到更多中的已搁置货物重试。无需重新发送火箭。
+- Allow more time while a failed rocket import is being cleaned up. Install any missing content and retry the held rocket under More. Do not send it again.
+
+- 接收方打开「更多」中的「已搁置货物」查看原因。补齐内容后重新检查并重试。继续会请求自动还原，失败后回到列表。删除火箭提醒需确认，仍保留整船。诊断包仅供诊断，请勿公开或重发。
+- Open More and select held cargo on the receiving side. Fix the indicated issue, recheck and retry. Continue schedules automatic recovery. Failed attempts return to the list. Dismissing a rocket reminder requires confirmation and preserves the ship. Keep rescue copies private for diagnosis.
 
 ## V0.3.123 订阅内存优化 / Subscription memory
 

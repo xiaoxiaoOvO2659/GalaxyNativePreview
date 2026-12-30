@@ -124,7 +124,7 @@ namespace GalaxyCoop.Native
         private static bool SaveLocked()
         {
             var mark=SkyMarker();
-            return !internalSave && (FourWriting || Assigning || (pair!=null && pair.Matching) || committing!=null || (four!=null && four.LocalUnsafe370) || finishingScene!=null || (pair!=null && pair.ApplyingScene) ||
+            return !internalSave && (FourWriting || Assigning || (pair!=null && pair.Matching) || committing!=null || (four!=null && (four.LocalUnsafe370 || four.Releasing124)) || finishingScene!=null || (pair!=null && pair.ApplyingScene) ||
                 (pair!=null && pair.Moving) || (mark!=null && (mark.ImpactPlaying || mark.StoryPlaying>0)));
         }
         [HarmonyPatch(typeof(Game),"CanSave")]
@@ -258,6 +258,8 @@ namespace GalaxyCoop.Native
             private string journalKind378;
             private string SaveTransfer(string prefix,Guid id)
             {
+                if(four!=null && four.Releasing124 && !prefix.StartsWith("Four-Relinquish-W",StringComparison.Ordinal))
+                    throw new IOException(LocaleGT.T("正在处理交割或改派，暂时无法保存。"));
                 if(four!=null && four.LocalUnsafe370)throw new IOException(LocaleGT.T("本地交割中断，请重读安全档"));
                 string folder=Path.GetDirectoryName(SaveLoader.GetActiveSaveFilePath());
                 // An imported save may live outside the directory used for local recovery.
@@ -274,7 +276,9 @@ namespace GalaxyCoop.Native
                 string before=!fourLane?null:prefix=="Transit"?"发射前":prefix=="BeforeWarp"?"传送前":prefix=="Orbital"?"投放前":null;
                 string path=before!=null || prefix=="Four-Manual"?NewLocalSave():Path.Combine(folder,"Galaxy-"+prefix+"-"+System.DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff")+"-"+Guid.NewGuid().ToString("N").Substring(0,8)+".sav");
                 // A torn file must never be selected by journal/recovery scans.
-                string output=journal?path+".partial":path;
+                bool rescue125=prefix=="Four-Rescue125";
+                if(rescue125)path=NewLocalSave();
+                string output=journal || rescue125?path+".partial":path;
                 if(File.Exists(path) || File.Exists(output))throw new IOException("交割存档保存失败，未确认 "+id);
                 try{
                     try{
@@ -296,12 +300,13 @@ namespace GalaxyCoop.Native
                         if(file.Length<1024)throw new IOException("交割存档不完整");
                         file.Flush(true);
                     }
-                    if(journal){
+                    if(journal || rescue125){
                         File.Move(output,path);
+                        if(rescue125)SaveLoader.SetActiveSaveFilePath(path);
                         if(KCrashReporter.MOST_RECENT_SAVEFILE==output)KCrashReporter.MOST_RECENT_SAVEFILE=path;
                     }
                 }finally{
-                    if(journal && background378==null && File.Exists(output))try{File.Delete(output);}catch(IOException){}catch(UnauthorizedAccessException){}
+                    if((journal || rescue125) && background378==null && File.Exists(output))try{File.Delete(output);}catch(IOException){}catch(UnauthorizedAccessException){}
                 }
                 if(before!=null)four.Remember(path,before,true,this);
                 return path;

@@ -177,6 +177,7 @@ namespace GalaxyCoop.Native
             rateAt=now;lastIn=rx;lastOut=tx;
         }
         private bool queuePanel;
+        private string rescuePath124,rescueKey124;
         private int heldIndex;
         private string deleteHeld;
         private float confirmHeldUntil;
@@ -191,11 +192,21 @@ namespace GalaxyCoop.Native
                 heldIndex=Mathf.Clamp(heldIndex,0,list.Length-1);
                 string key=list[heldIndex];
                 Text(new Rect(24,70,460,48),LocaleGT.T("已搁置货物")+"    "+(heldIndex+1)+" / "+list.Length,light,19);
-                Text(new Rect(24,125,460,45),"ID  "+key.Split('/')[2],mint,15);
+                Text(new Rect(24,110,460,45),"ID  "+key.Split('/')[2],mint,15);
                 if(Time.realtimeSinceStartup>confirmHeldUntil)deleteHeld=null;
                 bool dropping=deleteHeld==key,resuming=deleteHeld=="+"+key;
                 bool rocket119=NativeMod.HeldRocket119(key);
-                Text(new Rect(24,174,465,64),rocket119 && !resuming?LocaleGT.T(dropping?"仅删除提醒，火箭、乘员和货物保留，可手动还原。":"火箭已搁置，人员及货物保留，可在搁置列表重试"):dropping?"确认永久丢弃这批货物？":resuming?"确认转入自动还原？暂时无法解析的物品将保留原始数据。":"重试只还原本笔。继续转入自动还原。搁置保留原始数据，删除仅丢弃本笔货物。",muted,15);
+                if(rocket119 && deleteHeld=="!"+key){
+                    Text(new Rect(24,159,465,108),"确认永久拆除这艘火箭？乘员及库存将转移到目标星球，无法解析的物品暂存。船体、舱内建筑和环境不会保留。",light,16);
+                    if(Hit(new Rect(20,282,222,42),"取消",tile,light,15))deleteHeld=null;
+                    if(Hit(new Rect(252,282,222,42),"确认拆船",plum,light,15)){
+                        deleteHeld=null;
+                        if(!NativeMod.RequestDismantle125(key))SetStatus(LocaleGT.T("请等待交割和订阅结束"));
+                    }
+                    return;
+                }
+                if(rocket119 && !resuming && !dropping)Text(new Rect(24,154,465,90),NativeMod.RocketNote124(key),light,15,TextAnchor.MiddleLeft,false,false);
+                else Text(new Rect(24,174,465,64),rocket119?LocaleGT.T(dropping?"仅删除提醒，火箭、乘员和货物保留，可手动还原。":"确认自动还原整艘火箭？失败后将返回搁置列表，无需重新发送。"):dropping?"确认永久丢弃这批货物？":resuming?"确认转入自动还原？暂时无法解析的物品将保留原始数据。":"重试只还原本笔。继续转入自动还原。搁置保留原始数据，删除仅丢弃本笔货物。",muted,15);
                 if(Hit(new Rect(20,250,112,40),"‹",tile,light,17)){heldIndex--;deleteHeld=null;}
                 if(Hit(new Rect(141,250,112,40),"›",tile,light,17)){heldIndex++;deleteHeld=null;}
                 if(Hit(new Rect(264,250,210,40),"返回",tile,light,15)){queuePanel=false;deleteHeld=null;}
@@ -206,6 +217,15 @@ namespace GalaxyCoop.Native
                         deleteHeld=null;
                     }
                 }else{
+                    if(rocket119){
+                        if(Hit(new Rect(20,358,140,40),"重新检查",tile,mint,15))NativeMod.CheckRocket124(key);
+                        if(Hit(new Rect(171,358,155,40),"导出诊断包",tile,light,15)){
+                            rescueKey124=key;rescuePath124=NativeMod.ExportRocket124(key);
+                        }
+                        if(Hit(new Rect(337,358,137,40),"紧急拆船",plum,light,15)){deleteHeld="!"+key;confirmHeldUntil=Time.realtimeSinceStartup+30;}
+                        if(rescueKey124!=key)Text(new Rect(24,406,465,70),"保留整船、乘员和货物，无需重发。重新检查不会生成火箭。诊断包仅供排查，含玩家数据，请妥善保管。",muted,14);
+                        if(rescueKey124==key)Text(new Rect(24,402,465,85),rescuePath124==null?LocaleGT.T("导出失败，请检查本地目录和磁盘空间"):LocaleGT.T("诊断包已导出")+"\n"+rescuePath124,muted,13,TextAnchor.MiddleLeft,false,false);
+                    }
                     if(Hit(new Rect(20,305,106,42),"重试",tile,mint,15))NativeMod.RetryStoredOne(key);
                     if(Hit(new Rect(136,305,106,42),"继续",tile,light,15)){deleteHeld="+"+key;confirmHeldUntil=Time.realtimeSinceStartup+15;}
                     if(Hit(new Rect(252,305,106,42),"搁置",tile,light,15)){heldIndex=(heldIndex+1)%list.Length;if(list.Length==1)queuePanel=false;}

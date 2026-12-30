@@ -52,7 +52,7 @@ namespace GalaxyCoop.Native {
         private const int PeerMagic=0x31445047;
         private static int PeerPort(int lo,int hi){return hi<4?39778+lo*2+hi-1:(hi<220?40100:5000)+hi*(hi-1)/2+lo;}
         private bool SwitchReady {get{return !Frozen && !damaged && !InChange &&
-            retiring<0 && committing==null && !Applying && activeSave==null;}}
+            retiring<0 && committing==null && (!Applying || Codec.PreviewOnly121) && activeSave==null;}}
         internal bool SafeSwitch {get{return SwitchReady && !ownershipPending && clashes.Count==0 && Game.Instance.CanSave();}}
         // Claims require the coordinator. Restore the route before asking it to reconcile them.
         // Destructive handoffs, save writes and staged copies still own the local scene.
@@ -218,7 +218,7 @@ namespace GalaxyCoop.Native {
                 // connection. Ask for a fresh hello without applying that fragment.
                 if(request && p.Instance!=idCall && serial>1)throw new TimeoutException();
                 if(request && p.Instance!=idCall && serial==1 && idCall!=Guid.Empty){
-                    if(Online(i) || Applying || committing!=null)throw new TimeoutException();
+                    if(Online(i) || (Applying && !Codec.PreviewOnly121) || committing!=null)throw new TimeoutException();
                     NewPipe(i,idCall);p=links[i];
                 }
                 if(request && p.Sequence>0 && !Online(i))throw new TimeoutException();
@@ -343,7 +343,7 @@ namespace GalaxyCoop.Native {
 
                     c.Next=now+(links[i].Send==null && links[i].Receive==null?PortraitDelay(i,.32f):0);
                 }
-                if(now<c.Next || Applying || committing!=null || (meshSteam && !SteamLobby.Instance.MeshReady(c.Steam,now)))continue;
+                if(now<c.Next || (Applying && !Codec.PreviewOnly121) || committing!=null || (meshSteam && !SteamLobby.Instance.MeshReady(c.Steam,now)))continue;
                 if(c.Call==Guid.Empty || (links[i].Sequence>0 && !Online(i))){
                     c.Call=Guid.NewGuid();NewPipe(i,c.Call);
                 }

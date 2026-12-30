@@ -378,6 +378,7 @@ namespace GalaxyCoop.Native
                 if(!incomplete)
                     foreach(var stale in old)GameplayEventManager.Instance.RemoveActiveEvent(stale,"Host resolved shower");
             }
+            private static float nextStorm127;
             private static void ApplyStorm112(List<GameplayEventInstance> old,HashSet<Guid> seen,Guid id,
                 int world,string name,AxialI hex,float speed,float energy,float eta){
                     var kind=StormType(name,world);
@@ -385,7 +386,25 @@ namespace GalaxyCoop.Native
                         energy>=0 && energy<=600 && eta>=0 && eta<float.PositiveInfinity))
                         throw new InvalidDataException("陨石航迹无效 W"+world+" "+id+" v="+speed+" eta="+eta+" progress="+energy);
                     var e=old.SingleOrDefault(x=>Cloud(x).GetComponent<ShowerIdentity>()!=null && Cloud(x).GetComponent<ShowerIdentity>().Id==id.ToString());
-                    if(e==null)e=InstallStorm(kind,world,hex,eta);
+                    if(e==null){
+                        // A valid hex on the sender may have no route on this client's chart.
+                        // Setup dereferences CurrentPath.Count in a later Unity spawn callback.
+                        var target=ClusterManager.Instance.GetWorld(world).GetComponent<ClusterGridEntity>();
+                        var source=Assets.TryGetPrefab(kind.GetClusterMapMeteorShowerID());
+                        var selector=source==null?null:source.GetComponent<ClusterDestinationSelector>();
+                        string reason="missing local target or traveler";
+                        if(target==null || selector==null || source.GetComponent<ClusterTraveler>()==null ||
+                           !ClusterGrid.Instance.IsValidCell(target.Location) ||
+                           ClusterGrid.Instance.GetPath(hex,target.Location,selector,out reason,selector.dodgesHiddenAsteroids)==null){
+                            if(Time.realtimeSinceStartup>=nextStorm127){
+                                nextStorm127=Time.realtimeSinceStartup+30;
+                                Debug.LogWarning("[Galaxy Sky] deferred mirror W"+world+" "+name+" no local route: "+reason);
+                            }
+                            return;
+                        }
+                        if(hex==target.Location || eta<=0)return;
+                        e=InstallStorm(kind,world,hex,eta);
+                    }
                     else old.Remove(e);
                     if(e.worldId!=world || e.gameplayEvent!=kind)throw new InvalidDataException("陨石事件分叉");
                     var obj=Cloud(e);

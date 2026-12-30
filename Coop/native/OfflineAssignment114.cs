@@ -162,6 +162,59 @@ namespace GalaxyCoop.Native {
             }
             throw new IOException(LocaleGT.T("改派保存不完整"));
         }
+        private Decision114 release124;
+        internal bool Releasing124 {get{return release124!=null;}}
+        private void StartRelease124(int id,int winner){
+            if(release124!=null || current114!=null || committing!=null || Applying ||
+               activeSave!=null || delayedSaves.Count!=0 || LocalUnsafe370 || !Game.Instance.CanSave())
+                throw new IOException(LocaleGT.T("正在处理交割或改派，暂时无法保存。"));
+            var d=new Decision114{World=id,To=winner,ActiveBefore=SaveLoader.GetActiveSaveFilePath()};
+            try{
+                d.Before=Checkpoint("Manual");
+                d.DigestBefore=Digest(d.Before);
+                string folder=Path.Combine(FreightRoot,"Four","Takeovers",LocalId);
+                Directory.CreateDirectory(folder);
+                d.Backup=Path.Combine(folder,"Release-W"+id+"-"+Guid.NewGuid().ToString("N")+".sav");
+                PublishCopy386(d.Before,d.Backup,d.DigestBefore,".ok","改派保存不完整");
+                IndexDecision114(d.Before,"星球改派前");
+                StageDecision117(Mark,d);
+            }catch{
+                if(d.Undo!=null)d.Undo();
+                SaveLoader.SetActiveSaveFilePath(d.ActiveBefore);throw;
+            }
+            release124=d;retiring=id;d.LastProgress=Time.realtimeSinceStartup;
+            try{
+                if(Mark.OfflineClaims==null)Mark.OfflineClaims=new int[0];
+                Codec.DetachColony(id);YieldReserve110(id,winner);
+            }catch(Exception ex){RestoreRelease124(d,ex);}
+        }
+        private void TickRelease124(){
+            var d=release124;
+            try{
+                if(Components.LiveMinionIdentities.GetWorldItems(d.World).Count!=0 || !CanWriteGroup()){
+                    if(Time.realtimeSinceStartup-d.LastProgress<100)return;
+                    throw new TimeoutException("Release W"+d.World);
+                }
+                Checkpoint("Relinquish-W"+d.World);
+                retiring=-1;release124=null;
+            }catch(Exception ex){RestoreRelease124(d,ex);}
+        }
+        private void RestoreRelease124(Decision114 d,Exception error){
+            // Detached native passengers require a verified reload. Never replay cargo or publish a release here.
+            Debug.LogWarning("[GT release] rollback W"+d.World+" "+error);
+            damaged=true;d.Undo();release124=null;retiring=-1;
+            string note=LocaleGT.T("清退失败，正在恢复清退前存档")+" W"+d.World;
+            try{
+                var path=RecoveryPath117(d);
+                SafetyAlert(note);
+                LoadingOverlay.Load(()=>{
+                    if(four!=this || ClosingRoom)return;
+                    try{historyLoad349=true;LoadScreen.DoLoad(path);}
+                    catch(Exception ex){LoadingOverlay.Clear();SafetyAlert(path+" "+ex.Message);}
+                    finally{historyLoad349=false;}
+                });
+            }catch(Exception ex){SafetyAlert(d.Backup+" "+ex.Message);}
+        }
         private bool RollbackDecision117(Exception error){
             if(!TakeoverLocked117)return false;
             var d=current114;

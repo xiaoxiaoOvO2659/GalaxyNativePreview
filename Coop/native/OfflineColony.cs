@@ -229,7 +229,7 @@ namespace GalaxyCoop.Native
                     foreach(var module in c.ModuleInterface.ClusterModules)RetireStores(module.Get().gameObject);
                     c.DestroyCraftAndModules();
                 }
-                replica.OwnerBuildings.Remove(id);
+                if(replica.OwnerBuildings!=null)replica.OwnerBuildings.Remove(id);
                 replica.OfflineClaims=replica.OfflineClaims.Where(x=>x!=id).ToArray();
                 if(replica.ColonyBackups!=null)replica.ColonyBackups.Remove(id);
                 replica.Relinquished=(replica.Relinquished??new int[0]).Concat(new[]{id}).Distinct().ToArray();

@@ -586,6 +586,8 @@ namespace GalaxyCoop.Native
             private readonly Queue<WorldRequest> orders = new Queue<WorldRequest>();
             private readonly Dictionary<int, WorldChange> pendingTerrain = new Dictionary<int, WorldChange>();
             private readonly List<int> rendered = new List<int>();
+            private float initialSent126;
+            private int initialLoss126;
             private Task<byte[]> request;
             private byte[] checkpoint;
             private byte[] hash;
@@ -622,16 +624,28 @@ namespace GalaxyCoop.Native
                 if (Steam != null && (!Steam.Connected || Steam.LobbyId != LobbyId))
                     throw new IOException("Steam room disconnected");
                 if (waitingForGame || mirrorScene || Time.realtimeSinceStartup < nextPoll) return;
-                if (request == null)
-                {
-                    request = exchange(WorldProtocol.Request(checkpoint == null ? WorldRequestKind.Info : WorldRequestKind.Chunk,
-                        session, checkpoint == null ? 0 : chunk));
+                byte[] bytes;
+                try{
+                    if(request==null){
+                        initialSent126=Time.realtimeSinceStartup;
+                        request=exchange(WorldProtocol.Request(checkpoint==null?WorldRequestKind.Info:WorldRequestKind.Chunk,
+                            session,checkpoint==null?0:chunk));
+                        return;
+                    }
+                    if(!request.IsCompleted){
+                        if(!FourGuest || Time.realtimeSinceStartup-initialSent126<135f)return;
+                        request.ContinueWith(t=>{var ignored=t.Exception;},TaskContinuationOptions.OnlyOnFaulted);
+                        request=null;throw new TimeoutException();
+                    }
+                    var completed=request;request=null;
+                    bytes=completed.GetAwaiter().GetResult();initialLoss126=0;
+                }catch(Exception e){
+                    if(!FourGuest || e is InvalidDataException || !(e is IOException || e is TimeoutException ||
+                       e is OperationCanceledException || e is System.Net.Sockets.SocketException))throw;
+                    initialLoss126=Math.Min(8,initialLoss126+1);nextPoll=Time.realtimeSinceStartup+initialLoss126;
+                    if(initialLoss126==1)Show(LocaleGT.T("初始档下载中断，正在从当前分片重试。"));
                     return;
                 }
-
-                if (!request.IsCompleted) return;
-                byte[] bytes = request.GetAwaiter().GetResult();
-                request = null;
                 if (checkpoint == null)
                 {
                     int size;
@@ -646,7 +660,7 @@ namespace GalaxyCoop.Native
                     return;
                 }
 
-                WorldProtocol.ReadChunk(bytes, chunk++, checkpoint);
+                WorldProtocol.ReadChunk(bytes, chunk, checkpoint);chunk++;
                 if (chunk <= (checkpoint.Length - 1) / WorldProtocol.ChunkSize) return;
                 using (var algorithm = SHA256.Create())
                     if (!Match(hash, algorithm.ComputeHash(checkpoint)))
@@ -657,11 +671,7 @@ namespace GalaxyCoop.Native
                     initialId=session;
                     path=FourPath(session,initialSeat);
                     Directory.CreateDirectory(Path.GetDirectoryName(path));
-                    using(var output=new FileStream(path,FileMode.CreateNew)){
-                        output.Write(checkpoint,0,checkpoint.Length);
-                        output.Flush(true);
-                    }
-                    MapContent.CheckHeader(path,common);
+                    InstallInitial126(path,checkpoint,common);
                     checkpoint=null;waitingForGame=true;
                     LoadFour(path);return;
                 }
