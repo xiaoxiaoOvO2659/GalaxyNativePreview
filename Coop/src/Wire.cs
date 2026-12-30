@@ -77,14 +77,16 @@ namespace GalaxyCoop {
                 return f;
             }
         }
-        internal static byte[] Exchange(IPAddress address,int port,string key,byte[] request,int replyWaitMs=20000){
+        internal static byte[] Exchange(IPAddress address,int port,string key,byte[] request,int replyWaitMs=20000,int connectWaitMs=0){
             using(var c=new TcpClient()){
-                c.ReceiveTimeout=20000;c.SendTimeout=replyWaitMs>=45000?15000:5000;c.NoDelay=true;
+                // Shorten only establishment and the server's initial challenge.
+                // The authenticated response can include a slow durable save.
+                c.ReceiveTimeout=connectWaitMs>0?connectWaitMs:20000;c.SendTimeout=replyWaitMs>=45000?15000:5000;c.NoDelay=true;
                 // The socket owns the connection's completion handle. Do not
                 // dispose an IAsyncResult wait handle while a callback can still signal it.
                 var connect=c.ConnectAsync(address,port);
                 try{
-                    if(!connect.Wait(replyWaitMs>=45000?12000:3000)){
+                    if(!connect.Wait(connectWaitMs>0?connectWaitMs:replyWaitMs>=45000?12000:3000)){
                         connect.ContinueWith(t=>{t.Exception.Handle(_=>true);},
                             System.Threading.Tasks.TaskContinuationOptions.OnlyOnFaulted);
                         throw new TimeoutException();

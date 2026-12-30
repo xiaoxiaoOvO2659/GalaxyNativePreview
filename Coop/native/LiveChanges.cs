@@ -105,6 +105,9 @@ namespace GalaxyCoop.Native {
         }
         private sealed partial class Pipe {
             internal int Watch=-1,Mask,PeerGeneration,Generation,LocalMask,LocalView=-1,Delivered;
+            // The request serial is shared by all of a publisher's worlds. Only
+            // a snapshot containing this world can supersede its live updates.
+            internal readonly Dictionary<int,int> LiveBaseline117=new Dictionary<int,int>();
             internal bool Resync;
             internal readonly Dictionary<int,int> DirtyCells=new Dictionary<int,int>();
             internal readonly Queue<int> CellOrder=new Queue<int>();
@@ -137,7 +140,7 @@ namespace GalaxyCoop.Native {
             if(instance==Guid.Empty || damaged || Frozen || change!=null || !Online(seat))return -1;
             var cm=ClusterManager.Instance;
             int id=cm.activeWorldId;
-            if(id<0 || SeatOf(Mark,id)!=seat || !ReadOnlyWorld(id) || Views.Rule(id).StreamMask==0)return -1;
+            if(id<0 || Disputed(id) || SeatOf(Mark,id)!=seat || !ReadOnlyWorld(id) || Views.Rule(id).StreamMask==0)return -1;
             var w=cm.GetWorld(id);
             return w!=null && w.IsDiscovered && !w.IsModuleInterior?id:-1;
         }
@@ -190,24 +193,43 @@ namespace GalaxyCoop.Native {
         }
         private void Follow(int i){
             var p=links[i];
-            int id=StreamWorld(i),mask=id<0 || Disputed(id)?0:Views.Rule(id).StreamMask;
+            int id=StreamWorld(i),mask=id<0?0:Views.Rule(id).StreamMask;
             // Keep the last detailed readings until the next scheduled or manual snapshot.
             if((mask&Detail)!=0 && Pressure(i)>0)mask&=~Detail;
             if(p.LocalView==id && p.LocalMask==mask)return;
             p.Generation++;p.LocalView=id;p.LocalMask=mask;p.Changes.Clear();
         }
-        private void Correct(int id){
-            if(id<0 || SeatOf(Mark,id)==me)return;
-            Timer(id).Due=new double[8];nextViewTick=0;ChangeResets++;
+        internal void Correct(int seat,int id){
+            if(id<0 || seat==me || SeatOf(Mark,id)!=seat || Disputed(id))return;
+            // Follow may already have moved the player to another world.
+            var p=links[seat];
+            if(p.LocalView==id){
+                p.Changes.Clear();
+                if(!p.MissingBaseline.Contains(id))p.Generation++;
+            }
+            ChangeResets++;
+            RetryViewWorld(seat,id);
         }
         internal byte[] AttachChanges(int i,byte[] body){
+            try{return EncodeChanges(i,body);}
+            catch(Exception ex){
+                PairRoom.ViewWarning("event stream P"+(i+1),ex);
+                var p=links[i];
+                if(p.Watch>=0)p.Resync=true;
+                // Leave the independently encoded freight and chat intact.
+                var plain=new byte[body.Length+2];
+                Buffer.BlockCopy(body,0,plain,2,body.Length);
+                return plain;
+            }
+        }
+        private byte[] EncodeChanges(int i,byte[] body){
             Follow(i);var p=links[i];
             using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
                 w.Write((ushort)0);
                 int room=Math.Min(12288,LaneLimit-body.Length-2);
                 if(room>=15){
                     w.Write(p.LocalView);w.Write(p.LocalMask);w.Write(p.Generation);
-                    if(p.Watch>=0 && CanPublishCrew(p.Watch) && p.Requested>0 && p.ToCapture==null &&
+                    if(p.Watch>=0 && !Disputed(p.Watch) && CanPublishCrew(p.Watch) && p.Requested>0 && p.ToCapture==null &&
                         (p.Resync || p.DirtyCells.Count>0) && Time.realtimeSinceStartup>=p.NextBatch && room>=256){
                         var cells=p.RegionalBatch(Grid.WidthInCells);
                         byte[] data=null;int layers=0;
@@ -242,22 +264,31 @@ namespace GalaxyCoop.Native {
                 return s.ToArray();
             }
         }
-        internal void ReceiveChanges(int i,BinaryReader r){
-            int n=r.ReadUInt16();
-            if(n==0)return;
-            if(n>r.BaseStream.Length-r.BaseStream.Position)throw new IOException("实时订阅包不完整");
+        internal bool ReceiveChanges(int i,BinaryReader r){
+            int n=r.BaseStream.Length-r.BaseStream.Position<2?-1:r.ReadUInt16();
+            if(n<0 || n>=r.BaseStream.Length-r.BaseStream.Position){
+                // No trustworthy start for the next field. Never parse or
+                // acknowledge freight from this frame; the next poll retries.
+                PairRoom.ViewWarning("events P"+(i+1),new IOException("实时订阅包不完整"));
+                Correct(i,links[i].LocalView);
+                return false;
+            }
+            if(n==0)return true;
             long end=r.BaseStream.Position+n;
             try{
                 if(n<12 || n>12288)throw new IOException("实时订阅包不完整");
                 DecodeChanges(i,r,n);
             }catch(Exception ex){
                 PairRoom.ViewWarning("events P"+(i+1),ex);
-                links[i].Changes.Clear();Correct(links[i].LocalView);
+                Correct(i,links[i].LocalView);
             }finally{r.BaseStream.Position=end;}
+            return true;
         }
         private void DecodeChanges(int i,BinaryReader r,int n){
             var p=links[i];
             int id=r.ReadInt32(),mask=r.ReadInt32(),generation=r.ReadInt32();
+            // Older clients keep the world ID when suspending a disputed view.
+            if(id>=0 && id<=254 && mask==0)id=-1;
             if(id< -1 || id>254 || mask<0 || mask>63 || generation<0 || (id<0)!=(mask==0))
                 throw new IOException("实时订阅范围无效");
             if(id!=p.Watch || mask!=p.Mask || generation!=p.PeerGeneration){
@@ -269,25 +300,42 @@ namespace GalaxyCoop.Native {
             ChangeRx+=n-12;Follow(i);
             if(ev.Generation!=p.Generation || ev.World!=p.LocalView || ev.World<0)return;
             if(ev.Version<=0 || ev.Version>p.Ask || (ev.Layers&~p.LocalMask)!=0)throw new IOException("实时订阅基准或图层无效");
-            if(ev.Layers==0 || p.Changes.Count>=32){p.Changes.Clear();Correct(ev.World);return;}
+            if(ev.Layers==0 || p.Changes.Count>=32){Correct(i,ev.World);return;}
             p.Changes.Enqueue(ev);
+        }
+        internal void AppliedLiveChange(int world,int count){
+            ChangeCells+=count;ChangeBatches++;
+            Timer(world).Last=LastView=Time.realtimeSinceStartup;
         }
         private bool ApplyChanges(){
             for(int i=0;i<Size;i++){
                 var p=links[i];if(i==me || p.Changes.Count==0)continue;
-                Follow(i);if(p.Changes.Count==0)continue;
+                try{Follow(i);}
+                catch(Exception ex){
+                    PairRoom.ViewWarning("follow P"+(i+1),ex);
+                    Correct(i,p.LocalView);
+                    continue;
+                }
+                if(p.Changes.Count==0)continue;
                 var ev=p.Changes.Peek();
-                if(ev.Version>p.Delivered)continue;
+                if(ev.Version==p.Ask && p.Awaiting!=null && p.Awaiting.Layers.ContainsKey(ev.World))continue;
                 p.Changes.Dequeue();
-                if(Disputed(ev.World) || p.MissingBaseline.Contains(ev.World) || ev.Version<p.Delivered || !confirmed[i] || ev.World!=p.LocalView || ev.Generation!=p.Generation)continue;
+                if(Disputed(ev.World) || p.MissingBaseline.Contains(ev.World) || !confirmed[i] || ev.World!=p.LocalView || ev.Generation!=p.Generation)continue;
+                int since;
+                if(!p.LiveBaseline117.TryGetValue(ev.World,out since)){
+                    if(p.Awaiting==null || !p.Awaiting.Layers.ContainsKey(ev.World))Correct(i,ev.World);
+                    continue;
+                }
+                if(ev.Version<since)continue;
                 try{
                     p.ChangedSince.Add(ev.World);
-                    ChangeCells+=Codec.BeginChanges(i,ev.World,ev.Layers,ev.Data);ChangeBatches++;
-                    Timer(ev.World).Last=LastView=Time.realtimeSinceStartup;
+                    int count=Codec.BeginChanges(i,ev.World,ev.Layers,ev.Data);
+                    if(count>0)AppliedLiveChange(ev.World,count);
                 }catch(Exception ex){
-                    if(Codec.FourStaged){damaged=true;throw;}
-                    PairRoom.ViewWarning("events W"+ev.World,ex);
-                    p.Changes.Clear();Correct(ev.World);
+                    if(!Codec.TryRecoverLiveChange(ex)){
+                        PairRoom.ViewWarning("events W"+ev.World,ex);
+                        Correct(i,ev.World);
+                    }
                 }
                 return true;
             }

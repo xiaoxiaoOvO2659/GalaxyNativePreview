@@ -86,6 +86,10 @@ namespace GalaxyCoop.Native
                 if(!FourSave)return true;
                 int world=ClusterUtil.GetAsteroidWorldIdAtLocation(__0);
                 if(!ReadOnlyWorld(world))return true;
+                if(OrbitApproach118(__instance,world)){
+                    __result=true;
+                    return false;
+                }
                 var lane=FreightFor(world);
                 var pad=__instance.ModuleInterface.GetClusterDestinationSelector().GetDestinationPad(__0);
                 __result=lane!=null && lane.PeerDestination(world) &&
@@ -117,6 +121,7 @@ namespace GalaxyCoop.Native
                 if(!FourSave)return true;
                 int world=ClusterUtil.GetAsteroidWorldIdAtLocation(__0);
                 if(!ReadOnlyWorld(world))return true;
+                if(!OrbitTarget118(__instance,world))return false;
                 var lane=FreightFor(world);
                 if(lane!=null && __instance.Location==__0 && lane.PeerDestination(world))
                     lane.Wait379(__instance,world,Chosen379(__instance,world,__1));
@@ -263,10 +268,6 @@ namespace GalaxyCoop.Native
             private int queryWorld379=-1,ownerWorld379=-1;
             private readonly Dictionary<Clustercraft,int> orbit379=new Dictionary<Clustercraft,int>();
             private float retry379,notice379;
-            private bool StateOfRemote379(int cell){
-                PadState state;
-                return remotePadStates.TryGetValue(cell,out state) && state==PadState.Free;
-            }
             private static int[] Shape379(Clustercraft ship){
                 var dims=new List<int>();
                 foreach(var m in ship.ModuleInterface.ClusterModules){
@@ -328,26 +329,50 @@ namespace GalaxyCoop.Native
                 if(ship!=null && orbit379.ContainsKey(ship))orbit379[ship]=chosen;
             }
             internal void Wait379(Clustercraft ship,int world,int chosen){
-                if(!PeerDestination(world) || ship==null || landingPads.ContainsKey(ship.gameObject))return;
+                if(!PeerDestination(world) || !OrbitTarget118(ship,world) || landingPads.ContainsKey(ship.gameObject))return;
                 orbit379[ship]=chosen;
                 retry379=0;
             }
+            private bool CanHandOff118(Clustercraft ship,int world){
+                if(!PeerDestination(world) || !OrbitTarget118(ship,world) || laneSession==null ||
+                    laneSession.Disputed(world) || four.Locked(ship) || MiningLock(ship))return false;
+                var tag=ship.GetComponent<FlightIdentity>();
+                Guid id;
+                return tag!=null && !tag.Retiring && tag.Launcher==binding.Local.ToString() && tag.Owner==tag.Launcher &&
+                    Guid.TryParse(tag.Flight,out id) && id!=Guid.Empty && tag.Source!=world &&
+                    LocalPlanet(tag.Source) && !laneSession.Disputed(tag.Source);
+            }
+            private static int OrbitAnchor118(int world){
+                var target=ClusterManager.Instance.GetWorld(world);
+                return Grid.XYToCell(target.WorldOffset.x+target.WorldSize.x/2,target.WorldOffset.y+target.WorldSize.y/2);
+            }
             private void RetryOrbit379(){
-                if(!fourLane || orbit379.Count==0 || !TradeReady || Time.realtimeSinceStartup<retry379)return;
+                if(!fourLane || !TradeReady || Time.realtimeSinceStartup<retry379 || ClusterGrid.Instance==null)return;
                 retry379=Time.realtimeSinceStartup+1;
+                // The vanilla arrival event is not replayed on load/reconnect.
+                // Never infer a transfer from proximity or an intermediate path cell.
+                foreach(var craft in Components.Clustercrafts.Items){
+                    if(craft==null || craft.Status!=Clustercraft.CraftStatus.InFlight || orbit379.ContainsKey(craft) ||
+                        !ClusterGrid.Instance.IsValidCell(craft.Location))continue;
+                    int at=ClusterUtil.GetAsteroidWorldIdAtLocation(craft.Location);
+                    if(at<0 || !PeerDestination(at) || !OrbitTarget118(craft,at))continue;
+                    var identity=craft.GetComponent<FlightIdentity>();
+                    if(identity==null || identity.LandingCell>=0 || identity.Retiring)continue;
+                    orbit379[craft]=Chosen379(craft,at,null);
+                }
+                if(orbit379.Count==0)return;
                 foreach(var entry in orbit379.ToArray()){
                     var ship=entry.Key;
-                    if(ship==null || ship.Status!=Clustercraft.CraftStatus.InFlight ||
-                        ship.ModuleInterface.GetClusterDestinationSelector().GetDestination()!=ship.Location){
+                    if(ship==null || ship.Status!=Clustercraft.CraftStatus.InFlight || !ClusterGrid.Instance.IsValidCell(ship.Location)){
                         orbit379.Remove(ship);continue;
                     }
                     int world=ClusterUtil.GetAsteroidWorldIdAtLocation(ship.Location);
-                    if(world<0 || !PeerDestination(world) || (entry.Value>=0 && Grid.WorldIdx[entry.Value]!=world)){
+                    if(world<0 || !PeerDestination(world) || !OrbitTarget118(ship,world)){
                         orbit379.Remove(ship);continue;
                     }
-                    if(four.Locked(ship))continue;
-                    int cell=Choose379(world,entry.Value,true);
-                    if(cell<0)continue;
+                    if(!CanHandOff118(ship,world))continue;
+                    int cell=peerOrbit118?OrbitAnchor118(world):Choose379(world,entry.Value,true);
+                    if(!Grid.IsValidCell(cell) || Grid.WorldIdx[cell]!=world)continue;
                     QueueCell379(ship,cell);
                     if(landingPads.ContainsKey(ship.gameObject))return;
                 }
@@ -415,6 +440,23 @@ namespace GalaxyCoop.Native
             {
                 int cell;
                 if(!landingPads.TryGetValue(pod,out cell))return true;
+                var ship=pod.GetComponent<Clustercraft>();
+                if(fourLane){
+                    int to=Grid.IsValidCell(cell)?Grid.WorldIdx[cell]:-1;
+                    if(to<0 || ship==null || !CanHandOff118(ship,to)){
+                        // Before the pre-departure save nothing has been detached.
+                        var pending=pod.GetComponent<FlightIdentity>();
+                        if(pending!=null){pending.LandingCell=-1;pending.Handoff=null;}
+                        if(ship!=null)orbit379.Remove(ship);
+                        landingPads.Remove(pod);departures.Dequeue();
+                        padProbe=Guid.Empty;outgoing379=null;
+                        return false;
+                    }
+                    if(peerOrbit118){
+                        orbit379.Remove(ship);padProbe=Guid.Empty;outgoing379=null;
+                        return true;
+                    }
+                }
                 if(padProbe==Guid.Empty){
                     if(fourLane){
                         outgoing379=Shape379(pod.GetComponent<Clustercraft>());queryWorld379=Grid.WorldIdx[cell];
@@ -423,16 +465,13 @@ namespace GalaxyCoop.Native
                 }
                 if(receivedEcho!=padProbe)return false;
                 padProbe=Guid.Empty;
-                var ship=pod.GetComponent<Clustercraft>();
                 if(fourLane){
                     int world=Grid.WorldIdx[cell],requested;
                     bool automatic=orbit379.TryGetValue(ship,out requested);
                     if(!automatic)requested=cell;
                     int slot=Choose379(world,requested,true);
                     var tag=ship.GetComponent<FlightIdentity>();
-                    if(slot>=0 && ship.Status==Clustercraft.CraftStatus.InFlight && PeerDestination(world) &&
-                        (!automatic || (ClusterUtil.GetAsteroidWorldIdAtLocation(ship.Location)==world && ship.ModuleInterface.GetClusterDestinationSelector().GetDestination()==ship.Location)) && !four.Locked(ship) &&
-                        outgoing379!=null && outgoing379.SequenceEqual(Shape379(ship))){
+                    if(slot>=0 && outgoing379!=null && outgoing379.SequenceEqual(Shape379(ship))){
                         tag.LandingCell=landingPads[pod]=slot;
                         orbit379.Remove(ship);
                         return true;
@@ -492,6 +531,11 @@ namespace GalaxyCoop.Native
             {
                 var route=ReadRoute(cabin,true);
                 ValidateTransfer(cabin,route.From,route.To);
+                if(IsOrbitRocket118(cabin)){
+                    if(!fourLane)throw new InvalidDataException("跨星交割归属无效 "+route);
+                    heldPad=-1;
+                    return true;
+                }
                 int cell=BitConverter.ToInt32(cabin,12);
                 var pad=PadAt(cell);
                 if(pad!=null && StateOf(pad)==PadState.Free && (!fourLane || Fits379(pad,Manifest379(cabin)))){
@@ -518,7 +562,7 @@ namespace GalaxyCoop.Native
             internal bool RouteLanding(Clustercraft ship,LaunchPad pad)
             {
                 if(fourLane && pad!=null && PeerDestination(pad.GetMyWorldId())){
-                    if(TradeReady && StateOfRemote379(Grid.PosToCell(pad)))QueueCell379(ship,Grid.PosToCell(pad));
+                    Wait379(ship,pad.GetMyWorldId(),Grid.PosToCell(pad));
                     return false;
                 }
                 string reason;
@@ -549,7 +593,9 @@ namespace GalaxyCoop.Native
             }
 
             private const int RocketCode=-22802;
-            private static bool IsRocket(byte[] frame){return frame.Length>=12 && BitConverter.ToInt32(frame,8)==RocketCode;}
+            private const int OrbitRocketCode118=-22803;
+            private static bool IsOrbitRocket118(byte[] frame){return frame.Length>=12 && BitConverter.ToInt32(frame,8)==OrbitRocketCode118;}
+            private static bool IsRocket(byte[] frame){return frame.Length>=12 && (BitConverter.ToInt32(frame,8)==RocketCode || IsOrbitRocket118(frame));}
             private static bool IsCabin(byte[] frame){return IsPassage(frame)||IsRescue(frame)||IsPioneer(frame)||IsRocket(frame)||IsBoard(frame);}
             private bool landedPeople;
             private byte[] PackRocket(Clustercraft ship,RouteIds route,out bool crewed,int? assignedPad=null)
@@ -560,7 +606,9 @@ namespace GalaxyCoop.Native
                 bool nestedCrew=false;
                 using(var s=new MemoryStream())
                 using(var w=new BinaryWriter(s)){
-                    w.Write(route.From);w.Write(route.To);w.Write(RocketCode);w.Write(pad);
+                    w.Write(route.From);w.Write(route.To);
+                    w.Write(!assignedPad.HasValue && fourLane && peerOrbit118?OrbitRocketCode118:RocketCode);
+                    w.Write(pad);
                     var arrivalKey=Guid.NewGuid();
                     string baseName=System.Text.RegularExpressions.Regex.Replace(ship.Name??"火箭"," · [A-F0-9]{8}$","");
                     if(baseName.Length>245)baseName=baseName.Substring(0,char.IsHighSurrogate(baseName[244])?244:245);
@@ -657,19 +705,22 @@ namespace GalaxyCoop.Native
             private List<SceneEntry> arrivingModules;
             private readonly List<MinionIdentity> arrivingCrew=new List<MinionIdentity>();
             private readonly List<Carry> arrivingLoad=new List<Carry>();
+            private bool restoringOrbit118;
             private GameObject RestoreShip(byte[] data)
             {
-                var route=placing==null?ReadRoute(data,true):new RouteIds(BitConverter.ToInt32(data,0),BitConverter.ToInt32(data,4));
+                var route=placing==null && replay119==null?ReadRoute(data,true):new RouteIds(BitConverter.ToInt32(data,0),BitConverter.ToInt32(data,4));
                 ValidateTransfer(data,route.From,route.To);
-                var stagePad=InOrbitMove?SparePad():null;
-                if(InOrbitMove && stagePad==null)throw new InvalidDataException("在轨交接需要一个空闲平台");
-                var owned=ClusterManager.Instance.GetWorld(InOrbitMove?stagePad.GetMyWorldId():route.To);
+                restoringOrbit118=InOrbitMove || (placing==null && (fourLane || replay119!=null) && IsOrbitRocket118(data));
+                var owned=ClusterManager.Instance.GetWorld(route.To);
+                var hex=InOrbitMove?placing.Location:restoringOrbit118?owned.GetComponent<ClusterGridEntity>().Location:default(AxialI);
+                if(restoringOrbit118 && !InOrbitMove && ClusterUtil.GetAsteroidWorldIdAtLocation(hex)!=route.To)
+                    throw new InvalidDataException("跨星交割归属无效 "+route);
                 using(var r=new CrewReader(data)){
                     r.SkipBytes(12);
                     int cell=r.ReadInt32();
-                    var pad=InOrbitMove?stagePad:placing==null?PadAt(cell):Components.BuildingCompletes.GetWorldItems(route.To)
+                    var pad=restoringOrbit118?null:placing==null?PadAt(cell):Components.BuildingCompletes.GetWorldItems(route.To)
                         .Where(b=>b!=null && Grid.PosToCell(b)==cell).Select(b=>b.GetComponent<LaunchPad>()).FirstOrDefault(p=>p!=null);
-                    if(pad==null || pad.HasRocket() || !pad.GetComponent<Operational>().IsOperational)
+                    if(!restoringOrbit118 && (pad==null || pad.HasRocket() || !pad.GetComponent<Operational>().IsOperational))
                         throw new InvalidDataException("目标平台不可用，请清空平台后以交割档重连");
                     var name=r.ReadString();
                     int n=r.ReadInt32();
@@ -681,15 +732,17 @@ namespace GalaxyCoop.Native
                     if(name.Length>256 || n<1 || n>32)throw new InvalidDataException("火箭结构错误");
                     arrivingModules=new List<SceneEntry>();
                     arrivingCrew.Clear();arrivingLoad.Clear();
-                    int pos=pad.RocketBottomPosition;
-                    var go=Util.KInstantiate(Assets.GetPrefab(ClustercraftConfig.ID));
-                    go.SetActive(true);
-                    var ship=go.GetComponent<Clustercraft>();
-                    var craft=go.GetComponent<CraftModuleInterface>();
+                    // The manifest cell is a valid world anchor for inventory
+                    // restoration only. Orbit modules never mark a ground tile.
+                    int pos=restoringOrbit118?cell:pad.RocketBottomPosition;
+                    // Resolve all module definitions, materials and storage layouts
+                    // before touching the scene. A missing mod can then be retried.
+                    var definitions=new BuildingDef[n];
+                    var materials=new List<Tag>[n];
                     for(int i=0;i<n;i++){
                         var def=DefFor(r.ReadString());
                         if(def==null || def.BuildingComplete.GetComponent<RocketModuleCluster>()==null ||
-                            !InWorld(owned,pos) || !InWorld(owned,Grid.OffsetCell(pos,0,def.HeightInCells-1)))
+                            (!restoringOrbit118 && (!InWorld(owned,pos) || !InWorld(owned,Grid.OffsetCell(pos,0,def.HeightInCells-1)))))
                             throw new InvalidDataException("火箭模块或平台空间异常");
                         var mats=new List<Tag>();
                         int count=r.ReadInt32();
@@ -701,25 +754,49 @@ namespace GalaxyCoop.Native
                         }
                         var temp=r.ReadSingle();
                         if(!Heat381.Valid(temp))temp=Heat381.Building(temp,def,mats[0]);
-                        var obj=def.Build(pos,Orientation.Neutral,null,mats,temp,false);
-                        craft.AddModule(obj.GetComponent<RocketModuleCluster>());
                         var device=ReadDetail<Equipment>(r);
                         var settings=ReadDetail<CabinSettings>(r);
                         if(settings.Planned || settings.Connections!=-1 || device.Stores==null ||
-                            obj.GetComponents<Storage>().Length!=device.Stores.Length)
+                            def.BuildingComplete.GetComponents<Storage>().Length!=device.Stores.Length)
                             throw new InvalidDataException("模块仓位不同");
-                        arrivingModules.Add(new SceneEntry{Local=obj,Cell=pos,Tag=def.PrefabID,Device=device,Cabin=settings});
-                        pos=Grid.OffsetCell(pos,0,def.HeightInCells);
+                        if(restoringOrbit118 && (def.IsFoundation || ElementLoader.GetElement(mats[0])==null))
+                            throw new InvalidDataException("未知模块材料");
+                        definitions[i]=def;materials[i]=mats;
+                        arrivingModules.Add(new SceneEntry{Cell=pos,Temp=temp,Tag=def.PrefabID,Device=device,Cabin=settings});
+                        if(!restoringOrbit118)pos=Grid.OffsetCell(pos,0,def.HeightInCells);
                     }
                     bool hasInterior=r.ReadBoolean();
-                    if(hasInterior!=(craft.GetPassengerModule()!=null) || hasInterior==r.IsFinished)
+                    if(hasInterior==r.IsFinished || hasInterior!=definitions.Any(d=>d.BuildingComplete.GetComponent<ClustercraftExteriorDoor>()!=null))
                         throw new InvalidDataException("舱内世界不匹配");
+                    if(manifest119!=null){
+                        foreach(var module in arrivingModules)Stock119(module.Device);
+                        if(hasInterior){
+                            int offset=r.Position;
+                            Interior119(r);
+                            r.BaseStream.Position=offset;
+                        }
+                        committing=this;
+                    }
+                    var go=Util.KInstantiate(Assets.GetPrefab(ClustercraftConfig.ID));
+                    if(manifest119!=null)hull119=go;
+                    go.SetActive(true);
+                    var ship=go.GetComponent<Clustercraft>();
+                    var craft=go.GetComponent<CraftModuleInterface>();
+                    for(int i=0;i<n;i++){
+                        var row=arrivingModules[i];
+                        var def=definitions[i];
+                        row.Local=restoringOrbit118?BuildOrbitModule118(def,materials[i],row.Temp):
+                            def.Build(row.Cell,Orientation.Neutral,null,materials[i],row.Temp,false);
+                        craft.AddModule(row.Local.GetComponent<RocketModuleCluster>());
+                    }
                     landedPeople=arrivingModules.Any(m=>HasPassenger(m.Device.Stores));
                     roomData=hasInterior?r.ReadBytes(data.Length-r.Position):null;
                     arrivalPadWorld=route.To;
                     roomDeadline=Time.realtimeSinceStartup+30;
-                    if(InOrbitMove)ship.Init(placing.Location,null);
-                    else ship.Init(pad.GetMyWorldLocation(),pad);
+                    if(restoringOrbit118){
+                        ship.Init(hex,null);
+                        ship.SetCraftStatus(Clustercraft.CraftStatus.InFlight);
+                    }else ship.Init(pad.GetMyWorldLocation(),pad);
                     ship.SetRocketName(name);
                     var tag=go.GetComponent<FlightIdentity>();
                     if(entity!=Guid.Empty){
@@ -743,8 +820,10 @@ namespace GalaxyCoop.Native
                             });
                         }
                     }
-                    if(placing!=null){
-                        tag.Source=owned.id;tag.Owner=tag.Launcher=binding.Local.ToString();tag.Flight=placing.Identity.ToString();
+                    if(placing!=null || restoringOrbit118){
+                        tag.Source=owned.id;tag.Owner=tag.Launcher=binding.Local.ToString();
+                        tag.Flight=(placing!=null?placing.Identity:replay119!=null?flight119:waiting.Id).ToString();
+                        if(restoringOrbit118)Debug.Log("[Galaxy Orbit] restored "+tag.Flight+" W"+owned.id+" parts="+n);
                         return go;
                     }
                     ArrivalView view=null;
@@ -755,9 +834,9 @@ namespace GalaxyCoop.Native
                         if(view!=null)view.StopView();
                         Debug.LogWarning("[Galaxy Display] descent "+e.GetBaseException().Message);
                     }
-                    var transfer=new CrewedFlight(waiting.Id,CrewedFlight.Vehicle.Rocket,binding.Peer);
+                    var transfer=new CrewedFlight(replay119!=null?flight119:waiting.Id,CrewedFlight.Vehicle.Rocket,binding.Peer);
                     transfer.CommitLanding(new Dictionary<int,Guid>{{route.To,binding.Local}},route.To,binding.Local);
-                    tag.Source=route.From;tag.Owner=transfer.Owner.ToString();tag.Launcher=binding.Peer.ToString();tag.Flight=waiting.Id.ToString();
+                    tag.Source=route.From;tag.Owner=transfer.Owner.ToString();tag.Launcher=binding.Peer.ToString();tag.Flight=(replay119!=null?flight119:waiting.Id).ToString();
                     Debug.Log("[Galaxy Crew] accepted ship "+name+" parts="+n);
                     return go;
                 }
@@ -767,7 +846,7 @@ namespace GalaxyCoop.Native
             {
                 if(arriving==null || Time.realtimeSinceStartup>roomDeadline)throw new InvalidDataException("火箭内部未就绪，暂停交割");
                 var craft=arriving.GetComponent<CraftModuleInterface>();
-                if(!InOrbitMove && (craft.CurrentPad==null || craft.CurrentPad.GetMyWorldId()!=arrivalPadWorld))return false;
+                if(!restoringOrbit118 && (craft.CurrentPad==null || craft.CurrentPad.GetMyWorldId()!=arrivalPadWorld))return false;
                 if(arrivingModules!=null){
                     foreach(var module in arrivingModules)RestoreSettings(module);
                     arrivingModules=null;
@@ -797,6 +876,14 @@ namespace GalaxyCoop.Native
                 var door=craft.GetPassengerModule().GetComponent<ClustercraftExteriorDoor>();
                 if(!door.HasTargetWorld() || door.GetInteriorDoor()==null)return false;
                 var room=door.GetTargetWorld();
+                if(restoringOrbit118){
+                    // A newly paired interior starts with a ground link. Mirror
+                    // the vanilla launch, preserving the pairing for OnLand.
+                    var nav=door.GetComponent<NavTeleporter>();
+                    nav.EnableTwoWayTarget(false);
+                    nav.Deregister();
+                    room.SetParentIdx(room.id);
+                }
                 using(var r=new CrewReader(roomData)){
                     int dx=checked(room.WorldOffset.x-r.ReadInt32()),dy=checked(room.WorldOffset.y-r.ReadInt32());
                     if(r.ReadInt32()!=room.WorldSize.x || r.ReadInt32()!=room.WorldSize.y)throw new InvalidDataException("航天舱尺寸不匹配");

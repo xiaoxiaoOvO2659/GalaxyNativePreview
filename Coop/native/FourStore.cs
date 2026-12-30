@@ -291,6 +291,7 @@ namespace GalaxyCoop.Native {
         private bool pendingCleanup=true;
         private float sweepAt;
         private readonly Queue<string> obsolete=new Queue<string>();
+        private readonly HashSet<int> deferredCleanup117=new HashSet<int>();
         internal int reclaimed;
         private bool Stable {
             get{return CanRotate && !Frozen && !damaged && change==null && activeSave==null && retiring<0 &&
@@ -301,28 +302,89 @@ namespace GalaxyCoop.Native {
             var name=SaveLoader.GetActiveSaveFilePath();
             return !string.IsNullOrEmpty(name) && string.Equals(Path.GetFullPath(name),Path.GetFullPath(path),StringComparison.OrdinalIgnoreCase);
         }
+        // A history point covers the whole roster. A journal belongs to exactly
+        // one pair. Never use another pair's availability as its receipt.
+        private bool CleanupReady117(int peer){
+            if(peer<0)return Stable;
+            return peer<Size && peer!=me && Online(peer) && lanes[peer]!=null &&
+                lanes[peer].TradeReady && lanes[peer].IdleLane(false) && !Mark.FourPending.ContainsKey(peer) &&
+                (peer!=0 || Mark.PendingMine==null && !Mark.PickupFrozen);
+        }
+        private bool Ticket117(string file,string[] proof,int peer){
+            var name=Path.GetFileName(file);
+            var stamps=proof[5].Split('|');
+            return name.StartsWith("Galaxy-Four-P"+(peer+1)+"-",StringComparison.Ordinal) &&
+                proof[9]==peer.ToString() && stamps.Length>me && stamps[me]==Mark.FourId &&
+                string.Equals(Path.GetFullPath(file),Path.GetFullPath(Path.Combine(Transfers,name)),StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(RawFile(proof),Path.GetFullPath(Path.Combine(Shelf("Journal",LocalId),name)),StringComparison.OrdinalIgnoreCase);
+        }
+        // The head must still point at a complete, recoverable *newer* commit
+        // for this pair. An orphan made after the head is never a cleanup target.
+        private bool CommittedAfter117(int peer,string file){
+            var h=HeadAt(LocalId,peer);
+            if(h==null || !TicketName.IsMatch(Path.GetFileName(h[1])) ||
+               string.CompareOrdinal(Path.GetFileName(h[1]),Path.GetFileName(file))<=0 ||
+               lanes[peer].SafeStamp()!=h[0])return false;
+            var backup=Path.Combine(Transfers,Path.GetFileName(h[1]));
+            var proof=ReadPoint(backup,LocalId);
+            return Ticket117(backup,proof,peer) && proof[2]==Contract && proof[3]==Branch && proof[4]==Epoch.ToString("N") &&
+                proof[5].Split('|')[peer]==h[0] && proof[6]==h[3] && proof[10]==Guid.Parse(h[2]).ToString("N") &&
+                string.Equals(Path.GetFullPath(h[1]),RawFile(proof),StringComparison.OrdinalIgnoreCase) &&
+                ValidCopy(backup,proof) && ValidCopy(RawFile(proof),proof);
+        }
+        // Recheck references when dequeuing. A different route can have pinned
+        // the source of a parked write since collection, even across a roster change.
+        private bool Pinned117(string file,string[] proof,int peer){
+            string dir=Path.Combine(FreightRoot,"Four"),name=Path.GetFileName(file);
+            string raw=RawFile(proof),backup=Path.GetFullPath(file);
+            string prefix=LocalId+"-"+peer+".head.";
+            foreach(string path in Directory.EnumerateFiles(dir,"*.head*")){
+                string leaf=Path.GetFileName(path);
+                if(peer>=0 && leaf.StartsWith(prefix,StringComparison.OrdinalIgnoreCase) &&
+                   leaf.EndsWith(".pending",StringComparison.OrdinalIgnoreCase))return true;
+                bool ready=leaf.EndsWith(".pending.ready",StringComparison.OrdinalIgnoreCase);
+                if(!ready && !leaf.EndsWith(".head",StringComparison.OrdinalIgnoreCase) &&
+                   !leaf.EndsWith(".head.tmp",StringComparison.OrdinalIgnoreCase))continue;
+                if(!PlainPath(path) || new FileInfo(path).Length>65536)return true;
+                var rows=File.ReadAllLines(path);
+                // Read pins even from incomplete records. A damaged unrelated
+                // receipt need not validate before a healthy pair can clean up.
+                if(rows.Any(row=>row.Equals(proof[6],StringComparison.OrdinalIgnoreCase)))return true;
+                if(ready && leaf.StartsWith(LocalId+"-",StringComparison.OrdinalIgnoreCase) &&
+                   rows.Length>6 && rows[6].Equals(name,StringComparison.OrdinalIgnoreCase))return true;
+                if(rows.Length>1 && rows[1].EndsWith(name,StringComparison.OrdinalIgnoreCase) && Path.IsPathRooted(rows[1])){
+                    string held=Path.GetFullPath(rows[1]);
+                    if(held.Equals(raw,StringComparison.OrdinalIgnoreCase) || held.Equals(backup,StringComparison.OrdinalIgnoreCase))return true;
+                }
+            }
+            return false;
+        }
         // No name-only cleanup in the user's save_files folder. Only files written by
         // this seat, with a matching manifest and intact commits, can be retired.
         private void Collect(){
             var counts=new int[OpeningProtocol.SeatCapacity];int histories=0;
-            var retiringFiles=new List<string>();
+            var oldHistory=new List<string>();
             foreach(var file in Points(LocalId)){
                 try{
                     var a=ReadPoint(file,LocalId);
                     if(a[2]!=Contract || a[3]!=Branch || a[4]!=Epoch.ToString("N"))continue;
                     int peer=int.Parse(a[9]);
                     if(peer<0){
-                        if(histories>=8)retiringFiles.Add(file);
+                        if(histories>=8)oldHistory.Add(file);
                         else if(PlainPath(file) && PlainPath(file+".ok"))histories++;
-                    }else if(peer<Size && peer!=me){
-                        if(counts[peer]>=3)retiringFiles.Add(file);
+                    }else if(peer<Size && peer!=me && Ticket117(file,a,peer)){
+                        if(counts[peer]>=3){
+                            if(CleanupReady117(peer))obsolete.Enqueue(file);
+                            else deferredCleanup117.Add(peer);
+                        }
                         else if(PlainPath(file) && PlainPath(RawFile(a)))counts[peer]++;
                     }
                 }catch(IOException){continue;}
             }
-            if(retiringFiles.Count==0)return;
-            // A checksum failure on an active transaction freezes retirement, even
-            // when the in-memory book is sound. Never purge the last good copy.
+            if(oldHistory.Count==0)return;
+            if(!Stable){deferredCleanup117.Add(-1);return;}
+            if(Watermarks()!=Vector())return;
+            // Whole-roster history still requires every active ledger to validate.
             for(int i=0;i<Size;i++)if(i!=me){
                 var h=HeadAt(LocalId,i);
                 if(h==null || !TicketName.IsMatch(Path.GetFileName(h[1])))continue;
@@ -330,28 +392,24 @@ namespace GalaxyCoop.Native {
                 var proof=ReadPoint(backup,LocalId);
                 if(proof[6]!=h[3] || proof[9]!=i.ToString() || !ValidCopy(backup,proof) || !ValidCopy(RawFile(proof),proof))return;
             }
-            foreach(var file in retiringFiles)obsolete.Enqueue(file);
+            foreach(var file in oldHistory)obsolete.Enqueue(file);
         }
         private void Retire(string file){
             if(!PlainPath(file))return;
             var a=ReadPoint(file,LocalId);
             if(a[2]!=Contract || a[3]!=Branch || a[4]!=Epoch.ToString("N") || !LiveBranch(LocalId,a) || ActivePath(file))return;
             string raw=RawFile(a);
-            for(int i=0;i<Size;i++)if(i!=me){
-                var h=HeadAt(LocalId,i);
-                if(h==null)continue;
-                if(h[3]==a[6] || string.Equals(Path.GetFullPath(h[1]),raw,StringComparison.OrdinalIgnoreCase))return;
-            }
-            if(!ValidCopy(file,a))return;
+            int peer=int.Parse(a[9]);
+            if(!CleanupReady117(peer)){deferredCleanup117.Add(peer);return;}
+            if(Pinned117(file,a,peer) || !ValidCopy(file,a))return;
             if(a[9]=="-1"){
-                if(!PlainPath(file+".ok"))return;
+                if(Watermarks()!=Vector() || !PlainPath(file+".ok"))return;
                 var seal=File.ReadAllLines(file+".ok");
                 if(seal.Length!=5 || seal[1]!=a[6] || seal[0]!=a[5])return;
                 if(PlainPath(file+".match"))File.Delete(file+".match");
                 File.Delete(file+".ok");
             }else{
-                if(!string.Equals(Path.GetDirectoryName(raw),Path.GetFullPath(Shelf("Journal",LocalId)),StringComparison.OrdinalIgnoreCase) ||
-                   ActivePath(raw) || !ValidCopy(raw,a))return;
+                if(!Ticket117(file,a,peer) || ActivePath(raw) || !CommittedAfter117(peer,file) || !ValidCopy(raw,a))return;
                 DeleteManaged(raw);
             }
             DeleteManaged(file);File.Delete(file+".point");reclaimed++;
@@ -363,13 +421,13 @@ namespace GalaxyCoop.Native {
             if(preview)File.Delete(image);
         }
         internal void ServiceStorage(){
-            if(Time.realtimeSinceStartup<sweepAt || (!pendingCleanup && obsolete.Count==0))return;
+            if(Time.realtimeSinceStartup<sweepAt || (!pendingCleanup && obsolete.Count==0 && deferredCleanup117.Count==0))return;
             sweepAt=Time.realtimeSinceStartup+.5f;
-            if(!Stable)return;
+            if(Frozen || damaged || LocalUnsafe370 || change!=null || activeSave!=null || committing!=null || retiring>=0)return;
             try{
-                if(Watermarks()!=Vector())return;
+                if(!pendingCleanup && obsolete.Count==0 && !deferredCleanup117.Any(CleanupReady117))return;
                 if(pendingCleanup || obsolete.Count==0){
-                    obsolete.Clear();
+                    obsolete.Clear();deferredCleanup117.Clear();
                     pendingCleanup=false;Collect();
                     if(obsolete.Count==0){sweepAt=Time.realtimeSinceStartup+5;return;}
                 }

@@ -130,10 +130,10 @@ namespace GalaxyCoop.Native
 
             // Vanilla schedules these supplies at the main pod. Put the same allotment
             // beside the chosen bionic duplicant before the first save.
-            internal static bool Arrive387(SubscribedPlanet m){
+            internal static bool Arrive387(SubscribedPlanet m,int reserve=-1){
                 var cm=ClusterManager.Instance;
-                var w=cm.GetStartWorld();
-                if(w.id!=m.FourHomes[m.FourSeat] || Components.LiveMinionIdentities.GetWorldItems(w.id).Count!=0)
+                var w=reserve<0?cm.GetStartWorld():cm.GetWorld(reserve);
+                if(w==null || (reserve<0 && w.id!=m.FourHomes[m.FourSeat]) || Components.LiveMinionIdentities.GetWorldItems(w.id).Count!=0)
                     throw new InvalidOperationException("Check first landing roster");
                 if(!w.IsDiscovered)w.SetDiscovered(true);
                 var gen=SaveGame.Instance.worldGenSpawner;

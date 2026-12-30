@@ -51,9 +51,11 @@ namespace GalaxyCoop.Native {
             var lines=info.Concat(new[]{string.Concat(proof),""}).ToArray();
             lines[11]=Seal(lines);Atomic(dest+".match",lines);
         }
-        internal void Remember(string file,string kind="安全",bool managed=false){
+        internal void Remember(string file,string kind="安全",bool managed=false,PairRoom departure119=null){
             try{
+                if(departure119!=null)departure119.SafeStamp();
                 if(lanes.Any(l=>l!=null && l.Diverged)){
+                    if(departure119!=null && !departure119.Diverged){FlushSave(file);Debug.Log("[Galaxy 119] kept departure checkpoint without global proof");return;}
                     if(managed)throw new IOException("交割记录不同，请使用原版保存保留本地进度");
                     return;
                 }
@@ -61,6 +63,14 @@ namespace GalaxyCoop.Native {
                 string stamp;
                 try{stamp=Watermarks();}
                 catch(IOException){
+                    if(departure119!=null){
+                        // Keep the flushed native checkpoint. Never advertise an unverified
+                        // vector for a global restore or bypass the departing pair's ledger.
+                        departure119.SafeStamp();
+                        FlushSave(file);
+                        Debug.Log("[Galaxy 119] independent departure checkpoint "+Path.GetFileName(file));
+                        return;
+                    }
                     if(managed || ConnectedSeats()==(System.Numerics.BigInteger.One<<Size)-1)throw;
                     Debug.Log("[Galaxy Four] kept native save without independent proof while peers absent");return;
                 }
@@ -76,6 +86,30 @@ namespace GalaxyCoop.Native {
                 pendingCleanup=true;
                 if(!managed || kind=="安全")RecordIndependent(dest,digest);
             }catch(Exception e){Debug.LogWarning("[Galaxy Four] history "+e);if(managed)throw;Show("安全档副本创建失败，原版档已保留 "+e.Message);}
+        }
+        // Only the explicit player backup gets a second entry in vanilla Continue.
+        // Automatic transaction checkpoints and manually selected old saves are unchanged.
+        internal bool BackUpForContinue115(){
+            string history=Checkpoint("Manual");
+            bool indexed=false;
+            try{
+                Remember(history,"安全",true);
+                indexed=File.Exists(history+".ok");
+            }catch(Exception error){Debug.LogWarning("[Galaxy Backup] history "+error);}
+
+            const string warning="安全档已保留，但未生成继续游戏副本。请从联机存档页读取。";
+            try{
+                string folder=Path.GetDirectoryName(FourPath(room,me));
+                Directory.CreateDirectory(folder);
+                if(!PlainPath(folder))throw new IOException("存档目录无效");
+                string visible=Path.Combine(folder,FourName(room,me)+"-Backup-"+Guid.NewGuid().ToString("N")+".sav");
+                PublishCopy386(history,visible,Digest(history),".ok",warning);
+            }catch(Exception e){
+                Debug.LogWarning("[Galaxy Backup] "+e);
+                throw new IOException(LocaleGT.T(indexed?warning:"继续游戏副本未生成。请用原版保存。"));
+            }
+            if(!indexed)SafetyAlert(LocaleGT.T("可从主菜单继续。联机安全档索引未更新。"));
+            return indexed;
         }
         internal List<string> Usable(){
             if(lanes.Any(l=>l!=null && l.Diverged))return LocalCandidates(true);
@@ -118,7 +152,7 @@ namespace GalaxyCoop.Native {
         if(!create && four!=null && four.LocalBlocked && !FourActive)return four.LocalCandidates(true);
         if(four==null || Assigning || FourWriting || committing!=null || !Game.Instance.CanSave() || four.ownershipPending)
             throw new IOException("请等待交割和订阅结束");
-        if(create)four.Remember(four.Checkpoint("Manual"),"安全",true);
+        if(create && !four.BackUpForContinue115())return four.LocalCandidates(true);
         return four.Usable();
     }
     internal static void ResumeFile(string file){
@@ -199,7 +233,7 @@ namespace GalaxyCoop.Native {
                 }
             }
         }catch(Exception e){historyError=e.GetBaseException().Message;choice=null;if(safeList==null)safeList=new List<string>();}
-        Text(new Rect(22,410,500,34),historyFilter==3?"共同档由房主发起共同回档，核对后读取。":NativeMod.FourActive?"离房后可单独读档。交割记录不同会提示，双方各自保留进度。":"离线可用原版保存。「备份我的进度」另存一份本地安全档。",light,14);
+        Text(new Rect(22,410,500,34),historyFilter==3?"共同档由房主发起共同回档，核对后读取。":NativeMod.FourActive?"离房后可单独读档。交割记录不同会提示，双方各自保留进度。":"离线可用原版保存。手动备份也会生成可从主菜单继续的存档。",light,14);
         Text(new Rect(22,439,500,48),historyError??(NativeMod.GroupNotice??(NativeMod.RollbackNotice??storeInfo??NativeMod.StoreHint)),historyError==null?muted:amber,13);
     }
  }

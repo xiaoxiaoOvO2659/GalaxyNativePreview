@@ -354,7 +354,7 @@ namespace GalaxyCoop.Native
                 // A mismatched TCP seat can only use the visitor channel.
                 joiningAddress=address.Trim();joiningCode=code;
                 fourExchange=bytes=>Task.Run(()=>{
-                    try{return Wire.Exchange(ip,port,key,bytes,FourSession.ProbeEnvelope(bytes)?6000:90000);}
+                    try{return Wire.Exchange(ip,port,key,bytes,FourSession.ProbeEnvelope(bytes)?4000:90000,resume?4000:0);}
                     catch(EndOfStreamException ex){
                         throw new IOException("房主连接已关闭，跨星交割暂停。请保留本席最新存档，等房主重建房间后再连接。",ex);
                     }

@@ -74,18 +74,42 @@ namespace GalaxyCoop.Native {
                 s.Position=at;w.Write((int)(s.Length-at-4));return s.ToArray();
             }
         }
-        internal int BeginChanges(int seat,int id,int layers,byte[] data){
-            if(FourStaged || SeatOf(replica,id)!=seat || !PeerPlanet(replica,id) || !binding.IsCrewless(id))
+        // A live patch can span multiple frames. Its publisher is independent
+        // of the most recently decoded planet snapshot.
+        private int liveSeat=-1,liveWorld=-1,liveCells;
+        private WorldContainer LiveTarget(int seat,int id){
+            if(four==null || four.Codec!=this || ReplicaActive115 || move!=null || four.Disputed(id) ||
+                SeatOf(replica,id)!=seat || !PeerPlanet(replica,id) || !binding.IsCrewless(id))
                 throw new IOException("实时更新目标归属异常");
             var world=ClusterManager.Instance.GetWorld(id);
             if(world==null || !world.IsDiscovered || world.IsModuleInterior || Components.LiveMinionIdentities.GetWorldItems(id).Count!=0)
                 throw new IOException("禁止覆盖本地模拟星球");
+            return world;
+        }
+        private void TickLiveChange(){
+            if(liveSeat<0){TickScene();return;}
+            if(!patching || LiveTarget(liveSeat,liveWorld)!=destination)throw new IOException("实时更新目标归属异常");
+            TickScene();
+            if(staged!=null)return;
+            int world=liveWorld;
+            liveSeat=liveWorld=-1;
+            four.AppliedLiveChange(world,liveCells);
+        }
+        internal bool TryRecoverLiveChange(Exception error){
+            if(liveSeat<0 || four==null || four.Codec!=this || ReplicaActive115 || move!=null || !ViewFault(error))return false;
+            int seat=liveSeat,id=liveWorld;
+            liveSeat=liveWorld=-1;
+            staged=null;patching=false;stageCursor=0;
+            ViewWarning("events W"+id,error);
+            four.Correct(seat,id);
+            return true;
+        }
+        internal int BeginChanges(int seat,int id,int layers,byte[] data){
+            if(FourStaged)throw new IOException("实时更新目标归属异常");
+            var world=LiveTarget(seat,id);
             using(var r=new BinaryReader(new MemoryStream(data,false))){
                 var cells=new HashSet<int>();var raw=new List<UpdateCell>();var reveal=new List<byte>();
-                int count;
-                List<SceneEntry> rows;
-                try{
-                count=r.ReadByte();
+                int count=r.ReadByte();
                 if(count<1 || count>16)throw new IOException("实时格子数量异常");
                 for(int j=0;j<count;j++){
                     int c=r.ReadInt32();
@@ -111,16 +135,10 @@ namespace GalaxyCoop.Native {
                         (u.Disease!=255 && u.Disease>=Db.Get().Diseases.resources.Count))throw new IOException("实时物质数值异常");
                     raw.Add(u);
                 }
-                // Only the display payload may be discarded. Ownership checks above and
-                // all changes to the running world below stay outside this boundary.
-                    rows=DecodeScene(world,r);
-                    if(r.BaseStream.Position!=r.BaseStream.Length || rows.Any(e=>!cells.Contains(e.Cell) || (LayerOf(e)&layers)==0))
-                        throw new IOException("实时变更对象与请求不符");
-                }catch(Exception ex){
-                    if(four==null || !ViewFault(ex))throw;
-                    four.RetryWorld(id,seat,ex);
-                    return 0;
-                }
+                var rows=DecodeScene(world,r);
+                if(r.BaseStream.Position!=r.BaseStream.Length || rows.Any(e=>!cells.Contains(e.Cell) || (LayerOf(e)&layers)==0))
+                    throw new IOException("实时变更对象与请求不符");
+                liveSeat=seat;liveWorld=id;liveCells=count;
                 destination=world;
                 if((layers&SceneBits)!=0){
                     if((layers&Structures)!=0)PatchPods(id,rows,cells);
@@ -138,6 +156,8 @@ namespace GalaxyCoop.Native {
                         SimMessages.ReplaceElement(c,u.Element,null,u.Mass,u.Temperature,u.Disease,u.DiseaseCount);
                     }
                 }
+                if(staged!=null)return 0;
+                liveSeat=liveWorld=-1;
                 return count;
             }
         }

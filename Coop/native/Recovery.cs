@@ -180,10 +180,10 @@ namespace GalaxyCoop.Native
             }
             internal void CommitTick()
             {
-                try{TickFreight();}
+                try{if(replay119!=null){Advance119();return;}TickFreight();}
                 catch(Exception e){
                     if(committing!=this)throw;
-                    if(fourLane && ViewFault(e)){ProtectScene370(e);return;}
+                    if((fourLane || replay119!=null) && ViewFault(e)){ProtectScene370(e);return;}
                     broken=true;
                     UnityEngine.Debug.LogWarning("[Galaxy Transit] commit stopped "+e);
                     throw new IOException("交割未完成，禁止保存，请重读最近安全存档。"+e.GetBaseException().Message,e);
@@ -303,7 +303,7 @@ namespace GalaxyCoop.Native
                 }finally{
                     if(journal && background378==null && File.Exists(output))try{File.Delete(output);}catch(IOException){}catch(UnauthorizedAccessException){}
                 }
-                if(before!=null)four.Remember(path,before,true);
+                if(before!=null)four.Remember(path,before,true,this);
                 return path;
             }
         }

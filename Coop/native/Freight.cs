@@ -634,9 +634,10 @@ namespace GalaxyCoop.Native
                     BeginWrite(Ledger.Read(durable.Encode(true)));
                 }
                 if(writing==null && waiting==null){
-                    if(fourLane && departures.Count==0)RetryOrbit379();
                     if(publicLane && (TickSky() || TickMining()))return;
                     if(!fourLane && (DispatchDock() || TickSky() || TickMining()))return;
+                    if(fourLane && delivered && staged==null && departures.Count==0 && Time.realtimeSinceStartup-lastContact<=15f)
+                        RetryOrbit379();
                     if(freightReady && delivered && departures.Count!=0 && staged==null && Time.realtimeSinceStartup-lastContact<=15f){
                         var pod=departures.Peek();
                         if(pod==null)throw new InvalidDataException("待交割货舱失效，请恢复最近存档");
@@ -703,8 +704,11 @@ namespace GalaxyCoop.Native
                             }
                         }else{
                             if(IsRocket(cabin) && !CanReceiveRocket(cabin))return;
-                            committing=this;
-                            arriving=IsRocket(cabin)?RestoreShip(cabin):IsRescue(cabin)?RestoreRescue(cabin):RestorePioneer(cabin);
+                            if(fourLane && IsRocket(cabin))Start119(cabin,null,waiting.Id);
+                            else{
+                                committing=this;
+                                arriving=IsRocket(cabin)?RestoreShip(cabin):IsRescue(cabin)?RestoreRescue(cabin):RestorePioneer(cabin);
+                            }
                         }
                     }else{
                         committing=this;
@@ -718,7 +722,9 @@ namespace GalaxyCoop.Native
                 if(Time.realtimeSinceStartup<saveAfter || staged!=null)return;
                 bool inbound=writing.Received!=durable.Received;
                 bool crew=inbound && IsTicket(waiting.Cargo);
-                if(crew && warpCarry!=null){if(!FinishPortal())return;}
+                if(crew && manifest119!=null){if(!Advance119())return;}
+                else if(crew && onlyDeferred){/* full cabin archived with the receipt */}
+                else if(crew && warpCarry!=null){if(!FinishPortal())return;}
                 else if(crew && boardingLoad!=null){if(!FinishBoarding())return;}
                 else if(crew && arriving!=null && arriving.GetComponent<Clustercraft>()!=null){if(!FinishRocket())return;}
                 else if(crew && pendingRescue!=null)VerifyRescue();
@@ -727,7 +733,7 @@ namespace GalaxyCoop.Native
                 if(inbound && !onlyDeferred && !discarding && !crew && !IsPipe(waiting.Cargo) && !IsDock(waiting.Cargo) && (arriving==null || arriving.GetComponent<Storage>().MassStored()<=0))
                     throw new InvalidDataException("到站货舱未就绪，停止确认并恢复上次交割档");
                 if(inbound && !onlyDeferred && !discarding && IsOrbital(waiting.Cargo))CheckOrbit();
-                if(inbound)ReceivePeople(crew && (pendingRescue!=null?pendingRescue.People:arriving.GetComponent<Clustercraft>()==null || landedPeople));
+                if(inbound)ReceivePeople(crew && (onlyDeferred?waitingOffer!=null:pendingRescue!=null?pendingRescue.People:arriving.GetComponent<Clustercraft>()==null || landedPeople));
                 var id=skyWrite!=null?(skyWrite.Received!=sky.Received?skyWrite.Receipt:skyWrite.Id):mineWrite!=null?mineWrite.Id:inbound?writing.Receipt:writing.Id;
                 if(inbound && deferredRows!=null)StageDeferred(id);
                 if(fourLane)StageBook();

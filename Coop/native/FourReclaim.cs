@@ -184,7 +184,7 @@ namespace GalaxyCoop.Native {
         internal bool MayUseMesh {get{return FourGuest && me>0 && Size>=3 && !manualOffline &&
             !peersOnly && !switching && linkSaved && joiningCode==null && hub!=Guid.Empty &&
             steamSelf!=0 && SteamLobby.Instance!=null && SteamLobby.Instance.SelfId==steamSelf &&
-            cards.Any(c=>c!=null && c.Admitted && c.Steam!=0) && SafeSwitch;}}
+            cards.Any(c=>c!=null && c.Admitted && c.Steam!=0) && SafeReturn;}}
     }
  }
  public sealed partial class SteamLobby {
@@ -239,7 +239,7 @@ namespace GalaxyCoop.Native {
     }
 
     // A Steam owner can remain present long after the game stops answering.
-    // Require the normal game timeout AND a full unanswered reconnect round.
+    // Only an authenticated mesh can use the faster recovery window.
     private float lastPrimaryResponse=-1,silentSince=-1,nextSilent;
     private int silentSamples;
     private void SilentTimeout(float now){
@@ -257,12 +257,12 @@ namespace GalaxyCoop.Native {
            now<nextSilent || NativeMod.OfflineChosen || NativeMod.ClosingRoom)return false;
         nextSilent=now+1;silentSamples++;
         // Don't count a stalled Unity frame or a long save as many retries.
-        if(now-silentSince<30 || silentSamples<12 || !NativeMod.CanFailover)return false;
+        if(now-silentSince<6 || silentSamples<5 || NativeMod.WaitingForWorld || NativeMod.OwnerBusy || !NativeMod.CanFailover)return false;
         ulong original=owner.m_SteamID;
         if(original==0 || !NativeMod.ContinueSteam())return false;
         TraceNet("silent primary, retaining peer relay");
         DetachLobby();
-        waitingHost=original;returnProbeAt=now+8;returnToken=Guid.Empty;returnAcks=0;
+        waitingHost=original;returnProbeAt=now+2;returnToken=Guid.Empty;returnAcks=0;
         return true;
     }
     private ulong waitingHost;
@@ -273,7 +273,7 @@ namespace GalaxyCoop.Native {
         if(waitingHost==0 || waitingHost!=host)return true;
         if(now>=returnProbeAt){
             if(returnToken!=Guid.Empty || now-returnProbeAt>8)returnAcks=0;
-            returnProbeAt=now+5;returnToken=Guid.NewGuid();
+            returnProbeAt=now+3;returnToken=Guid.NewGuid();
             var b=Beacon(meshRoom.m_SteamID,host,returnToken,false);
             SteamMatchmaking.SendLobbyChatMsg(meshRoom,b,b.Length);
         }

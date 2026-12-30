@@ -32,6 +32,10 @@ namespace GalaxyCoop.Native
         // Fixed world IDs, never seat numbers. Null means pre-pairing/converted map.
         [KSerialization.Serialize] public int[] FourWarpPairs;
         [KSerialization.Serialize] public Dictionary<int,int> FourOwners=new Dictionary<int,int>();
+        // Only the host issues these. Each seat persists the last decision it actually applied.
+        [KSerialization.Serialize] public Dictionary<int,string> Takeovers114;
+        [KSerialization.Serialize] public Dictionary<int,byte[]> ReplicaStamps115;
+        [KSerialization.Serialize] public Dictionary<int,byte[]> TakeoverCache115;
         [KSerialization.Serialize] public string[] FourSeen;
         [KSerialization.Serialize] public Dictionary<int,string> CrewTransfers=new Dictionary<int,string>();
         [KSerialization.Serialize] public string[] FourNames;
@@ -372,9 +376,16 @@ namespace GalaxyCoop.Native
             private void CommitScene()
             {
                 if(move!=null && move.Importing)return;
+                // An imported read-only copy is not a fresh publication.
+                if(ReplicaActive115)return;
                 if(fourCodec){
                     replica.RootsByWorld[destination.id]=stagedRoots;
                     replica.ReceivedByWorld[destination.id]=stagedVersion;
+                    if(appliedLayers115!=0){
+                        try{four.RememberView115(destination.id,fourSource,appliedLayers115,fourHistory115,fourTime115);}
+                        catch(Exception ex){ViewWarning("view history W"+destination.id,ex);}
+                        appliedLayers115=0;
+                    }
                     ShowCommittedWorld(replica,destination,fourSource);
                     if(fourQueue.Count==0 && four.rejectedViews.Count==0)replica.FourSeen[fourSource]=fourHead;
                     stagedBytes=null;
@@ -643,11 +654,13 @@ namespace GalaxyCoop.Native
                     if(original!=null)replica.OwnerBuildings[world.id]=original;
                     if(layers!=0 && (count!=0 || stream.Position!=stream.Length || scene.Any(e=>(LayerOf(e)&layers)==0)))
                         throw new InvalidDataException("订阅图层与星球场景不符");
-                    if(!transferring && fourCodec && (layers&Life)!=0 && Preferences!=null){
+                    if(!transferring && fourCodec && !ReplicaActive115 && (layers&Life)!=0 && Preferences!=null){
                         int wanted=Preferences.Rule(world.id).Mask;
                         layers&=~Life|wanted;
+                        if(layers==0)throw new InvalidDataException("订阅图层已变化");
                         scene.RemoveAll(e=>(LayerOf(e)&Life)!=0 && (LayerOf(e)&layers)==0);
                     }
+                    if(!transferring && fourCodec && !ReplicaActive115)appliedLayers115=layers;
                     if(!transferring && fourCodec && (layers&SiteLayers)!=0)RememberSites(world,scene,layers);
                     if(replica.Crewless){
                         if(layers==0)StageScene(scene);

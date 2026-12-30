@@ -12,11 +12,12 @@ namespace GalaxyCoop.Native {
     private static string[] reuseCodes;
     internal static bool FourRetrying {get{return four!=null && four.retryAt>0;}}
     internal static bool OfflineChosen {get{return four!=null && four.manualOffline;}}
+    internal static bool CanRediscover {get{return four!=null && four.autoPaired && !four.manualOffline &&
+        !four.DeferConnection && (!FourActive || four.SafeReturn);}}
     internal static void ChooseOffline(){
         if(four==null)return;
         four.CancelAuto();four.SetOffline(true);
     }
-    internal static void StopFourRetry(){if(four!=null)four.CancelAuto();}
     internal static void RetryFour(SteamLobby ui){
         if(four==null)return;
         if(FourActive && !PeerMode)return;
@@ -25,12 +26,22 @@ namespace GalaxyCoop.Native {
         four.CancelAuto();
         try{four.ConnectLast(ui);}
         catch(InvalidDataException){throw;}
-        catch(IOException){four.Later();throw;}
+        catch(Exception){four.Later();throw;}
     }
     internal static void CheckFourRetry(SteamLobby ui){
-        if(SetupIssue!=null || four==null || FourActive || !FourRetrying || Time.realtimeSinceStartup<four.retryAt || !ui.FreeToReconnect)return;
+        if(four==null || ClosingRoom || FourActive || four.manualOffline || !ui.FreeToReconnect)return;
+        // A dropped callback, failed invite or failed transport may have already
+        // torn the room down. The paired save still wants a connection.
+        if(!FourRetrying){
+            if(four.autoPaired)four.Later();
+            return;
+        }
+        if(SetupIssue!=null || Time.realtimeSinceStartup<four.retryAt || four.DeferConnection)return;
         try{four.ConnectLast(ui);}
-        catch(InvalidDataException e){fourIssue=e.Message;four.CancelAuto();SafetyAlert(fourIssue);}
+        catch(InvalidDataException e){
+            if(fourIssue!=e.Message){fourIssue=e.Message;SafetyAlert(fourIssue);}
+            four.retryAt=Time.realtimeSinceStartup+15f;
+        }
         catch(Exception e){fourIssue=e.Message;four.Later();}
     }
     internal static void ArmSteamReturn(){if(four!=null)four.steamRetry=true;}
@@ -44,7 +55,7 @@ namespace GalaxyCoop.Native {
         if(four!=null && (four.steamRetry || (FourActive && four.linkSaved)))four.Later();
     }
     private sealed partial class FourSession {
-        internal bool linkSaved,steamRetry;
+        internal bool linkSaved,steamRetry,autoPaired;
         private float retryPrimaryAt;
         private int primaryFailures;
         private bool SoftLoss(Exception error){
@@ -53,11 +64,11 @@ namespace GalaxyCoop.Native {
                 error is TimeoutException || error is OperationCanceledException))return false;
             if(coldTcp && AutoFriends(SteamLobby.Instance))return true;
             if(!FourActive)return true;
-            primaryFailures=Math.Min(10,primaryFailures+1);
-            retryPrimaryAt=Time.realtimeSinceStartup+2*primaryFailures;
+            primaryFailures=Math.Min(8,primaryFailures+1);
+            retryPrimaryAt=Time.realtimeSinceStartup+primaryFailures;
             if(sequence>1 || Online(0))priorPrimary=instance;
             confirmed[0]=false;links[0].Contact=-100;
-            Show("等待房主响应，"+(2*primaryFailures)+" 秒后继续重连。离开房间可停止");
+            Show("等待房主响应，"+primaryFailures+" 秒后继续重连。离开房间可停止");
             return true;
         }
         private bool ResumePrimary(){
@@ -89,7 +100,7 @@ namespace GalaxyCoop.Native {
                 SafetyAlert("离线选择仅本次有效，无法保存设置");}
         }
         internal void AfterLoad(){
-            if(ClosingRoom || FourActive || enrollPath!=null || damaged || restoring || committing!=null || Codec.FourStaged)return;
+            if(ClosingRoom || FourActive)return;
             try{
                 manualOffline=File.Exists(PreferencePath) && File.ReadAllText(PreferencePath).Trim()=="offline";
                 if(manualOffline){Show("离线游玩中，点击一键重连恢复自动连接");return;}
@@ -99,27 +110,29 @@ namespace GalaxyCoop.Native {
                    (record[1]!="Steam" && record[1]!="TCP")){
                     SafetyAlert("存档或席位已变化，请重新建房邀请");return;
                 }
+                autoPaired=true;
                 retryAt=Time.realtimeSinceStartup+3f;
                 Debug.Log("[Galaxy Retry] auto load P"+(me+1)+" "+record[1]);
                 Show("即将自动连接，可在存档页选择离线游玩");
             }catch(Exception e){Debug.LogWarning("[Galaxy Retry] read "+e.GetType().Name);SafetyAlert("无法读取本地重连记录，请手动配对");}
         }
         internal void CancelAuto(){attempts=0;retryAt=0;steamRetry=false;}
+        internal bool DeferConnection {get{return enrollPath!=null || damaged || restoring || InChange || retiring>=0 ||
+            committing!=null || Codec.FourStaged || activeSave!=null;}}
         internal void Later(){
-            if(manualOffline){CancelAuto();return;}
-            attempts=Math.Min(10,attempts+1);
-            if(Frozen || damaged || (change!=null && !RetryableAssignment) || ClosingRoom){
-                CancelAuto();Show("重连已停止，请核对最新安全档及房间信息");return;
-            }
-            retryAt=Time.realtimeSinceStartup+Math.Min(20,2*attempts);
-            Show("跨星操作暂停，"+Math.Min(20,2*attempts)+" 秒后继续重连，离开房间可停止");
+            if(manualOffline || ClosingRoom){CancelAuto();return;}
+            attempts=Math.Min(8,attempts+1);
+            retryAt=Time.realtimeSinceStartup+attempts;
+            Show(DeferConnection?"请先完成交割或读入正确的存档":
+                "跨星操作暂停，"+attempts+" 秒后继续重连，离开房间可停止");
         }
         internal void ConnectLast(SteamLobby ui){
-            if(enrollPath!=null || damaged || restoring || change!=null || committing!=null || Codec.FourStaged || activeSave!=null)
+            if(DeferConnection)
                 throw new IOException("请先完成交割或读入正确的存档");
             if(!File.Exists(LastPath))throw new InvalidDataException("尚无重连记录，请先建房或接受邀请");
             var v=File.ReadAllLines(LastPath);
             if(v.Length<3 || !v[0].StartsWith(RouteIdentity389+"|"+me+"|",StringComparison.Ordinal))throw new InvalidDataException("存档或席位已变化，请重新建房邀请");
+            autoPaired=true;
             if(PeerMode && !LeaveForInvite())throw new IOException("请等待本地保存完成再返回原房间");
             retryAt=0;
             if(v[1]=="Steam" && v.Length==4){
@@ -149,7 +162,8 @@ namespace GalaxyCoop.Native {
                     throw new InvalidDataException("席位记录不完整，请新建房间");
                 try{reuseCodes=codes;BeginFour(true);}finally{reuseCodes=null;}
             }else{
-                if(v.Length!=4)throw new InvalidDataException("请重新输入 TCP 地址和席位码");
+                if(v.Length!=4 || !ValidSeatCode(v[3]) || SeatNumber(v[3])!=me+1)
+                    throw new InvalidDataException("请重新输入 TCP 地址和席位码");
                 JoinFour(v[2],v[3],null);
                 coldTcp=Size>=3 && !Observing;
             }
@@ -183,9 +197,9 @@ namespace GalaxyCoop.Native {
                 Atomic(LastPath,new[]{LinkScope}.Concat(data).ToArray());
                 if(me!=0 && data[0]=="Steam" && ui.CurrentHost!=0)
                     Atomic(LastPath+".host",new[]{RouteIdentity389,ui.CurrentHost.ToString()});
-                if(confirmedJoin && File.Exists(PreferencePath))Atomic(PreferencePath,"auto");
+                if(!manualOffline && File.Exists(PreferencePath) && File.ReadAllText(PreferencePath).Trim()=="offline")Atomic(PreferencePath,"auto");
                 SetOffline(false);
-                linkSaved=true;linkWriteWarned113=false;CancelAuto();
+                autoPaired=linkSaved=true;linkWriteWarned113=false;CancelAuto();
             }catch(Exception ex){
                 DelayAux(0,"SaveLink",ex);
                 if(!linkWriteWarned113){linkWriteWarned113=true;Show(LocaleGT.T("重连记录尚未写入，将自动重试"));}
@@ -242,7 +256,7 @@ namespace GalaxyCoop.Native {
                     return true;
                 }
             }
-            watchReady=false;watchRoom=0;watchNext=now+6;
+            watchReady=false;watchRoom=0;watchNext=now+3;
             SteamFriends.RequestFriendRichPresence(friend);
             if(ReturnCandidate(friend,scope,cached,out candidate)
                 && new CSteamID(candidate)!=meshRoom && SteamMatchmaking.RequestLobbyData(new CSteamID(candidate))){
@@ -324,7 +338,7 @@ namespace GalaxyCoop.Native {
         return ok;
     }
     internal ulong CurrentHost {get{return owner.m_SteamID;}}
-    private void PlayOffline(){
+    internal void PlayOffline(){
         NativeMod.ChooseOffline();
         if(working || HasLobby)ResetRoom("已离开房间",SteamReady());else CloseFour();
         if(NativeMod.PeerMode)NativeMod.EndFour();

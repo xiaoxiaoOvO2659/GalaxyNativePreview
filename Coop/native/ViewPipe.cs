@@ -9,6 +9,14 @@ namespace GalaxyCoop.Native {
     private sealed partial class FourSession {
         private sealed partial class Pipe {
             internal int Ask,Requested,Known;
+            internal int HistoryLength120,PackingLength120;
+            internal string Head120,PackingHead120;
+            internal string Header120(string history){
+                if(Known==0)return history;
+                var header=Compact120(history,Previous==null?0:HistoryLength120,Head120);
+                if(header==null)Known=0;
+                return header??history;
+            }
             internal bool Audit;
             internal System.Collections.Generic.Dictionary<int,RegionView> Regions;
             internal readonly System.Collections.Generic.HashSet<int> ChangedSince=new System.Collections.Generic.HashSet<int>();
@@ -20,6 +28,7 @@ namespace GalaxyCoop.Native {
             internal int Retries104;
             internal byte[] Previous,DecodedBasis;
             internal int BackgroundCursor,ActiveBurst;
+            internal float Published115;
             internal Task<SnapshotCodec.Frame> Packing;
         }
         internal long ViewRx,ViewTx,ViewPackets,SharedCaptures,SharedPacks,RawPublished,PackedPublished;
@@ -44,7 +53,16 @@ namespace GalaxyCoop.Native {
                 p.Retries104++;
                 Debug.LogWarning("[GT view] stalled P"+(seat+1)+" seq="+p.Ask+" bytes="+p.Read+" requesting full view");
                 foreach(int id in p.Awaiting.Layers.Keys)
-                    if(SeatOf(Mark,id)==seat)Timer(id).Manual=true;
+                    if(SeatOf(Mark,id)==seat && !Disputed(id)){
+                        // The timeout can itself exceed the retry window. Start
+                        // a new cooldown from this failure, so another planet
+                        // on this same link can get the next transfer slot.
+                        if(p.MissingBaseline.Add(id))Timer(id).Manual=true;
+                        else if(!Timer(id).Manual){
+                            delayedViews[id]=seat;
+                            retryWorldAt[id]=now+30;
+                        }
+                    }
                 p.Awaiting=null;p.Receive=null;p.Read=0;p.RetryFirstPlan=false;p.Dirty=true;p.ForceFull=true;
             }
             if(p.RetryFirstPlan){
@@ -54,8 +72,13 @@ namespace GalaxyCoop.Native {
             }
             if(p.Awaiting!=null || !p.Dirty){w.Write(0);return;}
             var plan=new ViewRequest();
-            var ids=Published(Mark,seat);
+            var ids=Published(Mark,seat).Where(id=>!Disputed(id)).ToArray();
             int focus=ClusterManager.Instance.activeWorldId;
+            // A retry owns one pull. Other due or manually requested layers keep their timers.
+            int repair=-1;
+            foreach(int id in ids)if(p.MissingBaseline.Contains(id) && Timer(id).Manual && Views.Rule(id).Mask!=0){
+                repair=id;p.ForceFull=true;break;
+            }
             // Bootstrap and manual pulls retain all selected layers. Separate a busy
             // foreground world from overdue background work without starving it.
             bool batch=LocaleGT.Auto && ids.Length>1 && p.Ask>0 && !p.ForceFull && !ids.Any(id=>Timer(id).Manual);
@@ -73,6 +96,7 @@ namespace GalaxyCoop.Native {
             p.Audit=p.ForceFull || p.Ask%12==0;
             p.Dirty=false;
             foreach(int id in ids){
+                if(repair>=0 && id!=repair){if(Due(id,false,false)!=0)p.Dirty=true;continue;}
                 if(batch && id!=chosen){if(Due(id,false,false)!=0)p.Dirty=true;continue;}
                 if(Timer(id).Manual)p.Audit=true;
                 int mask=Due(id,p.Ask==0,true);
@@ -119,11 +143,17 @@ namespace GalaxyCoop.Native {
             p.Requested=serial;p.Known=known;p.ToCapture=plan;
             // This is the receiver's pull, independent of the sender's own
             // viewing preferences. Never put spendable goods in a replayable view.
-            if(lanes[seat]!=null)
+            if(!p.ChatOnly117 && lanes[seat]!=null)
                 foreach(var node in warpNodes)
                     if(!node.Local && plan.Layers.ContainsKey(node.From) &&
                        SeatOf(Mark,node.From)==me && SeatOf(Mark,node.To)==seat)
                         lanes[seat].PullBins(node);
+        }
+        internal static string Compact120(string history,int length,string head){
+            // Only a matching acknowledged frame can anchor a shortened header.
+            if(length<32 || length%32!=0 || history.Length<length || head==null || head.Length!=32 ||
+               string.CompareOrdinal(history,length-32,head,0,32)!=0)return null;
+            return length<=64?history:history.Substring(0,32)+history.Substring(length-32);
         }
         private void CaptureView(){
             for(int k=0;k<Size;k++){
@@ -132,10 +162,13 @@ namespace GalaxyCoop.Native {
                 float start=Time.realtimeSinceStartup;
                 try{
                     int prefix;
+                    string history=Mark.FourHistory;
+                    string header=p.ToCapture.Header120=p.Header120(history);
                     // A manual/full request sharing this capture also requires a fresh object pass.
                     p.ToCapture.AuditObjects=links.Any(q=>q!=null && q.ToCapture!=null && q.Known==0 &&
                         q.ToCapture.Layers.Count==p.ToCapture.Layers.Count && p.ToCapture.Layers.All(x=>q.ToCapture.For(x.Key)==x.Value));
                     var raw=Codec.CaptureFour(p.ToCapture,out prefix);
+                    p.ToCapture.Header120=null;
                     var plan=p.ToCapture;
                     // These tasks and their immutable output are shared only inside this capture.
                     // Each recipient still owns its own send offset, version and confirmation.
@@ -144,12 +177,16 @@ namespace GalaxyCoop.Native {
                         var q=links[j];
                         if(j==me || q.ToCapture==null || q.Packing!=null || !Online(j) || start<q.PackAfter ||
                             q.ToCapture.Layers.Count!=plan.Layers.Count || plan.Layers.Any(x=>q.ToCapture.For(x.Key)!=x.Value))continue;
+                        if(q!=p && q.Header120(history)!=header)continue;
+                        q.PackingLength120=history.Length;
+                        q.PackingHead120=history.Substring(history.Length-32);
                         if(packed!=null && packed.Known==q.Known && (q.Known==0 || ReferenceEquals(packed.Previous,q.Previous))){
                             q.Packing=packed.Packing;SharedPacks++;
                         }else{
                             q.Packing=PlanetDelta.Pack(raw.Array,raw.Count,prefix,q.Known==0?null:q.Previous,q.Known);
                             if(packed==null)packed=q;
                         }
+                        q.Published115=GameClock.Instance.GetTimeInCycles();
                         q.PackingPlan=q.ToCapture;q.ToCapture=null;
                         if(j!=i)SharedCaptures++;
                     }
@@ -175,17 +212,20 @@ namespace GalaxyCoop.Native {
                     p.PackAfter=Time.realtimeSinceStartup+5;continue;
                 }
                 p.Packing=null;p.PackingPlan=null;
-                p.Send=new Frame{Seat=me,Version=p.Requested,Body=f.Bytes,Hash=f.Hash,Base=f.Delta?p.Known:0};
+                p.Send=new Frame{Seat=me,Version=p.Requested,Body=f.Bytes,Hash=f.Hash,Base=f.Delta?p.Known:0,Source115=p.Published115};
                 RawPublished+=f.Original;PackedPublished+=f.Bytes.Length;
+                p.HistoryLength120=p.PackingLength120;p.Head120=p.PackingHead120;
                 p.Previous=f.Next.Length<=CacheLimit?f.Next:null;
             }
         }
         private void FinishView(){
             int i=decodingSeat;
-            if(i<0 || instance==Guid.Empty || decodingPipe!=links[i])return;
-            var p=links[i];LastView=Time.realtimeSinceStartup;
+            if(i<0 || instance==Guid.Empty || decodingPipe!=links[i]){decodingPipe=null;decodingSeat=-1;return;}
+            var p=links[i];bool applied=false;
             foreach(var entry in p.Awaiting.Layers)if(!rejectedViews.Contains(entry.Key)){
+                LastView=Time.realtimeSinceStartup;applied=true;
                 p.MissingBaseline.Remove(entry.Key);
+                p.LiveBaseline117[entry.Key]=p.Ask;
                 Timer(entry.Key).Last=LastView;delayedViews.Remove(entry.Key);
                 Confirm106(i,entry.Key,p.Ask,entry.Value);
             }
@@ -194,7 +234,7 @@ namespace GalaxyCoop.Native {
             p.Regions=null;
             p.Delivered=p.Ask;
             confirmed[i]=true;ViewPackets++;p.Awaiting=null;
-            if(Codec.RefreshedHistory){
+            if(Codec.RefreshedHistory && applied){
                 checkNote=Player(i,8)+" · 订阅历史不同，已按所有者进度更新只读副本。";
                 Show(checkNote);
             }else if(checkNote!=null && checkNote.StartsWith("正在核对",StringComparison.Ordinal))

@@ -5,8 +5,91 @@ using Steamworks;
 
 namespace GalaxyCoop.Native
 {
+    public sealed partial class NativeMod
+    {
+        internal static bool DrawRelease114(SteamLobby ui){
+            return four!=null && (four.DrawChoice115(ui) || four.ReleasePanel114(ui));
+        }
+        internal static void CancelForce114(){if(four!=null)four.CancelReview114();}
+        private sealed partial class FourSession {
+            private Assignment review114;
+            private bool sourceOnline114,targetOnline114,onlineClick114,confirmedForce114;
+            private string branchReview114;
+            private float reviewReady114;
+            private int releaseArmed114=-1,releaseDest114=-1;
+            private float releasePressed114;
+            private string releaseError114;
+
+            private bool MissingParty114(int source,int dest,int world,Guid ship){
+                return me==0 && world>=0 && ship==Guid.Empty && source>=0 && source<Size &&
+                    dest>=0 && dest<Size && source!=dest && (!Online(source) || !Online(dest));
+            }
+            private void ReviewForce114(int source,int dest,int world){
+                confirmKey=assignInfo=null;
+                review114=new Assignment{World=world,From=source,To=dest,Before=Epoch};
+                branchReview114=Branch;sourceOnline114=Online(source);targetOnline114=Online(dest);
+                reviewReady114=Time.realtimeSinceStartup+.4f;
+            }
+            internal void CancelReview114(){review114=null;confirmKey=null;confirmedForce114=false;}
+            private void DrawForce114(SteamLobby ui){
+                var a=review114;
+                if(!FourActive || me!=0 || a.Before!=Epoch || branchReview114!=Branch || SeatOf(Mark,a.World)!=a.From ||
+                   !MissingParty114(a.From,a.To,a.World,Guid.Empty) || Online(a.From)!=sourceOnline114 || Online(a.To)!=targetOnline114){
+                    CancelReview114();assignInfo="在线状态或归属已变化，请重新选择。";return;
+                }
+                ui.Caption(new Rect(22,101,496,38),"确认离线改派",2,19);
+                ui.Card(new Rect(18,146,506,54));
+                ui.Caption(new Rect(28,149,484,26),"W"+a.World+"     "+Player(a.From,12)+"   →   "+Player(a.To,12),0,16);
+                ui.Caption(new Rect(28,175,484,23),sourceOnline114?"接收方离线":targetOnline114?"原主人离线":"交接双方均离线",3);
+                ui.Caption(new Rect(24,206,494,68),"会比较房主和在线玩家的副本。接收人离线时由房主暂存，上线后再与本地进度核对。",0,15);
+                ui.Caption(new Rect(24,278,494,62),"副本可能缺少复制人、建筑或库存。原主人的进度不会自动合并。",2,15);
+                ui.Caption(new Rect(24,342,494,61),a.From==me?"你将交出本地星球，清退此星球上的人员和停靠火箭。":"原主人重新连接时再处理本地星球。",0,15);
+                if(ui.KeyButton(new Rect(18,422,244,42),"取消")){CancelReview114();return;}
+                if(ui.KeyButton(new Rect(272,422,252,42),"确认按副本改派",Time.realtimeSinceStartup>=reviewReady114,true)){
+                    try{confirmedForce114=true;RequestAssignment(a.From,a.To,a.World,Guid.Empty);}
+                    catch(Exception e){assignInfo=e.GetBaseException().Message;}
+                    finally{CancelReview114();}
+                }
+            }
+            internal bool ReleasePanel114(SteamLobby ui){
+                if(releaseWorld114<0){releaseArmed114=-1;releaseError114=null;return false;}
+                if(releaseTo114==me){
+                    bool older=current114!=null && current114.ReviewBranch117;
+                    ui.Caption(new Rect(22,90,496,50),"W"+releaseWorld114+" · "+LocaleGT.T(older?"已连接，星球归属待核对，保留本地副本":"离线改派未保存，保留原档"),2,16);
+                    ui.Caption(new Rect(24,162,494,100),older?"房主和本机存档分支不同。确认后先备份本机存档，再接收房主的改派。":"上次接管未完成。请检查存档空间和权限，再重试接收。也可选择离线游玩。",0,15);
+                    if(ui.KeyButton(new Rect(18,422,244,42),"离线游玩"))ResolveRelease114(false);
+                    else if(ui.KeyButton(new Rect(272,422,252,42),older?"确认接收":"重试",true,true))ResolveRelease114(true);
+                    return true;
+                }
+                float elapsed=Time.realtimeSinceStartup-releasePressed114;
+                bool armed=releaseArmed114==releaseWorld114 && releaseDest114==releaseTo114 && elapsed<15;
+                ui.Caption(new Rect(22,63,496,44),"房主已改派这颗星球",2,19);
+                ui.Card(new Rect(18,116,506,50));
+                ui.Caption(new Rect(28,119,484,43),"W"+releaseWorld114+"     "+Player(me,12)+"   →   "+Player(releaseTo114,12),0,16);
+                ui.Caption(new Rect(24,173,494,76),"交出前会先备份当前进度。交出后，这颗星球改为只读，其他星球保留。",0,15);
+                ui.Caption(new Rect(24,253,494,68),"此星球的本地人员和停靠火箭将被清退。库存不会合并到新主人存档。",2,15);
+                ui.Caption(new Rect(24,325,494,75),releaseError114??(armed?"请再次确认。交出后只能从备份找回此星球的本地进度。":"选择离线游玩可保留当前存档，稍后再处理。"),armed || releaseError114!=null?2:3,15);
+                bool offline=ui.KeyButton(new Rect(18,422,244,42),"离线游玩");
+                bool accept=ui.KeyButton(new Rect(272,422,252,42),armed?"确认清退并交出":"备份并交出",
+                    !armed || elapsed>=.4f,true);
+                if(accept && !armed){
+                    releaseArmed114=releaseWorld114;releaseDest114=releaseTo114;
+                    releasePressed114=Time.realtimeSinceStartup;releaseError114=null;
+                }else if(offline || accept){
+                    releaseArmed114=-1;releaseError114=null;
+                    try{ResolveRelease114(accept);}
+                    catch(Exception e){releaseError114=e.GetBaseException().Message;}
+                }
+                return true;
+            }
+        }
+    }
     public sealed partial class SteamLobby
     {
+        internal void ShowRelease114(){
+            diagnosticOpen=queuePanel=false;
+            ShowRoomMode(true);
+        }
         private object inspectPublic392;
         private bool fourLink,showFourStories,showAssignment;
         private Vector2 storyOffset;
@@ -100,6 +183,7 @@ namespace GalaxyCoop.Native
         private void FourDashboard(){
             var m=NativeMod.FourMarker;
             if(m==null){LocalCheckPanel();return;}
+            if(NativeMod.DrawRelease114(this))return;
             if(NativeMod.EnrollDone(this))return;
             if(queuePanel){
                 var list=NativeMod.HeldGoods();
@@ -110,7 +194,8 @@ namespace GalaxyCoop.Native
                 Text(new Rect(24,125,460,45),"ID  "+key.Split('/')[2],mint,15);
                 if(Time.realtimeSinceStartup>confirmHeldUntil)deleteHeld=null;
                 bool dropping=deleteHeld==key,resuming=deleteHeld=="+"+key;
-                Text(new Rect(24,174,465,64),dropping?"确认永久丢弃这批货物？":resuming?"确认转入自动还原？暂时无法解析的物品将保留原始数据。":"重试只还原本笔。继续转入自动还原。搁置保留原始数据，删除仅丢弃本笔货物。",muted,15);
+                bool rocket119=NativeMod.HeldRocket119(key);
+                Text(new Rect(24,174,465,64),rocket119 && !resuming?LocaleGT.T(dropping?"仅删除提醒，火箭、乘员和货物保留，可手动还原。":"火箭已搁置，人员及货物保留，可在搁置列表重试"):dropping?"确认永久丢弃这批货物？":resuming?"确认转入自动还原？暂时无法解析的物品将保留原始数据。":"重试只还原本笔。继续转入自动还原。搁置保留原始数据，删除仅丢弃本笔货物。",muted,15);
                 if(Hit(new Rect(20,250,112,40),"‹",tile,light,17)){heldIndex--;deleteHeld=null;}
                 if(Hit(new Rect(141,250,112,40),"›",tile,light,17)){heldIndex++;deleteHeld=null;}
                 if(Hit(new Rect(264,250,210,40),"返回",tile,light,15)){queuePanel=false;deleteHeld=null;}
@@ -143,6 +228,7 @@ namespace GalaxyCoop.Native
             for(int i=0;i<tabs.Length;i++){
                 bool on=fourHistoryPage?i==1:showFourStories?i==3:i==(fourLink?2:0);
                 if(Page(new Rect(16+128*i,52,125,39),tabs[i],on)){
+                    NativeMod.CancelForce114();
                     inspectPublic392=null;transferPage=false;viewEditor=false;fourLink=i==2;fourHistoryPage=i==1;showFourStories=i==3;
                     showAssignment=false;choice=historyError=null;safeList=null;LeaveField();
                 }
@@ -150,7 +236,7 @@ namespace GalaxyCoop.Native
             if(NativeMod.FourRescuing && (!fourLink || fourHistoryPage || showAssignment || showFourStories)){NativeMod.FourRescuePanel();return;}
             if(NativeMod.ChangingOwner || (showAssignment && fourLink)){
                 NativeMod.FourAssignments();
-                if(!NativeMod.ChangingOwner && Hit(new Rect(194,5,160,33),"返回房间",tile,light))showAssignment=false;
+                if(!NativeMod.ChangingOwner && Hit(new Rect(194,5,160,33),"返回房间",tile,light)){NativeMod.CancelForce114();showAssignment=false;}
                 return;
             }
             if(fourHistoryPage){if(transferPage)DrawTransfers();else HistoryFour();return;}
@@ -179,7 +265,7 @@ namespace GalaxyCoop.Native
                 }
                 return;
             }
-            if(fourLink && Checking){
+            if(fourLink && Checking && !NativeMod.PeerMode){
                 Text(new Rect(21,100,496,50),status,light,16);
                 CheckPanel();ExportButton();
                 if(Hit(new Rect(18,393,506,41),"离开房间，继续本地游戏",tile,light)){
@@ -209,7 +295,7 @@ namespace GalaxyCoop.Native
                             Band(244,"重新建房","Steam 好友可自动重连");
                             if(Hit(new Rect(17,288,252,40),"创建 Steam 房间",tile,light)){createFour=true;Create();if(!working)createFour=false;}
                             if(Hit(new Rect(274,288,252,40),"创建 TCP 房间",tile,light)){NativeMod.BeginFour(true);fourError="";}
-                            Text(new Rect(26,346,486,62),"请先建房或重连，等待房主及交接双方在线并暂停。",muted,14);
+                            Text(new Rect(26,346,486,62),"建房后即可改派星球，队友无需全部在线。",muted,14);
                         }else{
                             NumberFields(233,true);
                             if(m.FourHomes.Length>=3 && Hit(new Rect(21,383,245,35),"房主离线时与好友直连",tile,light,14)){
@@ -230,7 +316,7 @@ namespace GalaxyCoop.Native
                             int vacancy=NativeMod.VacantFor(visitor);
                             Text(new Rect(24,145,490,40),LocaleGT.T("观众")+" · "+NativeMod.VisitorName(visitor),mint,17);
                             if(NativeMod.CanAdd388 && (NativeMod.FourCodes==null || visitor==NativeMod.Seats-1)){
-                                Text(new Rect(24,183,490,60),"仅房主与新玩家参与，其他玩家可继续经营。",light,15);
+                                Text(new Rect(24,183,490,60),vacancy>0?"先使用观战席，分配预留星球后再选人。":"仅房主与新玩家参与，其他玩家可继续经营。",light,15);
                                 if(Hit(new Rect(16,251,250,42),"分配预留星球",plum,light,15)){NativeMod.Select388(visitor);showAssignment=true;}
                             }else Text(new Rect(24,183,490,64),vacancy==0?"没有可用的空席位，观众可留在房间。":"批准后发送空席位档。对方载入后，可在改派中分配星球。",light,15);
                             if(vacancy>0 && Hit(new Rect(16,NativeMod.CanAdd388?302:251,250,42),LocaleGT.T("批准空席位")+" P"+(vacancy+1),plum,light,15))NativeMod.AllowVisitor(visitor,true);

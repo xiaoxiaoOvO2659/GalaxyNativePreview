@@ -51,11 +51,11 @@ namespace GalaxyCoop.Native {
         private static bool Prefix(MinionSelectScreen __instance){
             if(!CrewOpen388 || __instance!=screen388)return true;
             var mark=SaveGame.Instance.GetComponent<SubscribedPlanet>();
-            if(mark==null || !mark.ReserveChoosing || mark.SelectedCrew113!=null)return false;
+            if(mark==null || (!mark.ReserveChoosing && (four==null || !four.SelectingObserver120)) || mark.SelectedCrew113!=null)return false;
             var cards=OpeningCompatibility.Cards(__instance);
             if(cards.Length==0 || cards.Any(c=>c==null || c.Stats==null))return false;
             mark.SelectedCrew113=cards.Select(c=>c.Stats).ToArray();
-            mark.InitialPopulation=cards.Length;
+            if(mark.ReserveChoosing)mark.InitialPopulation=cards.Length;
             __instance.Deactivate();screen388=null;return false;
         }
     }
@@ -196,6 +196,7 @@ namespace GalaxyCoop.Native {
                     m.Mining=m.PendingMine=m.OfflineOre=m.HeldPickup=m.SkyPending=null;
                     m.MineWindows=new List<long>();m.MineDebt=new Dictionary<int,float>();m.HostDug=new Dictionary<int,float>();
                     m.PublishedByWorld=new Dictionary<int,int>();m.ReceivedByWorld=new Dictionary<int,int>();
+                    m.ReplicaStamps115=null;m.TakeoverCache115=null;
                     m.RootsByWorld=new Dictionary<int,int>();m.Snapshots=new Dictionary<int,byte[]>();m.OwnerBuildings=new Dictionary<int,byte[]>();
                     m.FourPending=new Dictionary<int,byte[]>();m.Received=0;
                 }
@@ -324,7 +325,7 @@ namespace GalaxyCoop.Native {
         }
         // A valid existing seat may learn only an append-only suffix from its host.
         // Never replace local worlds, transaction books, or an existing owner here.
-        private void ReadGrowth389(BinaryReader r){
+        private void ReadGrowth389(BinaryReader r,bool decision=false){
             if(me==0 || r.ReadInt32()!=sequence || new Guid(r.ReadBytes(16))!=room || r.ReadByte()!=Size)
                 throw new InvalidDataException("Invalid roster update");
             int original=r.ReadByte(),n=r.ReadByte();
@@ -339,7 +340,7 @@ namespace GalaxyCoop.Native {
                 add.Add(world);
             }
             long body=r.BaseStream.Position;
-            if(r.ReadByte()!=1 || r.ReadInt32()!=sequence)throw new InvalidDataException("Missing roster response");
+            if(r.ReadByte()!=1 || (!decision && r.ReadInt32()!=sequence))throw new InvalidDataException("Missing roster response");
             r.BaseStream.Position=body;
             Mark.RosterBase389=original;
             foreach(int world in add)AppendSeat389(world);

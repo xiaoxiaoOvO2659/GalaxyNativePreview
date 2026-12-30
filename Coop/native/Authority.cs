@@ -86,7 +86,6 @@ namespace GalaxyCoop.Native
                 if(m.Ship!=Guid.Empty){
                     if(m.World!=-1)return false;
                     if(local)return PublishedShips().Any(c=>ObservationId(c)==m.Ship && ShipAvailable(c));
-                    if(SparePad()==null){m.Block=1;return false;}
                     Contact other;
                     return fleet.TryGetValue(m.Ship,out other) && other.State==Clustercraft.CraftStatus.InFlight && other.Cabin && !other.Travel && !other.Drilling;
                 }
@@ -153,7 +152,7 @@ namespace GalaxyCoop.Native
                     (Sender?"交出方":"接收方")+"  ·  "+(move.Importing?"恢复人员和物资":move.Body!=null && move.Offset<move.Body.Length?
                     "传输 "+(100L*move.Offset/move.Body.Length)+"%   "+(move.Offset/1048576f).ToString("0.0")+" / "+(move.Body.Length/1048576f).ToString("0.0")+" MiB":
                     move.Written?"已保存，等待对方":"正在交接，请勿退出"):
-                    authorityNote??"停靠的火箭随星球交接。在轨火箭可单独移交，接收方需有空闲平台。");
+                    authorityNote??"停靠的火箭随星球交接。在轨火箭可单独移交，由接收方安排降落。");
             }
             private void FinishMove(string message){
                 authorityNote=message;Show(message);move=null;desired=null;
@@ -481,16 +480,6 @@ namespace GalaxyCoop.Native
             private bool FinishVessels(){
                 if(placing!=null){
                     if(Time.realtimeSinceStartup<saveAfter || !FinishRocket())return false;
-                    if(InOrbitMove){
-                        var c=arriving.GetComponent<Clustercraft>();
-                        // Drop RocketOnGround while the door still has a valid cell.
-                        c.SetCraftStatus(Clustercraft.CraftStatus.InFlight);
-                        foreach(var module in c.ModuleInterface.ClusterModules){
-                            var part=module.Get();
-                            part.GetComponent<KBatchedAnimController>().enabled=false;
-                            part.MoveToSpace();
-                        }
-                    }
                     Debug.Log("[Galaxy Owner] restored rocket "+placing.Identity+" in orbit="+InOrbitMove);
                     arriving=null;placing=null;
                 }
@@ -499,10 +488,6 @@ namespace GalaxyCoop.Native
                 arriving=RestoreShip(placing.Bytes);
                 saveAfter=Time.realtimeSinceStartup+.5f;
                 return false;
-            }
-            private LaunchPad SparePad(){
-                return Components.BuildingCompletes.Items.Where(b=>b!=null && LocalPlanet(b.GetMyWorldId()))
-                    .Select(b=>b.GetComponent<LaunchPad>()).FirstOrDefault(p=>p!=null && !p.HasRocket() && p.GetComponent<Operational>().IsOperational);
             }
         }
     }

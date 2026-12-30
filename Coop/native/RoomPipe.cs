@@ -133,6 +133,7 @@ namespace GalaxyCoop.Native {
         }
         if(!Ready || id==0)return null;
         if(op==4 && b.Length==51 && Busy && id==serial){
+            if((wanted & BitConverter.ToUInt64(b,43))!=0)LastProgress=now;
             wanted&=~BitConverter.ToUInt64(b,43);if(wanted==0)frames=null;
             return null;
         }
@@ -142,7 +143,7 @@ namespace GalaxyCoop.Native {
         if(parts.Length!=count)return null;
         if(!ack)ackAt=now+.42f;ack=true;
         if((mask&(1UL<<i))!=0){ackAt=now;return null;}
-        parts[i]=Cut(b,43,b.Length-43);mask|=1UL<<i;
+        parts[i]=Cut(b,43,b.Length-43);mask|=1UL<<i;LastProgress=now;
         if(mask!=(1UL<<count)-1)return null;
         ackAt=now+.12f;
         using(var s=new MemoryStream()){
@@ -152,6 +153,7 @@ namespace GalaxyCoop.Native {
             return body[0]==1?Inflate(raw):raw;
         }
     }
+    internal float LastProgress {get;private set;}
     internal void ConfirmByResponse(){frames=null;}
     internal bool NewOffer(byte[] b){return host && Ready && b.Length==299 && b[36]==1 && new Guid(Cut(b,20,16))!=epoch;}
  }
@@ -177,6 +179,7 @@ namespace GalaxyCoop.Native {
             DropPipe(sender);pipes[sender]=pipe=new RoomPipe(LobbyId,sender.m_SteamID,true);
         }
         var raw=pipe.Input(b,local.m_SteamID,now);
+        if(!IsHost && connected && sender==peer && pipe.LastProgress>0 && pipe.LastProgress==now)NoteHostResponse(now);
         if(raw==null)return;
         var p=SteamPacket.Decode(raw);if(p.Lobby!=LobbyId)return;
         if(IsHost){

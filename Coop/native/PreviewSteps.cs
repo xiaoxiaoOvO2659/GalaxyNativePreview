@@ -64,7 +64,12 @@ namespace GalaxyCoop.Native {
                     previewUntil=work.Deadline;
                     try{TickScene();}finally{previewUntil=0;}
                 }
-            }catch(Exception ex){RejectPreview(work.World,ex);}
+            }catch(Exception ex){
+                // A takeover must report failure to its caller, not queue an
+                // ordinary retry against a publisher who may still be offline.
+                if(ReplicaActive115)throw;
+                RejectPreview(work.World,ex);
+            }
         }
         private void RejectPreview(int id,Exception error){
             DiscardPreview();

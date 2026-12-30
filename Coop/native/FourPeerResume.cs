@@ -7,8 +7,8 @@ namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     internal static void ResumeFriends(SteamLobby ui){
         if(four==null || FourActive || !ui.FreeToReconnect)return;
-        four.CancelAuto();
         if(!four.RestoreFriends(ui,true))throw new IOException("暂无本档直连记录，请与房主和好友先联机一次");
+        four.SetOffline(false);four.autoPaired=true;
     }
     private sealed partial class FourSession {
         private string PeerFile {get{return Path.Combine(FreightRoot,"Reconnect","friends-"+LocalId+".txt");}}
@@ -19,11 +19,11 @@ namespace GalaxyCoop.Native {
         private string ScopeForPeers(string[] last){
             return Sum(LinkScope+"|"+Contract+"|"+PairProtocol.Profile+"|"+Mark.FourKeys+"|"+string.Join("|",last));
         }
-        // Only keep peers who completed a real subscription in this primary session.
+        // Only keep authenticated peers with a verified control or freight lane.
         // The retry record is local, never copied into a snapshot or sent via chat.
         private void RememberFriends(bool direct){
             if(me==0 || Size<3 || hub==Guid.Empty || !linkSaved || peersOnly || switching || Frozen ||
-                ownershipPending || change!=null || damaged || retiring>=0 || !FourActive)return;
+                InChange || damaged || retiring>=0 || !FourActive)return;
             float now=Time.realtimeSinceStartup;
             if(!direct && now<saveRoutesAt)return;
             saveRoutesAt=now+1;
@@ -58,7 +58,7 @@ namespace GalaxyCoop.Native {
         }
         internal bool coldTcp;
         internal bool AutoFriends(SteamLobby ui){
-            if(me==0 || Size<3 || manualOffline || ui==null || !SafeSwitch || !ui.FreeToReconnect ||
+            if(me==0 || Size<3 || manualOffline || ui==null || !SafeReturn || !ui.FreeToReconnect ||
                Codec.FourStaged || restoring || recovering || waitingMatch || blocked || ClosingRoom)return false;
             try{return RestoreFriends(ui,false);}
             catch(Exception e){
@@ -70,7 +70,7 @@ namespace GalaxyCoop.Native {
         internal bool RestoreFriends(SteamLobby ui,bool manual){
             if(me==0 || Size<3 || !PlainPath(PeerFile))return false;
             bool reuse=!manual && coldTcp && FourGuest && joiningCode!=null && !linkSaved && !peersOnly && !switching;
-            if(!SafeSwitch || enrollPath!=null || ClosingRoom || !ui.FreeToReconnect || (FourActive && !reuse))
+            if(!SafeReturn || enrollPath!=null || ClosingRoom || !ui.FreeToReconnect || (FourActive && !reuse))
                 throw new IOException("请先完成存档、归属或交割恢复，再尝试直连");
             if(new FileInfo(PeerFile).Length>65536 || !PlainPath(LastPath))throw new InvalidDataException("本席重连记录不可用，请重新配对");
             var rows=File.ReadAllLines(PeerFile);var last=File.ReadAllLines(LastPath);

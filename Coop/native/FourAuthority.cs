@@ -80,9 +80,9 @@ namespace GalaxyCoop.Native {
             giving=source;assignCrew=false;
             var offer=new Move{Id=a.Id,Before=a.Before,World=a.World,Ship=a.Ship,FromHost=a.From==0,Accepted=true};
             // A restarted receiver no longer has the remote fleet preview. Its sealed
-            // pre-save already passed that check. Still require a spare local pad.
+            // pre-save already passed that check. ImportVessels checks the sealed target.
             bool known=resuming && !source && a.World==-1 && a.Ship!=Guid.Empty;
-            if(known?SparePad()==null:!AllowedMove(offer))throw new IOException("改派条件不满足，检查空闲平台、载具和归属。"+BlockReason(offer.Block));
+            if(!known && !AllowedMove(offer))throw new IOException("改派条件不满足，检查载具和归属。"+BlockReason(offer.Block));
             if(source && a.World>=0 && !resuming){
                 if(!peerWarpSites && HasWarpState(a.World))
                     throw new IOException("对方尚未确认传送器交接支持，请稍后重试或更新联机模组");
@@ -195,7 +195,7 @@ namespace GalaxyCoop.Native {
         }
         private Guid Epoch {get{return string.IsNullOrEmpty(Mark.Authority)?Guid.Empty:Guid.Parse(Mark.Authority);}}
         internal bool Frozen {get{return blocked || waitingMatch || recovering || restoring;}}
-        internal bool InChange {get{return change!=null;}}
+        internal bool InChange {get{return change!=null || TakeoverLocked117;}}
         private string assignInfo;
         private Vector2 assignOffset;
         private int chosen=-1;
@@ -206,30 +206,42 @@ namespace GalaxyCoop.Native {
             if(Reserved387(Mark,id))ui.Caption(new Rect(2,y+4,113,28),LocaleGT.T("预留"),0,14);
             else ui.SeatTag(seat,2,y+4,113);
             ui.Caption(new Rect(123,y,203,36),title,0,14);
-            string key=id+"/"+ship+"/"+chosen;
+            string key=seat+"/"+id+"/"+ship+"/"+chosen;
             bool armed=confirmKey==key && Time.realtimeSinceStartup<confirmUntil;
             bool add=chosen==Size;
+            bool first=FirstWorld120(id,chosen);
+            bool offline=!first && MissingParty114(seat,chosen,id,ship);
             bool eligible=(invited388==null || Reserved387(Mark,id)) && seat==0 && id>=0 && !Mark.FourHomes.Contains(id) && (Reserved387(Mark,id) || GroundCrew(ClusterManager.Instance.GetWorld(id))>0);
-            if(ui.KeyButton(new Rect(333,y,146,35),chosen<0?"等待选择":add?(!eligible?"不可增员":armed?"确认增员":"分给新玩家"):chosen==seat?"当前所有者":armed?"确认移交":"移交给 "+Player(chosen,6),chosen!=seat && chosen>=0 && (!add || eligible),true)){
-                if(!armed){confirmKey=key;confirmUntil=Time.realtimeSinceStartup+6;}
+            if(ui.KeyButton(new Rect(333,y,146,35),chosen<0?"等待选择":add?(!eligible?"不可增员":armed?"确认增员":"分给新玩家"):chosen==seat?"当前所有者":offline?"离线改派…":armed?"确认移交":"移交给 "+Player(chosen,6),chosen!=seat && chosen>=0 && (!add || eligible),true)){
+                if(offline)ReviewForce114(seat,chosen,id);
+                else if(!armed){confirmKey=key;confirmUntil=Time.realtimeSinceStartup+6;}
                 else{
                     confirmKey=null;
-                    try{if(add)RequestAssignment(0,1,-3-id,Guid.Empty);else RequestAssignment(seat,chosen,id,ship);}
+                    try{
+                        if(first)ForceWorld114(id,chosen);
+                        else if(add)RequestAssignment(0,1,-3-id,Guid.Empty);
+                        else{onlineClick114=true;RequestAssignment(seat,chosen,id,ship);}
+                    }
                     catch(Exception e){assignInfo=e.Message;}
+                    finally{onlineClick114=false;}
                 }
             }
             y+=39;
         }
         internal void AssignPanel(){
             var ui=SteamLobby.Instance;
+            if(TakeoverLocked117){
+                ui.Caption(new Rect(23,125,493,90),"正在保存离线改派，请保持暂停。",0,16);return;
+            }
             if(change!=null){
                 if(change.World< -2){ui.Caption(new Rect(23,125,493,90),"正在为新玩家生成 W"+(-3-change.World)+" 的独立存档，请保持暂停…",0,16);return;}
                 if(change.World==-2){ui.Caption(new Rect(23,125,493,90),"正在写入在线玩家共同安全档，请保持暂停…",0,16);return;}
                 ui.Caption(new Rect(21,124,493,118),Player(change.From,8)+" → "+Player(change.To,8)+"    "+(change.World>=0?"W"+change.World:"在轨太空舱")+
                     "\n"+new[]{"","正在核对参与者存档","离站存档与发送","正在恢复人员和库存","确认参与者归属","完成"}[change.Phase]+"\n请保持暂停，等待参与者完成。",0,16);return;
             }
+            if(review114!=null){DrawForce114(ui);return;}
             if(released388!=Guid.Empty && Online(Size-1) && assignInfo==LocaleGT.T("增员完成，等待新玩家选人"))assignInfo=null;
-            ui.Caption(new Rect(22,99,496,Size>4?46:69),assignInfo??"星球和火箭改派只需房主及交接双方在线并暂停。先选接收人，再选星球或火箭。人员和物资一同移交。",0,14);
+            ui.Caption(new Rect(22,99,496,Size>4?46:69),assignInfo??"先选接收人。在线交接需双方暂停。有人离线时仅星球可按副本改派。",0,14);
             if(me!=0 || !FourActive){ui.Caption(new Rect(21,204,495,60),"由房主发起改派，完成后自动刷新订阅。",0,15);return;}
             if(Size>4){
                 int next=ui.Receiver374(Size,chosen,ref receiverScroll);
@@ -246,7 +258,7 @@ namespace GalaxyCoop.Native {
                 (i==0?Codec:lanes[i]).ListVessels(all[i],i==0);
                 count+=Published(Mark,i).Length+all[i].Count;
             }
-            var waiting=chosen==Size && Mark.ReserveIds!=null?Mark.ReserveIds.Where(id=>!PendingColony(Mark,id) && !Disputed(id)).ToArray():new int[0];
+            var waiting=(chosen==Size || Observer120(chosen)) && Mark.ReserveIds!=null?Mark.ReserveIds.Where(id=>(chosen==Size || FirstWorld120(id,chosen)) && !PendingColony(Mark,id) && !Disputed(id)).ToArray():new int[0];
             count+=waiting.Length;
             assignOffset=GUI.BeginScrollView(new Rect(17,225,510,252),assignOffset,new Rect(0,0,480,40*count));
             float y=0;
@@ -284,6 +296,20 @@ namespace GalaxyCoop.Native {
         }
         private void RequestAssignment(int source,int dest,int world,Guid ship){
             if(me!=0 || change!=null || Frozen)throw new IOException("请房主先完成当前交接");
+            if(world>=0 && ship==Guid.Empty){
+                if(source<0 || source>=Size || dest<0 || dest>=Size || source==dest || world>=byte.MaxValue || SeatOf(Mark,world)!=source)
+                    throw new IOException("归属不符或改派目标无效");
+                if(MissingParty114(source,dest,world,ship)){
+                    // Neither a stale online confirmation nor Retry on an aborted live
+                    // transfer authorizes taking over a potentially incomplete replica.
+                    if(onlineClick114 || (!confirmedForce114 && retryAssignment!=null && retryAssignment.World==world &&
+                       retryAssignment.From==source && retryAssignment.To==dest)){
+                        ReviewForce114(source,dest,world);
+                        assignInfo="在线状态已变化，请在改派页重新确认。";return;
+                    }
+                    ForceWorld114(world,dest);retryAssignment=null;ClearNotice(Aborted);return;
+                }
+            }
             var a=new Assignment{Id=Guid.NewGuid(),Before=Epoch,World=world,Ship=ship,From=source,To=dest,Phase=1};
             if(world< -2 && invited388!=null){
                 if(!Valid388() || !Reserved387(Mark,-3-world))throw new IOException("请重新选择在线好友和预留星球");
@@ -296,6 +322,7 @@ namespace GalaxyCoop.Native {
         }
         private PairRoom Participant(Assignment a){return a.World<=-2?null:me==a.From?lanes[a.To]:me==a.To?lanes[a.From]:null;}
         private void StartAssignment(Assignment a){
+            if(me==0 && (current114!=null || a.World>=0 && PendingDecision114(a.World)))throw new IOException("请房主先完成当前交接");
             if(a.Id==Guid.Empty || a.Before!=Epoch || a.From==a.To || a.From<0 || a.From>=Size || a.To<0 || a.To>=Size ||
                (a.World< -2?!CanEnroll(a):a.World==-2?(a.Ship!=Guid.Empty || a.From!=0 || a.To!=1):a.Ship==Guid.Empty?SeatOf(Mark,a.World)!=a.From:a.World!=-1))
                 throw new IOException("归属不符或改派目标无效");
@@ -374,6 +401,8 @@ namespace GalaxyCoop.Native {
         }
         private void SaveAssignment(Assignment a){
             int id=a.World;
+            if(me==0 && id>=0 && Mark.Takeovers114!=null && Mark.Takeovers114.ContainsKey(id))
+                RecordDecision114(new Decision114{World=id,From=a.From,To=a.To,Id=a.Id});
             if(a.Stored.Count>0){
                 if(Mark.DeferredGoods==null)Mark.DeferredGoods=new Dictionary<string,byte[]>();
                 foreach(var e in a.Stored){

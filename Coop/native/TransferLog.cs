@@ -21,10 +21,12 @@ namespace GalaxyCoop.Native {
             try{
                 if(id==Guid.Empty || file==null || from<0 || from>3 || to<0 || to>3)return;
                 string why=(reason??"").Replace('\r',' ').Replace('\n',' ').Replace('\t',' ');
-                Queue(string.Join("\t",new[]{System.DateTime.Now.ToString("MM-dd HH:mm:ss"),id.ToString("N"),from.ToString(),to.ToString(),type,state,why.Substring(0,Math.Min(240,why.Length))}));
+                string detail=string.Join("\t",new[]{id.ToString("N"),from.ToString(),to.ToString(),type,state,why.Substring(0,Math.Min(240,why.Length))});
+                Queue(System.DateTime.Now.ToString("MM-dd HH:mm:ss")+"\t"+detail,
+                    type=="火箭在轨交割" && state=="对方已签收"?"\t"+detail:null);
             }catch(Exception){Failed=true;}
         }
-        void Queue(string line){
+        void Queue(string line,string acknowledged=null){
             lock(disk)tail=tail.ContinueWith(_=>{
                 try{
                     var data=Rows.ToList();
@@ -38,6 +40,9 @@ namespace GalaxyCoop.Native {
                         }
                         Rows=data.ToArray();return;
                     }
+                    // A reconnect can replay the same receipt. Coalesce only
+                    // the diagnostic row, never the transport acknowledgement.
+                    if(acknowledged!=null && !Failed && data.Any(row=>row.EndsWith(acknowledged,StringComparison.Ordinal)))return;
                     data.Insert(0,line);
                     Rows=data.Take(256).ToArray();
                     Directory.CreateDirectory(Path.GetDirectoryName(file));
@@ -62,7 +67,9 @@ namespace GalaxyCoop.Native {
             if(!fourLane || four==null || entry==null)return;
             try{
                 byte[] b=entry.Cargo??new byte[0];
-                string type=IsPipe(b)?"管道运输":IsPassage(b)?"人员传送":IsRocket(b)?"火箭运输":
+                bool inOrbit=IsOrbitRocket118(b) || (incoming && IsTicket(b) && laneCabin!=null && laneCabin.Length>=28 &&
+                    laneCabin.Take(16).SequenceEqual(entry.Id.ToByteArray()) && BitConverter.ToInt32(laneCabin,24)==OrbitRocketCode118);
+                string type=inOrbit?"火箭在轨交割":IsPipe(b)?"管道运输":IsPassage(b)?"人员传送":IsRocket(b)?"火箭运输":
                     IsTicket(b)||IsCabin(b)?"载具或人员":IsDock(b)?"对接货物":"运输货物";
                 int local=replica.FourSeat;
                 four.LogBook.Note(entry.Id,incoming?peerSeat:local,incoming?local:peerSeat,type,state,why);

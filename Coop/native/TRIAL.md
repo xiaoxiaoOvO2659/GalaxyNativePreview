@@ -1,4 +1,46 @@
-# Galaxy Together · 0.3.110 实验版 / Experimental
+# Galaxy Together · 0.3.120 实验版 / Experimental
+
+## V0.3.120 订阅历史与观战席 / Subscription history and spectators
+
+首次或重新建立基线时发送完整历史。后续增量只带存档根编号、上次基线编号和新增记录。回档、分支改变或基线丢失时重新同步。不会删除本地历史。
+
+有未发放的空席时，房主可以先批准观战。对方载入空席档后，在「房间与改派」选择该玩家，再选择预留星球并确认。对方此时进入原版选人，完成后沿用原席位。已有殖民地的普通改派不会补生复制人。建议双方均更新本版。
+
+A new baseline includes full history. Incremental updates carry the root, the previous cursor and new records. Rollback, divergence or a missing baseline triggers a refresh. Local history is preserved.
+
+If an unused seat exists, approve it for spectating. After the guest loads that save, select them in the room assignment panel and confirm a reserved world. They choose their crew on the original game screen and keep the same seat. Regular transfers of settled worlds do not generate new crew. Update both clients for this flow.
+
+## V0.3.119 交割异常隔离 / Transfer recovery
+
+接收火箭前先核对模块、仓位、舱内内容及随身物品。遇到无法解析的内容，接收端将完整清单随交割记录存档，写入后才签收。签收代表安全接收，火箭仍可能等待还原。打开「更多」中的「已搁置货物」，补齐缺失内容后重试。继续会转入自动还原，删除火箭提醒仍保留整艘火箭和乘员，可在「还原暂存物品」中手动恢复。普通货物确认删除会永久丢弃。普通货物内容异常等待约 20 秒仍未选择时，自动搁置整笔。写盘失败仍等待重试，无法安全清理的现场需重读安全档。
+
+Rocket modules, storage layouts, cabin contents and carried items are checked before assembly. A receipt is sent only after the complete manifest is saved. A received rocket may still be on hold. Use More → Held shipments to retry after installing missing content. Continue enables automatic restoration. Dismissing a rocket reminder preserves the entire craft for manual recovery. Confirming deletion of ordinary freight permanently discards it. Unresolved goods reviews move to the held list after about 20 seconds. Failed writes still wait for retry. Reload a safe save if a partial scene cannot be cleaned up safely.
+
+## V0.3.118 火箭在轨交割 / Rocket handoff in orbit
+
+在星图上把好友经营的星球设为火箭终点。双方使用本版时，火箭抵达目标星格并停航后自动移交给好友，无需提前建造或腾空平台。途经星球、停在相邻星格或已经改道的火箭不会移交。若对方离线，保留目的地，重连后会重新核对。
+
+接收方在星图上接管火箭，乘员和物资仍在船上。没有可用平台时火箭留在轨道，请注意舱内氧气和食物。平台可用后，接收方可以选定平台，也可以等原版自动尝试降落。双方版本不同时，旧版接收方仍按原有平台条件交割。已有的在途交割沿用原编号和交割方式。
+
+Choose a teammate's asteroid as the final destination. When both players use this version, the rocket transfers to the recipient once it stops at the destination hex. No pad is required for handoff. Passing through, stopping in an adjacent hex or changing course will not transfer the rocket. If the recipient is offline, keep the destination selected for a fresh check after reconnection.
+
+The recipient takes control on the starmap with crew and cargo aboard. Monitor oxygen and food while waiting for a pad. The recipient can select an available pad or let the game retry landing automatically. Older recipients still require a suitable pad. Pending deliveries keep their original transaction IDs and delivery method.
+
+## V0.3.117
+
+只读订阅丢包、校验失败或历史变化时，自动重新请求受影响的星球。争议星球暂不接收实时增量，归属明确后重新订阅。房间先恢复连接，再核对归属。遇到跨分支的离线改派，请核对星球编号，再选择备份接收、交出或离线游玩。改派失败时，若场景已经变化，游戏会尝试重新载入改派前的本地备份。
+
+占领裁决每页最多八人，分两行显示。清理交割档时按收发双方分别核对，保留在途记录、恢复引用和每组最近三份交割档。全员历史档单独管理。
+
+If a read-only update fails verification or its history changes, the client requests a fresh view of the affected world. Live updates skip disputed worlds until ownership is resolved. Reconnection can proceed while ownership is checked. For offline transfers from another save branch, check the world ID before accepting, releasing the world or playing offline. If a failed transfer has already changed the scene, the game attempts to reload the local backup made before the transfer.
+
+Claim decisions now show up to eight candidates per page in two rows. Each pair of trading partners can clean up old transfer saves independently. Pending records, recovery references and the three most recent transfer saves per pair are retained. Shared history is managed separately.
+
+## V0.3.116
+
+手动转入好友直连后会自动寻找原房主。若原 Steam 房间失效，客户端会重新查找同一存档的房间。选择「离线游玩」可停止自动连接，点击「一键重连」或重新加入好友直连可恢复。TCP 地址变化时请填写新的房主 IP。正在保存或核对归属时，请等待操作完成。
+
+Clients now look for the original host even after a manual switch to a direct peer connection. If the old Steam lobby expires, clients look for the current lobby for that save. Choose Play Offline to stop automatic connections. Reconnect or join friends directly to resume. Enter the new host IP if the TCP address changes. Allow pending saves and ownership checks to finish.
 
 ## V0.3.110
 

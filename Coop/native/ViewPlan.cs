@@ -95,6 +95,7 @@ namespace GalaxyCoop.Native {
         return (mask&~Life)|(bits==64?Life:bits==128?Plants:bits==192?Animals:0);
     }
     private sealed class ViewRequest {
+        internal string Header120;
         internal bool AuditObjects;
         internal readonly Dictionary<int,int> Layers=new Dictionary<int,int>();
         internal int For(int id){int mask;return Layers.TryGetValue(id,out mask)?mask:0;}
@@ -129,6 +130,7 @@ namespace GalaxyCoop.Native {
         }
         private int Due(int id,bool first,bool take){
             var t=Timer(id);var rule=Views.Rule(id);
+            if(Disputed(id) || (!first && !t.Manual && delayedViews.ContainsKey(id)))return 0;
             bool away=id!=ClusterManager.Instance.activeWorldId;
             bool manual=t.Manual;
             if(!away)t.AwaySince=-1;
@@ -169,7 +171,7 @@ namespace GalaxyCoop.Native {
             if(delayedViews.Count!=0)foreach(var missed in delayedViews.ToArray()){
                 if(now<retryWorldAt[missed.Key])continue;
                 delayedViews.Remove(missed.Key);
-                if(SeatOf(Mark,missed.Key)!=missed.Value || missed.Value==me)continue;
+                if(SeatOf(Mark,missed.Key)!=missed.Value || missed.Value==me || Disputed(missed.Key))continue;
                 retryWorldAt[missed.Key]=now+30;
                 QueueViews(missed.Key,true);
             }

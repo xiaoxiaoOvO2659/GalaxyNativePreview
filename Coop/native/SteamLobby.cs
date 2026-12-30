@@ -185,6 +185,8 @@ namespace GalaxyCoop.Native
                 if (expired)
                     FailPending("等待 Steam 响应超时，正在尝试恢复连接");
                 float wait=NativeMod.WaitingForWorld?120f:NativeMod.OwnerBusy?NativeMod.OwnerWaitSeconds:Timeout;
+                if(wait==Timeout && steamFour && !IsHost && directScope==0 && !testingReturn &&
+                   (!connected || now-lastPrimaryResponse>=12f) && NativeMod.CanFailover)wait=12f;
                 if(connected && silentSince>=0){
                     lastPrimaryResponse=lastContact;silentSince=-1;
                 }else if(!connected && !Checking && steamFour && !IsHost && directScope==0 && !testingReturn &&
@@ -204,7 +206,22 @@ namespace GalaxyCoop.Native
                 }
                 if(testingReturn && (classicSelected || roomSelected) && !connected)MarkConnected();
                 if(Checking){
+                    if(testingReturn && now-startCheck>=15f){
+                        // Discard a stale host candidate without taking down the live mesh.
+                        ResetRoom("房主或存档不匹配，正在重新查找",true,true);
+                        keepNext=now+6f;
+                        return;
+                    }
                     if(TrySilentMesh(now))return;
+                    if(!testingReturn && steamFour && !IsHost && directScope==0 && now-startCheck>=15f &&
+                       now-lastPrimaryResponse>=15f && !NativeMod.WaitingForWorld && !NativeMod.OwnerBusy &&
+                       !NativeMod.PeerMode && !NativeMod.CanFailover && NativeMod.CanRediscover){
+                        // A paired two-seat save may have no mesh. A stale Lobby
+                        // must not pin it to an old host session indefinitely.
+                        NativeMod.LostSteam();
+                        ResetRoom("原房间不可用。已配对的玩家会重试，也可接受新邀请。",true);
+                        return;
+                    }
                     if(Advance(now))RestartChannel();
                 }
                 if (!roomSelected && !classicSelected && !IsHost && peer != CSteamID.Nil && now >= probeAt)
@@ -329,10 +346,9 @@ namespace GalaxyCoop.Native
         private void Join(CSteamID requested,bool background=false)
         {
             if(NativeMod.ClosingRoom)return;
-            expanded = true;
+            if(!background)expanded = true;
             if(requested==CSteamID.Nil || requested==lobby || working || HasLobby || NativeMod.ClosingRoom)return;
             if(!background)NativeMod.safetyIssue=null;
-            if(NativeMod.FourRetrying)NativeMod.StopFourRetry();
             if(!background && NativeMod.PeerMode && !NativeMod.LeaveForInvite()){SetStatus("请等待交割保存结束后再接受邀请");return;}
             if(NativeMod.SetupIssue!=null || (NativeMod.FourActive && !background) || NativeMod.HasOpeningTcp || NativeMod.TcpPaired || NativeMod.HasRetry){
                 SetStatus(NativeMod.SetupIssue??(NativeMod.HasRetry?"请先停止重连":NativeMod.FourActive?"请先离开当前多人房间":"请先断开 TCP"));return;
@@ -505,6 +521,7 @@ namespace GalaxyCoop.Native
         private void MarkConnected()
         {
             lastContact = Time.realtimeSinceStartup;
+            lastPrimaryResponse=lastContact;
             if (connected) return;
             if(testingReturn){
                 if(!NativeMod.PeerMode || !steamFour || IsHost || peer!=owner){ResetRoom("房主或存档不匹配，正在重新查找",true);return;}
