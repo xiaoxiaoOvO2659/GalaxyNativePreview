@@ -337,6 +337,47 @@ namespace GalaxyCoop.Native
                 }
             }
         }
+        // Check once per loaded marker. Never recall a player who later chooses to spectate.
+        private static WeakReference checkedView129,checkedSave129;
+        private static int viewRetries129;
+        private static WeakReference retryView129;
+        private static void RestoreLocalView129(SubscribedPlanet m){
+            if(m==null || !m.Crewless || m.ReserveChoosing || KMonoBehaviour.isLoadingScene ||
+               (checkedView129!=null && ReferenceEquals(checkedView129.Target,m)))return;
+            var cm=ClusterManager.Instance;
+            if(cm==null || CameraController.Instance==null)return;
+            if(retryView129==null || !ReferenceEquals(retryView129.Target,m)){
+                retryView129=new WeakReference(m);viewRetries129=0;
+            }
+            try{
+                var home=cm.GetStartWorld();
+                if(home==null)return;
+                bool multi=m.FourHomes!=null;
+                if(multi && !ValidFour(m))return;
+                int previous=cm.activeWorldId;
+                var active=previous<0?null:cm.GetWorld(previous);
+                if(active==null || PeerPlanet(m,previous) ||
+                   (multi && !active.IsModuleInterior && SeatOf(m,previous)<0 && Reserved387(m,previous))){
+                    var target=cm.WorldContainers.Where(w=>w!=null && !w.IsModuleInterior && w.IsDiscovered &&
+                        (multi?SeatOf(m,w.id)==m.FourSeat:w.id==home.id && !PeerPlanet(m,w.id)))
+                        .OrderByDescending(w=>w.id==home.id).ThenBy(w=>w.id).FirstOrDefault();
+                    if(target==null){
+                        if(++viewRetries129<120)return;
+                    }else{
+                        cm.SetActiveWorld(target.id);
+                        if(cm.activeWorldId!=target.id && ++viewRetries129<120)return;
+                        if(cm.activeWorldId==target.id){
+                            if(target.id==home.id)CameraController.Instance.CameraGoHome();
+                            Debug.Log("[Galaxy 129] restored local camera W"+previous+" -> W"+target.id);
+                        }
+                    }
+                }
+                checkedView129=retryView129;
+            }catch(Exception ex){
+                if(++viewRetries129==1)PairRoom.ViewWarning("local camera",ex);
+                if(viewRetries129>=120)checkedView129=retryView129;
+            }
+        }
         private static void CheckLocalFour(Game game){
             if(retiringScene!=null){
                 if(ReferenceEquals(retiringScene.Target,SaveGame.Instance.GetComponent<SubscribedPlanet>()))return;
@@ -397,6 +438,7 @@ namespace GalaxyCoop.Native
                 }
                 localCheck=null;fourIssue=null;
                 four.FinishRestore();
+                RestoreLocalView129(m);
                 if(fromMenu)ContinueInRoom(m);
                 if(FourActive){
                     fourPlaying=true;four.Connect();

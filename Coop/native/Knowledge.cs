@@ -41,7 +41,7 @@ namespace GalaxyCoop.Native
 
             private void EnsureCatalog()
             {
-                if(catalog!=null)return;
+                if(wireIndex!=null)return;
                 var entries=new List<Unlock>();
                 foreach(var tech in Db.Get().Techs.resources.OrderBy(t=>t.Id,StringComparer.Ordinal)){
                     entries.Add(new Unlock{Tech=tech});
@@ -184,7 +184,11 @@ namespace GalaxyCoop.Native
             }
 
             // Only announce committed results. UI failures cannot invalidate a saved transfer.
-            private void NotifyKnowledge()
+            private void NotifyKnowledge(){
+                try{NotifyCommittedKnowledge();}
+                catch(Exception e){Debug.LogWarning("[Galaxy Knowledge] notification "+e);}
+            }
+            private void NotifyCommittedKnowledge()
             {
                 string tech=learnedTech,hex=learnedHex;
                 learnedTech=null;learnedHex=null;
@@ -198,43 +202,79 @@ namespace GalaxyCoop.Native
                 }catch(Exception e){Debug.LogWarning("[Galaxy Knowledge] notification failed "+e);}
             }
 
+            // Optional research never decides whether the physical ledger was signed.
+            private float nextKnowledgeNotice;
+            private void KnowledgeWarning(string stage,Exception error=null){
+                try{
+                    if(Time.realtimeSinceStartup<nextKnowledgeNotice)return;
+                    nextKnowledgeNotice=Time.realtimeSinceStartup+30f;
+                    Debug.LogWarning("[Galaxy Knowledge] "+stage+" "+error);
+                    TransferInfo(LocaleGT.T("科技或星图信息异常，跳过本次知识交换，实物交割照常处理"));
+                }catch(Exception){/* The notification is optional too. */}
+            }
+            private byte[] TryCapture(Guid id){
+                try{return CaptureKnowledge(id);}
+                catch(Exception e){KnowledgeWarning("capture",e);return null;}
+            }
+            private byte[] LocalKnowledge(byte[] data,Guid id,bool legacy=false){
+                if(data==null)return null;
+                try{
+                    if(legacy && LegacyReply(data,id))return data;
+                    CheckKnowledge(data,id,true);return data;
+                }catch(Exception e){KnowledgeWarning("saved",e);return null;}
+            }
+            private byte[] WireKnowledge(byte[] data){
+                try{return TranslateKnowledge(data,false);}
+                catch(Exception e){KnowledgeWarning("encode",e);return null;}
+            }
+            private byte[] PeerKnowledge(byte[] data,Guid id){
+                try{
+                    var local=TranslateKnowledge(data,true);
+                    CheckKnowledge(local,id,false);return local;
+                }catch(Exception e){KnowledgeWarning("decode",e);return null;}
+            }
+            private void TryImport(byte[] data){
+                learnedTech=learnedHex=null;
+                try{ImportKnowledge(data);}
+                catch(Exception e){KnowledgeWarning("import",e);}
+            }
             private void SendKnowledge(PairPacket packet)
             {
-                packet.Offer=TranslateKnowledge(savedOffer,false);
+                packet.Offer=WireKnowledge(savedOffer);
                 if(savedReply!=null && requestedReply==durable.Receipt &&
                     Ledger.Read(packet.Freight).Receipt==requestedReply)
-                    packet.Reply=TranslateKnowledge(savedReply,false);
+                    packet.Reply=WireKnowledge(savedReply);
             }
-
             private void ReceiveKnowledge(PairPacket packet,Ledger other,bool ack)
             {
-                packet.Offer=TranslateKnowledge(packet.Offer,true);
-                packet.Reply=TranslateKnowledge(packet.Reply,true);
-                CheckKnowledge(packet.Offer,other.Id,false);
-                if(packet.Offer!=null && !IsTicket(other.Cargo))
-                    throw new InvalidDataException("科技只能随载人交割发送");
-                requestedReply=packet.Offer==null?Guid.Empty:other.Id;
-                if(other.Sent==durable.Received){
-                    if(packet.Offer!=null && savedReply==null)throw new InvalidDataException("未找到载人科技回执");
-                }else{
-                    if(waiting!=null && !(waitingOffer??new byte[0]).SequenceEqual(packet.Offer??new byte[0]))
-                        throw new InvalidDataException("载人交割科技快照发生变化");
-                    waitingOffer=packet.Offer;
+                var offer=PeerKnowledge(packet.Offer,other.Id);
+                if(offer!=null && other.Sent!=durable.Received && !IsTicket(other.Cargo)){
+                    KnowledgeWarning("unexpected offer");offer=null;
                 }
-                if(packet.Reply==null)return;
-                if(!ack)throw new InvalidDataException("科技回执缺少到站确认");
-                CheckKnowledge(packet.Reply,durable.Id,false);
-                if(savedOffer==null)return; // Late duplicate after local commit.
-                if(pendingReply!=null && !pendingReply.SequenceEqual(packet.Reply))
-                    throw new InvalidDataException("科技回执发生变化");
-                pendingReply=packet.Reply;
+                requestedReply=offer==null?Guid.Empty:other.Id;
+                if(other.Sent!=durable.Received){
+                    if(waiting==null || waitingOffer==null)waitingOffer=offer;
+                    else if(offer!=null && !waitingOffer.SequenceEqual(offer))KnowledgeWarning("changed offer");
+                }
+                if(!ack || savedOffer==null || pendingReply!=null || savingKnowledge)return;
+                pendingReply=PeerKnowledge(packet.Reply,durable.Id);
+                if(pendingReply==null){
+                    KnowledgeWarning("physical receipt without valid research reply");
+                    // Clear the optional request only after a matching durable receipt.
+                    // Never mutate a newer staged departure or its checkpoint.
+                    savedOffer=null;
+                    if(writing==null || writing.Id==durable.Id)OutgoingOffer=null;
+                }
             }
-
             private void ReceivePeople(bool occupied)
             {
-                if(occupied!=(waitingOffer!=null))throw new InvalidDataException("乘员和科技交割不一致");
-                ReturnOffer=occupied?CaptureKnowledge(waiting.Id):null;
-                if(occupied)ImportKnowledge(waitingOffer);
+                ReturnOffer=null;
+                if(!occupied || waitingOffer==null){
+                    if(occupied || waitingOffer!=null)KnowledgeWarning("crew/offer mismatch");
+                    return;
+                }
+                ReturnOffer=TryCapture(waiting.Id);
+                TryImport(waitingOffer);
             }
         }
     }

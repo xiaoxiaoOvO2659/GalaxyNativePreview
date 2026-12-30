@@ -163,6 +163,12 @@ namespace GalaxyCoop.Native
                     return;
                 }
                 if (!GameReady(__instance)) return;
+                if(SaveGame.Instance!=null && (checkedSave129==null || !ReferenceEquals(checkedSave129.Target,SaveGame.Instance))){
+                    var marker129=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+                    if(marker129!=null)RestoreLocalView129(marker129);
+                    if(marker129==null || !marker129.Crewless || (checkedView129!=null && ReferenceEquals(checkedView129.Target,marker129)))
+                        checkedSave129=new WeakReference(SaveGame.Instance);
+                }
                 if (__instance.GetComponent<StatusBadge>() == null)
                     __instance.gameObject.AddComponent<StatusBadge>();
 

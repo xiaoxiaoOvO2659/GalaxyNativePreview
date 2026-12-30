@@ -254,8 +254,8 @@ namespace GalaxyCoop.Native
                 }
                 durable=replica.Freight==null?new Ledger():Ledger.Read(replica.Freight);
                 savedOffer=OutgoingOffer;savedReply=ReturnOffer;
-                CheckKnowledge(savedOffer,durable.Id,true);
-                if(savedReply!=null && !LegacyReply(savedReply,durable.Receipt))CheckKnowledge(savedReply,durable.Receipt,true);
+                savedOffer=LocalKnowledge(savedOffer,durable.Id);
+                savedReply=LocalKnowledge(savedReply,durable.Receipt,true);
                 if(durable.Sent>0 && replica.ClosedTransfer!=durable.Id.ToString())CheckManifest(durable.Cargo,false);
                 if(durable.Sent>0 && replica.ClosedTransfer==durable.Id.ToString())delivered=true;
                 BindMining();
@@ -465,7 +465,7 @@ namespace GalaxyCoop.Native
                     bool rescue=IsRescueObject(pod);
                     next.Cargo=ship!=null?PackRocket(ship,route,out occupied):rescue?PackRescue(pod,route,out occupied):
                         pioneer?PackPioneer(pod,route.From,route.To):EncodeCargo(store,true,route);
-                    OutgoingOffer=occupied?CaptureKnowledge(dispatch):null;
+                    OutgoingOffer=occupied?TryCapture(dispatch):null;
                     next.Sent=checked(next.Sent+1);
                     next.Previous=next.Id;
                     next.Id=dispatch;
@@ -518,7 +518,7 @@ namespace GalaxyCoop.Native
             private void ReceiveFreight(PairPacket packet)
             {
                 var bytes=packet.Freight;
-                if(durable==null && bytes==null && packet.Offer==null && packet.Reply==null)return;
+                if(durable==null && bytes==null)return;
                 if(durable==null || bytes==null)throw new InvalidDataException("双方交割模式不匹配");
                 var other=Ledger.Read(bytes);
                 bool ack=other.Received==durable.Sent && other.Receipt==durable.Id;
@@ -546,7 +546,7 @@ namespace GalaxyCoop.Native
                     if(waiting==null || waiting.Id!=other.Id)TrackTransfer(other,true,"接收核对中");
                     waiting=other;
                 }
-                if(savedOffer!=null)ack=false;
+                if(pendingReply!=null)ack=false;
                 if(writing==null || writing.Sent==durable.Sent){
                     if(ack && !delivered && durable.Sent>0){TrackTransfer(durable,false,"对方已签收");TransferInfo("到站交割已保存 "+durable.Id);}
                     delivered=ack;
@@ -622,10 +622,14 @@ namespace GalaxyCoop.Native
                 if(writing==null && !ownershipDirty && pendingReply==null)ResolveRescue();
                 if(writing==null && pendingReply!=null){
                     if(staged!=null)return;
-                    if(CurrentHead()!=head)throw new InvalidDataException("科技交割存档分叉");
+                    if(CurrentHead()!=head){
+                        KnowledgeWarning("changed journal head");
+                        pendingReply=savedOffer=OutgoingOffer=null;
+                        delivered=true;return;
+                    }
                     committing=this;
                     savingKnowledge=true;
-                    ImportKnowledge(pendingReply);
+                    TryImport(pendingReply);
                     OutgoingOffer=null;
                     BeginWrite(Ledger.Read(durable.Encode(true)));
                 }
@@ -843,7 +847,8 @@ namespace GalaxyCoop.Native
                     TrackTransfer(writing,false,"待对方签收");
                 }
                 durable=writing;
-                savedOffer=OutgoingOffer;savedReply=ReturnOffer;
+                savedOffer=LocalKnowledge(OutgoingOffer,durable.Id);
+                savedReply=LocalKnowledge(ReturnOffer,durable.Receipt,!fourLane);
                 committing=null;
                 if(!inbound && IsCabin(durable.Cargo))forcePublication=true;
                 writing=null;

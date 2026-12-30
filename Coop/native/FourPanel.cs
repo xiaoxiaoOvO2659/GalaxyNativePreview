@@ -223,7 +223,7 @@ namespace GalaxyCoop.Native
                             rescueKey124=key;rescuePath124=NativeMod.ExportRocket124(key);
                         }
                         if(Hit(new Rect(337,358,137,40),"紧急拆船",plum,light,15)){deleteHeld="!"+key;confirmHeldUntil=Time.realtimeSinceStartup+30;}
-                        if(rescueKey124!=key)Text(new Rect(24,406,465,70),"保留整船、乘员和货物，无需重发。重新检查不会生成火箭。诊断包仅供排查，含玩家数据，请妥善保管。",muted,14);
+                        if(rescueKey124!=key)Text(new Rect(24,406,465,70),"整船已保留，无需重发。回档重发可能产生不同编号，若已到站，请勿重复恢复同一艘船。诊断包含玩家数据，请妥善保管。",muted,14);
                         if(rescueKey124==key)Text(new Rect(24,402,465,85),rescuePath124==null?LocaleGT.T("导出失败，请检查本地目录和磁盘空间"):LocaleGT.T("诊断包已导出")+"\n"+rescuePath124,muted,13,TextAnchor.MiddleLeft,false,false);
                     }
                     if(Hit(new Rect(20,305,106,42),"重试",tile,mint,15))NativeMod.RetryStoredOne(key);

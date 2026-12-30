@@ -12,6 +12,9 @@ namespace GalaxyCoop.Native {
         internal string ViewHealth104(){
             if(instance==Guid.Empty)return "";
             var text=new System.Text.StringBuilder();
+            text.Append("\nsession P").Append(me+1).Append(" state=").Append(damaged?"damaged":restoring?"restoring":blocked?"blocked":
+                waitingMatch?"waitingMatch":recovering?"matching":change!=null?"assignment":"normal")
+                .Append(" writing=").Append(committing!=null).Append(" localUnsafe=").Append(LocalUnsafe370);
             for(int i=0;i<Size;i++){
                 var p=links[i];if(i==me || p==null)continue;
                 string stage=decodingPipe==p?"apply":ready[i]!=null?"queued":p.Awaiting!=null?"receive":p.Dirty?"request":"idle";
@@ -19,6 +22,7 @@ namespace GalaxyCoop.Native {
                     .Append(" applied=").Append(p.Delivered).Append(" bytes=").Append(p.Read)
                     .Append(" quietSec=").Append((int)Mathf.Max(0,Time.realtimeSinceStartup-p.ViewProgress104))
                     .Append(" retries=").Append(p.Retries104);
+                if(me==0 || i==0)text.Append(" gameFrameAgeSec=").Append(p.play128<0?-1:(int)(Time.realtimeSinceStartup-p.play128));
             }
             return text.ToString();
         }

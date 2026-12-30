@@ -771,7 +771,7 @@ namespace GalaxyCoop.Native
                     if(hasInterior==r.IsFinished || hasInterior!=definitions.Any(d=>d.BuildingComplete.GetComponent<ClustercraftExteriorDoor>()!=null))
                         throw new InvalidDataException("舱内世界不匹配");
                     if(inspect || manifest119!=null){
-                        foreach(var module in modules124)Stock119(module.Device);
+                        for(int i=0;i<modules124.Count;i++)Stock119(modules124[i].Device,definitions[i].BuildingComplete);
                         if(hasInterior){
                             int offset=r.Position;
                             Interior119(r);

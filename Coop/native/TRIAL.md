@@ -1,4 +1,22 @@
-# Galaxy Together · 0.3.127 实验版 / Experimental
+# Galaxy Together · 0.3.129 实验版 / Experimental
+
+## V0.3.129 交割与科技隔离 / Optional knowledge exchange
+
+科技、星图信息异常时跳过该项，货物与人员仍按原交易编号核对和保存。读档视角优先返回本人可经营的星球，保留正常的舱内视角。
+
+Research and map errors no longer hold up physical receipts. Cargo and crew still use durable transaction IDs. Loading a remote view returns to a local colony without overriding a valid cabin view.
+
+## V0.3.128 火箭交割与读档 / Rocket deliveries and loading saves
+
+- 载入多人档时，若镜头停在队友的只读星球，优先返回自己的起始星球。没有所属星球时保留观战。
+- 火箭预检按实际仓位核对先锋着陆器等特殊载荷。已有搁置记录时，接收方可在「更多 → 已搁置货物」核对编号，点一次「重试」，成功后保存。请勿重发或拆船。回档重发会产生不同编号，同一艘船只恢复一笔。
+- 载人火箭已验证但缺少科技快照时，仅跳过该次科技交换。分片缺失或校验失败时等待重传。未完成本地保存不会确认到站。
+- 读取其他存档时保留原共同恢复记录。连接诊断区分恢复核对和游戏数据收发。
+
+- Loading a co-op save while viewing another player's planet now returns the camera to a locally owned world if available. Spectators keep their role.
+- Rocket checks now validate special payloads such as Pioneer Landers against their storage slots. For a held rocket, the recipient can check its ID in More, retry once, then save after recovery. Do not resend or dismantle it. If a rollback created different IDs for one trip, recover only one.
+- A verified crewed rocket can arrive without a research snapshot. Only that exchange is skipped. Incomplete or corrupt fragments are retried. Arrival is acknowledged only after the local save succeeds.
+- Loading a different save preserves pending joint recovery records. Diagnostics distinguish recovery checks from gameplay traffic.
 
 ## V0.3.127 新星球占领与首次订阅 / Claims and first subscriptions
 

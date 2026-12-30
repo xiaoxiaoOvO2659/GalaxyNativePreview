@@ -12,9 +12,11 @@ namespace GalaxyCoop.Native {
         private string AssignmentScope {get{return Sum(Identity+"|"+LocalId+"|"+me+"|"+Mark.FourKeys+"|"+Branch);}}
         private static byte[] SavedOffer(string encoded,Guid id){
             if(encoded=="")return null;
-            var b=Convert.FromBase64String(encoded);
+            byte[] b;
+            try{b=Convert.FromBase64String(encoded);}
+            catch(FormatException){Debug.LogWarning("[Galaxy Knowledge] skipped saved assignment metadata");return null;}
             if(b.Length<80 || b.Length>PairProtocol.KnowledgeLimit || new Guid(b.Take(16).ToArray())!=id)
-                throw new InvalidDataException("改派知识版本不符");
+                {Debug.LogWarning("[Galaxy Knowledge] skipped incompatible assignment offer");return null;}
             return b;
         }
         private static string AssignmentHash(byte[] body){

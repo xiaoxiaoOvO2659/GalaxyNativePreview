@@ -46,7 +46,7 @@ namespace GalaxyCoop.Native {
             if(i==me)return "本机";
             if(!Online(i))return "离线";
             if(i==0)return "房主";
-            if(me==0)return "已连接";
+            if(me==0)return links[i].play128<0 || Time.realtimeSinceStartup-links[i].play128>Lease?"核对中":"已连接";
             if(peersOnly)return Paired(i)?"好友直连":"配对中";
             return !CanRoute(i)?"核对中":routes[i].Fast(Time.realtimeSinceStartup)?"好友直连":"房主中转";
         }

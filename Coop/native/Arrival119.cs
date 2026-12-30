@@ -98,12 +98,17 @@ namespace GalaxyCoop.Native {
         private GameObject hull119;
         private int closing119=-1;
         private bool draining119;
+        // ClearLane preserves writing, waiting and laneCabin until the local receipt is durable.
+        internal bool ReconnectRocket128 {get{return fourLane && writing!=null && manifest119!=null && replay119==null && !broken;}}
+        private Exception drainCause128;
         private float deadline119,cleanupWarning124;
         private int remaining124;
 
-        private static void Stock119(Equipment d){
+        private static void Stock119(Equipment d,GameObject building){
             if(d==null || d.Stores==null)throw new InvalidDataException("模块仓位不同");
-            foreach(var bag in d.Stores)foreach(var item in bag)ValidateCargoStack(item,true);
+            var bins=building.GetComponents<Storage>();
+            if(bins.Length!=d.Stores.Length)throw new InvalidDataException("模块仓位不同");
+            for(int i=0;i<bins.Length;i++)CheckCabinStore128(bins[i],d.Stores[i]);
             if(d.Rail!=null)ValidateCargoStack(d.Rail,true);
             if(d.Pipe!=null)ValidateStack(d.Pipe);
         }
@@ -123,9 +128,7 @@ namespace GalaxyCoop.Native {
                     if(row.Cabin==null || row.Materials==null || !row.Materials.Any())throw Issue124("room",row.Tag);
                     foreach(var mat in row.Materials)if(Prefab(mat)==null)throw Issue124("material",mat);
                     if(!row.Cabin.Planned){
-                        Stock119(row.Device);
-                        if(def.BuildingComplete.GetComponents<Storage>().Length!=row.Device.Stores.Length)
-                            throw new InvalidDataException("模块仓位不同");
+                        Stock119(row.Device,def.BuildingComplete);
                     }
                 }else if(row.Kind!="item" && Prefab(row.Tag)==null)throw Issue124("building",row.Tag);
                 if(row.Items!=null)foreach(var item in row.Items)ValidateCargoStack(item,true);
@@ -176,7 +179,7 @@ namespace GalaxyCoop.Native {
         private void Reset119(){
             arriving=null;roomRows=null;roomData=null;arrivingModules=null;arrivingLoad.Clear();arrivingCrew.Clear();
             hull119=null;manifest119=null;replay119=null;flight119=Guid.Empty;
-            closing119=-1;draining119=false;restoringOrbit118=false;
+            drainCause128=null;closing119=-1;draining119=false;restoringOrbit118=false;
         }
         // Only the objects created for this inbound UUID may be retired.
         private void Drain119(Exception error){
@@ -198,7 +201,7 @@ namespace GalaxyCoop.Native {
                     Util.KDestroyGameObject(row.Local);
             }
             RemoveSplitShip(ship);
-            draining119=true;remaining124=int.MaxValue;
+            drainCause128=error;draining119=true;remaining124=int.MaxValue;
             cleanupWarning124=Time.realtimeSinceStartup+30;
         }
         private bool Advance119(){
@@ -207,14 +210,18 @@ namespace GalaxyCoop.Native {
                 if(left>0){
                     float now=Time.realtimeSinceStartup;
                     if(left<remaining124){remaining124=left;deadline119=now+120;}
-                    if(now>deadline119)throw new IOException("Rocket cleanup incomplete "+flight119);
+                    if(now>deadline119){
+                        // Preserve the save barrier and the original manifest while Unity still owns objects.
+                        deadline119=now+120;
+                        Debug.LogWarning("[Galaxy 128] awaiting rocket cleanup "+flight119+" objects="+left);
+                    }
                     if(now>=cleanupWarning124){
                         cleanupWarning124=now+60;
                         TransferInfo(LocaleGT.T("火箭清理较慢，正在等待原版释放舱室")+" · "+flight119.ToString("N").Substring(0,8));
                     }
                     return false;
                 }
-                if(replay119==null)Hold119(new IOException("Rollback complete"));
+                if(replay119==null)Hold119(drainCause128 ?? new IOException("Rollback complete"));
                 else{ReturnHeld124(replica.DeferredGoods,replay119);Reset119();committing=null;Show("暂时无法还原，货物仍在搁置列表");}
                 return true;
             }

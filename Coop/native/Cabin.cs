@@ -95,7 +95,7 @@ namespace GalaxyCoop.Native
                     return list.ToArray();
                 }).ToArray();
             }
-            private static void FillCabinStore(Storage store,int cell,StackView[] stacks)
+            private static double CheckCabinStore128(Storage store,StackView[] stacks)
             {
                 if(stacks==null || stacks.Length>8192)throw new InvalidDataException("仓位记录异常");
                 double total=0;
@@ -104,6 +104,11 @@ namespace GalaxyCoop.Native
                     else ValidateCargoStack(v,true);
                     total+=v.Mass;
                 }
+                return total;
+            }
+            private static void FillCabinStore(Storage store,int cell,StackView[] stacks)
+            {
+                double total=CheckCabinStore128(store,stacks);
                 if(store.GetComponent<RocketModuleCluster>()!=null && total>store.capacityKg+0.05)
                     throw new InvalidDataException("超过火箭模块容量 "+store.name);
                 DrainCargo(store);

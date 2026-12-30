@@ -284,7 +284,7 @@ namespace GalaxyCoop.Native
                 internal bool Priority;
                 internal int Deferred;
                 internal Guid Instance;
-                internal float Contact=-100;
+                internal float Contact=-100,play128=-100;
                 internal int Sequence,Offset,Read;
                 internal Frame Send,Receive;
             }
@@ -532,7 +532,7 @@ namespace GalaxyCoop.Native
                             if(cached!=null){p.Contact=Time.realtimeSinceStartup;return cached;}
                         }
                         if(p.Instance!=nonce){
-                            if(Online(i) && (replacing==Guid.Empty || replacing!=p.Instance || committing!=null || change!=null))return new byte[]{0};
+                            if(Online(i) && (replacing==Guid.Empty || replacing!=p.Instance || (committing!=null && committing==lanes[i] && !committing.ReconnectRocket128) || change!=null))return new byte[]{0};
                             if(serial!=1)throw new IOException("房间已变化，请重新连接");
                             links[i]=p=new Pipe{Instance=nonce};
                             if(change!=null && change.World>=-1 && (change.Members&(System.Numerics.BigInteger.One<<i))!=0){
@@ -601,7 +601,7 @@ namespace GalaxyCoop.Native
                             w.Write((byte)3);w.Write(serial);WriteOrder(w,i);
                             return p.Remember126(bytes,s.ToArray());
                         }
-                        HostIn+=bytes.Length;ReadPlan(r,i);ReadCommunity(r,i);ReadAtHost(i,r,senderSize);ReadFrame(r,p,i);
+                        HostIn+=bytes.Length;ReadPlan(r,i);ReadCommunity(r,i);ReadAtHost(i,r,senderSize);ReadFrame(r,p,i);p.play128=Time.realtimeSinceStartup;
                         if(senderSize<Size){
                             w.Write((byte)12);w.Write(serial);w.Write(room.ToByteArray());
                             w.Write((byte)senderSize);w.Write((byte)Mark.RosterBase389);w.Write((byte)Size);
@@ -710,7 +710,7 @@ namespace GalaxyCoop.Native
                         bool online=r.ReadBoolean();links[i].Contact=online?Time.realtimeSinceStartup:-100;
                         if(!online)confirmed[i]=false;
                     }
-                    ReadPeers(r);ReadCommunity(r,0);ReadAtGuest(r);lanes[0].AfterPublicMail();ReadFrame(r,links[0],0);
+                    ReadPeers(r);ReadCommunity(r,0);ReadAtGuest(r);lanes[0].AfterPublicMail();ReadFrame(r,links[0],0);links[0].play128=Time.realtimeSinceStartup;
                     ApplyPrintRule(Mark,standardPrinting);
                     if(order==2){
                         if(askAt==0)NotifySave("房主发起共同存档，请暂停游戏。在线成员就绪后自动保存。",60);

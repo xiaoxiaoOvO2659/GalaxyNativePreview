@@ -271,6 +271,19 @@ namespace GalaxyCoop.Native
                         return true;
                     }
                 }
+                // A bounded, identified parcel can be accepted into durable local custody
+                // even if this client cannot instantiate every entry. Never issue a receipt
+                // here: StageDeferred and the ledger commit must succeed together.
+                if(fourLane && LooseGoods(waiting.Cargo) && refused.Count>0){
+                    if(good>0 && refused.Raw.Count==refused.Count)KeepUnresolved(refused,good);
+                    else{
+                        queueShipment=onlyDeferred=true;
+                        deferredRows=new List<byte[]>{waiting.Cargo};
+                    }
+                    automaticChoice=true;
+                    Debug.LogWarning("[Galaxy Transit] retained unresolved cargo "+waiting.Id+" groups="+refused.Count);
+                    return true;
+                }
                 holdAfter119=Time.realtimeSinceStartup+20;
                 reviewToken=Guid.NewGuid().ToString("N");goodRows=good;badRows=refused.Count;
                 PauseInvalidTransfer(new InvalidDataException(LocaleGT.T("无法还原的货物组序号")+" "+rows+"  ·  "+waiting.Id.ToString("N").Substring(0,8)));
@@ -819,8 +832,12 @@ namespace GalaxyCoop.Native
                 w.Write(data==null?0:data.Length);
                 if(data!=null)w.Write(data);
             }
-            private static byte[] GetBytes(BinaryReader r,int max){
+            private static byte[] GetBytes(BinaryReader r,int max,bool optionalKnowledge=false){
                 int count=r.ReadInt32();
+                if(optionalKnowledge && count>max && count<=r.BaseStream.Length-r.BaseStream.Position){
+                    r.BaseStream.Position+=count;
+                    Debug.LogWarning("[Galaxy Knowledge] skipped oversized optional frame");return null;
+                }
                 if(count<0 || count>max || count>r.BaseStream.Length-r.BaseStream.Position)throw new InvalidDataException("交割数据长度无效");
                 return count==0?null:r.ReadBytes(count);
             }
@@ -931,15 +948,15 @@ namespace GalaxyCoop.Native
                         if(r.ReadInt32()!=0x32425447 || new Guid(r.ReadBytes(16))!=binding.Local ||
                            new Guid(r.ReadBytes(16))!=binding.Peer)throw new InvalidDataException("交割双方身份不符");
                         durable=Ledger.Read(GetBytes(r,CabinLimit+256));
-                        laneOffer=GetBytes(r,PairProtocol.KnowledgeLimit);laneReply=GetBytes(r,PairProtocol.KnowledgeLimit);
+                        laneOffer=GetBytes(r,PairProtocol.KnowledgeLimit,true);laneReply=GetBytes(r,PairProtocol.KnowledgeLimit,true);
                         ReadSavedPublic(r);
                         if(r.BaseStream.Length-r.BaseStream.Position==16)baselineId=new Guid(r.ReadBytes(16));
                         if(r.BaseStream.Position!=bytes.Length)throw new InvalidDataException("未知交割存档格式");
                     }
                 }else durable=new Ledger();
                 InitPublic();savedOffer=laneOffer;savedReply=laneReply;
-                CheckKnowledge(savedOffer,durable.Id,true);
-                CheckKnowledge(savedReply,durable.Receipt,true);
+                savedOffer=LocalKnowledge(savedOffer,durable.Id);
+                savedReply=LocalKnowledge(savedReply,durable.Receipt);
                 delivered=StoppedBranch370;
                 if(durable.Sent>0 && replica.FourClosed[other]!=durable.Id.ToString()){
                     if(LooseGoods(durable.Cargo)){
@@ -998,6 +1015,14 @@ namespace GalaxyCoop.Native
             private int laneOffset;
             private Guid laneSending;
             private MemoryStream laneBuffer;
+            private float nextRetry128;
+            private void RestartCabin128(Guid id,int offset){
+                laneBuffer=null;laneIncoming=Guid.Empty;
+                if(Time.realtimeSinceStartup<nextRetry128)return;
+                nextRetry128=Time.realtimeSinceStartup+30;
+                Debug.LogWarning("[Galaxy 128] waiting for cabin offset zero P"+(peerSeat+1)+" "+id+" offset="+offset);
+                TransferInfo(LocaleGT.T("火箭分片不完整，正在自动重收")+" · "+id.ToString("N").Substring(0,8));
+            }
             private Guid laneIncoming;
             // Only the durable pair ledger is visible on the wire. While a
             // vehicle is being assembled, a repeated ticket is harmless.
@@ -1098,8 +1123,8 @@ namespace GalaxyCoop.Native
                     if(PublicHold108 && r.BaseStream.Position==r.BaseStream.Length){
                         freightReady=false;lastContact=Time.realtimeSinceStartup;return;
                     }
-                    var p=new PairPacket{Freight=GetBytes(r,PairProtocol.FreightLimit),Offer=GetBytes(r,PairProtocol.KnowledgeLimit),
-                        Reply=GetBytes(r,PairProtocol.KnowledgeLimit),PadProbe=new Guid(r.ReadBytes(16)),
+                    var p=new PairPacket{Freight=GetBytes(r,PairProtocol.FreightLimit),Offer=GetBytes(r,PairProtocol.KnowledgeLimit,true),
+                        Reply=GetBytes(r,PairProtocol.KnowledgeLimit,true),PadProbe=new Guid(r.ReadBytes(16)),
                         PadEcho=new Guid(r.ReadBytes(16)),HeldPad=r.ReadInt32()};
                     if(p.Freight==null)throw new InvalidDataException("缺少交割编号");
                     int pads=r.ReadInt32();
@@ -1131,12 +1156,12 @@ namespace GalaxyCoop.Native
                             if(offset==0){laneBuffer=new MemoryStream(size);laneIncoming=other.Id;}
                             else if(laneBuffer==null)return; // wait for the next full rotation
                             if(laneBuffer==null || laneBuffer.Length!=offset || laneIncoming!=other.Id || laneBuffer.Capacity!=size)
-                                throw new InvalidDataException("太空舱数据顺序错误");
+                                {RestartCabin128(other.Id,offset);return;}
                             var part=r.ReadBytes(Math.Min(PartSize,size-offset));
                             laneBuffer.Write(part,0,part.Length);
                             if(laneBuffer.Length==size){
                                 var cabin=laneBuffer.ToArray();
-                                if(!Ticket(cabin).SequenceEqual(other.Cargo))throw new InvalidDataException("载具校验失败");
+                                if(!Ticket(cabin).SequenceEqual(other.Cargo)){RestartCabin128(other.Id,offset);return;}
                                 CheckParcel(cabin,true);
                                 laneCabin=other.Id.ToByteArray().Concat(cabin).ToArray();laneBuffer=null;
                             }

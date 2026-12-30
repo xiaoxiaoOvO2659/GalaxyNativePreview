@@ -53,11 +53,12 @@ namespace GalaxyCoop.Native {
     }
     private sealed partial class PairRoom {
         private bool giving,assignCrew;
-        internal byte[] AssignmentOffer(Guid id){return TranslateKnowledge(CaptureKnowledge(id),false);}
+        internal byte[] AssignmentOffer(Guid id){return WireKnowledge(TryCapture(id));}
         internal void AssignmentCredit(Guid id,byte[] data){
-            var offer=TranslateKnowledge(data,true);
-            if(offer==null)throw new IOException("缺少改派知识清单");
-            CheckKnowledge(offer,id,false);ImportKnowledge(offer);
+            var offer=PeerKnowledge(data,id);
+            learnedTech=learnedHex=null;
+            if(offer!=null)TryImport(offer);
+            else KnowledgeWarning("assignment");
         }
         internal void ShowCredit(){NotifyKnowledge();}
         internal static byte[] OwnerHash(byte[] data){return HashPlanet(data);}
@@ -352,10 +353,13 @@ namespace GalaxyCoop.Native {
         }
         private static void AddOffer(BinaryReader r,Assignment a,int seat){
             int n=r.ReadInt32();if(n==0)return;
-            if(n<80 || n>PairProtocol.KnowledgeLimit || (seat!=a.From && seat!=a.To))throw new IOException("改派知识来源异常");
+            if(n<0 || n>r.BaseStream.Length-r.BaseStream.Position)throw new IOException("改派知识来源异常");
+            if(n<80 || n>PairProtocol.KnowledgeLimit || (seat!=a.From && seat!=a.To)){
+                r.BaseStream.Position+=n;Debug.LogWarning("[Galaxy Knowledge] skipped assignment metadata");return;
+            }
             var data=r.ReadBytes(n);var old=seat==a.From?a.SourceOffer:a.TargetOffer;
             if(data.Length!=n || new Guid(data.Take(16).ToArray())!=a.Id || (old!=null && !data.SequenceEqual(old)))
-                throw new IOException("改派知识版本不符");
+                {Debug.LogWarning("[Galaxy Knowledge] ignored mismatched assignment offer");return;}
             if(seat==a.From)a.SourceOffer=data;else a.TargetOffer=data;
         }
         private void ReadVote(BinaryReader r,int seat){

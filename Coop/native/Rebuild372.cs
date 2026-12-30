@@ -277,7 +277,7 @@ namespace GalaxyCoop.Native {
                 using(var r=new BinaryReader(new MemoryStream(original,false))){
                     if(r.ReadInt32()!=0x32425447 || new Guid(r.ReadBytes(16))!=binding.Local ||
                        new Guid(r.ReadBytes(16))!=binding.Peer)throw new InvalidDataException("交割双方身份不符");
-                    GetBytes(r,CabinLimit+256);GetBytes(r,PairProtocol.KnowledgeLimit);GetBytes(r,PairProtocol.KnowledgeLimit);
+                    GetBytes(r,CabinLimit+256);GetBytes(r,PairProtocol.KnowledgeLimit,true);GetBytes(r,PairProtocol.KnowledgeLimit,true);
                     var payload=GetBytes(r,PairProtocol.MiningLimit);
                     var recovered=Ledger.Read(GetBytes(r,PairProtocol.SkyLimit));
                     var batch=Batch.Read(payload,binding.Host);

@@ -118,7 +118,7 @@ namespace GalaxyCoop.Native {
         }
         internal void CancelAuto(){attempts=0;retryAt=0;steamRetry=false;}
         internal bool DeferConnection {get{return enrollPath!=null || damaged || restoring || InChange || retiring>=0 ||
-            committing!=null || (Codec.FourStaged && !Codec.PreviewOnly121) || activeSave!=null;}}
+            (committing!=null && !committing.ReconnectRocket128) || (Codec.FourStaged && !Codec.PreviewOnly121) || activeSave!=null;}}
         internal void Later(){
             if(manualOffline || ClosingRoom){CancelAuto();return;}
             attempts=Math.Min(8,attempts+1);

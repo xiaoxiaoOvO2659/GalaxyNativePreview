@@ -104,7 +104,7 @@ namespace GalaxyCoop.Native
                 var next=Ledger.Read(durable.Encode(true));
                 next.Previous=next.Id;next.Sent=checked(next.Sent+1);next.Id=offer.Id;
                 if(next.Id==next.Previous || next.Id==next.Receipt)throw new InvalidDataException("换乘编号已使用");
-                var knowledge=CaptureKnowledge(next.Id);
+                var knowledge=TryCapture(next.Id);
                 SaveTransfer("Boarding",next.Id);
                 committing=this;
                 using(var s=new MemoryStream())
@@ -137,7 +137,7 @@ namespace GalaxyCoop.Native
             private bool ReceiveRider(byte[] bytes)
             {
                 var d=ReadBoard(bytes);
-                if(d.Goods.Id!=waiting.Id || waitingOffer==null)throw new InvalidDataException("换乘交割或知识快照缺失");
+                if(d.Goods.Id!=waiting.Id)throw new InvalidDataException("换乘交割编号不匹配");
                 pendingRider=d;
                 if(!OnlineDock())return false;
                 Clustercraft ship=null;

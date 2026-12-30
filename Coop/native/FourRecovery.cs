@@ -175,6 +175,14 @@ namespace GalaxyCoop.Native {
             if(g.Length>0 && (g[0]=="A" || g[0]=="P")){
                 Show("归属凭据与所选进度不同，保留本地星球，连接后核对实际归属");return;
             }
+            // A recovery request names one exact snapshot. Loading a different save
+            // must not enroll its peers in that restore or replace its journals.
+            Guid snapshot128,generation128;
+            if(g.Length==4 && g[0]=="R" && Guid.TryParseExact(g[1],"N",out snapshot128) &&
+               Guid.TryParseExact(g[2],"N",out generation128) && g[3].Length==64 && g[3].All(Uri.IsHexDigit)){
+                Debug.LogWarning("[Galaxy 128] pending restore belongs to another snapshot; keeping its marker and journals");
+                Show("另一个存档有待完成的共同恢复，已保留记录，当前存档单独核对");return;
+            }
             Block("共同恢复记录异常");
         }
         internal void FinishRestore(){

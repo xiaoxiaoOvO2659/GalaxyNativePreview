@@ -278,7 +278,7 @@ namespace GalaxyCoop.Native
             private bool ReceiveShipment()
             {
                 var d=ReadShipment(waiting.Cargo);
-                if(d.Goods.Id!=waiting.Id || waitingOffer!=null)throw new InvalidDataException("对接货物编号或载荷不匹配");
+                if(d.Goods.Id!=waiting.Id)throw new InvalidDataException("对接货物编号或载荷不匹配");
                 if(!OnlineDock())return false;
                 Clustercraft ship=null;
                 if(SameGoods(approved,d.Goods) && approvedAt==d.At && approvedFlight==d.Flight)

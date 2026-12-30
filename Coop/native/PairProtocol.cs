@@ -62,7 +62,7 @@ namespace GalaxyCoop.Native
     {
         private const int Signature = 0x3150474f;
         internal const int Version = 74;
-        internal const string Release = "0.3.127";
+        internal const string Release = "0.3.129";
         private const int PadLimit=1024;
         internal const int FleetCount=64, GroundCrew=2048, RouteLimit=3*1024;
         internal const int TransferSlice=112*1024;
@@ -195,7 +195,8 @@ namespace GalaxyCoop.Native
         private static byte[] ReadKnowledge(BinaryReader reader)
         {
             int length=reader.ReadInt32();
-            if(length<0 || length>KnowledgeLimit)throw new InvalidDataException("Invalid knowledge frame");
+            if(length<0 || length>reader.BaseStream.Length-reader.BaseStream.Position)throw new InvalidDataException("Invalid knowledge frame");
+            if(length>KnowledgeLimit){reader.BaseStream.Position+=length;return null;}
             return length==0?null:Wire.Read(reader.BaseStream,length);
         }
 

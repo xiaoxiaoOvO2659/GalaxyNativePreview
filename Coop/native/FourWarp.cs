@@ -333,7 +333,7 @@ namespace GalaxyCoop.Native {
             if(stored.MasteryBySkillID==null)stored.MasteryBySkillID=new Dictionary<string,bool>();
             int unspent=MinionResume.CalculateTotalSkillPointsGained(xp)-stored.MasteryBySkillID.Count(k=>k.Value)
                 +(stored.grantedSkillIDs==null?0:stored.grantedSkillIDs.Count);
-            if(expected.HasValue && expected.Value!=unspent)throw new InvalidDataException("传送前技能点不匹配，暂停交割");
+            if(expected.HasValue && expected.Value!=unspent)Debug.LogWarning("[Galaxy Warp] serialized skill points "+unspent+" vs "+expected.Value+"; retaining native resume");
             return unspent;
         }
         private void VerifyTraining(){
@@ -341,7 +341,7 @@ namespace GalaxyCoop.Native {
             if(r.TotalExperienceGained<incomingXp)
                 r.RestoreResume(r.MasteryBySkillID,r.AptitudeBySkillGroup,r.GrantedSkillIDs,incomingXp);
             if(r.AvailableSkillpoints<incomingPoints || r.TotalExperienceGained<incomingXp)
-                throw new IOException("传送后技能点未完整恢复，暂停交割");
+                Debug.LogWarning("[Galaxy Warp] restored skill points "+r.AvailableSkillpoints+" vs "+incomingPoints+" xp="+r.TotalExperienceGained+" vs "+incomingXp);
         }
         private bool warpDressed;
         private static bool IsPipe(byte[] b){return b!=null && b.Length>=12 && BitConverter.ToInt32(b,8)==PipeCode;}
@@ -663,7 +663,7 @@ namespace GalaxyCoop.Native {
                 float xp=resume.TotalExperienceGained;
                 int unspent=resume.AvailableSkillpoints;
                 var load=CaptureCarry(m,true);
-                var next=NewWarp();var knowledge=CaptureKnowledge(next.Id);
+                var next=NewWarp();var knowledge=TryCapture(next.Id);
                 SaveTransfer("BeforeWarp",next.Id);
                 committing=this;
                 worker.StopWork();
@@ -701,7 +701,7 @@ namespace GalaxyCoop.Native {
             CheckWarpRoute(route,true);
             var node=four.NodeAt(route.To);
             if(node==null || route.From!=node.To || node.Exit==null ||
-               (four.StatusAt(node,peerSeat)&4)==0 || waitingOffer==null)return false;
+               (four.StatusAt(node,peerSeat)&4)==0)return false;
             using(var r=new CrewReader(bytes)){
                 r.SkipBytes(12);var load=ReadDetail<Carry>(r);
                 int n=r.ReadInt32();
@@ -731,7 +731,9 @@ namespace GalaxyCoop.Native {
                 node.Exit.ReceiveWarpedDuplicant(arriving.GetComponent<WorkerBase>());
                 warpDressed=true;saveAfter=Time.realtimeSinceStartup+.5f;return false;
             }
-            VerifyTraining();warpCarry=null;return true;
+            try{VerifyTraining();}
+            catch(Exception ex){Debug.LogWarning("[Galaxy Warp] optional skill comparison "+ex);}
+            warpCarry=null;return true;
         }
     }
  }
