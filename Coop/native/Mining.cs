@@ -491,8 +491,10 @@ namespace GalaxyCoop.Native
             }
             private void CommitMining(string path)
             {
+                bool initialBalance=fourLane && !binding.Host && mineWrite.State==Settled && mineWrite.Number==1 && mining.Balance!=null;
                 mining=mineWrite;mineWrite=null;mineInbox=null;
                 savedMining=fourLane?mining.Pack():replica.Mining;
+                if(initialBalance && four!=null)four.PublishInitialBalance132(path);
                 if(!fourLane)RetainMining(path);
                 ConfirmPickups();
                 Debug.Log("[Galaxy Mining] durable "+mining.Number+" "+mining.Id+" state="+mining.State+

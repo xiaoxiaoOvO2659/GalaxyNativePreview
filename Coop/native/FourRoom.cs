@@ -657,6 +657,12 @@ namespace GalaxyCoop.Native
             }catch(Exception ex){fourError=ex.GetBaseException().Message;NativeMod.SafetyAlert(fourError);}
             string issue=string.IsNullOrEmpty(fourError)?NativeMod.SetupIssue:fourError;
             ExportButton();
+            if(issue==null && NativeMod.FourHost && NativeMod.Opening!=null && NativeMod.JoinedCount>1){
+                var line=new Rect(22,440,350,55);
+                Text(line,MapContent.Label(NativeMod.Opening.Preview132()),mint,14);
+                if(line.Contains(Event.current.mousePosition))fullText=NativeMod.Opening.Detail132();
+                return;
+            }
             Text(new Rect(22,440,350,55),issue??(NativeMod.FourHost && NativeMod.Opening!=null && NativeMod.Opening.Common==0?
                 "续玩请直接读取房主存档":NativeMod.FourCodes!=null?"TCP 39771+":
                 active || started?status:"请先启动 Steam 或使用 TCP。"),issue==null?muted:amber,14);

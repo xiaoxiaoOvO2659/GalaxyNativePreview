@@ -84,16 +84,7 @@ namespace GalaxyCoop.Native
         {
             if(FourActive){
                 try{TickFour(steam);}
-                catch(Exception ex){
-                    if(!FourGuest || openingGuest==null || !(ex is InvalidDataException) || !ex.Message.StartsWith(OpeningProtocol.DlcError,StringComparison.Ordinal)){
-                        RetryNotice121("transport",ex);return;
-                    }
-                    // Only reject the joining client. No seat has been allocated yet.
-                    fourIssue=ex.Message;
-                    if(steam!=null && steam.HasLobby)steam.FourFailure(fourIssue);
-                    else EndFour();
-                    Show(fourIssue);
-                }
+                catch(Exception ex){RetryNotice121("transport",ex);}
                 return;
             }
             if(FourSave)return;

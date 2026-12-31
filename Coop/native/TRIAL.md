@@ -1,4 +1,19 @@
-# Galaxy Together · 0.3.130 实验版 / Experimental
+# Galaxy Together · 0.3.132 实验版 / Experimental
+
+## V0.3.132 共有 DLC / Shared DLC
+
+- 全员更新并启用眼冒金星。新开局按就绪名单取已启用内容的交集，装扮不参与。房主可在大厅查看交集，悬停查看各席情况。不会改动个人设置。
+- 房主保留混搭选择。初始星球和预留星球仍会带上必要的科技标记。续玩、增员时以存档需要的内容为准，多余的包不影响加入。
+- 中途添加前请另存。房主从暂停菜单添加已知各席都支持的包。其他玩家按提示用暂停菜单确认同一项，游戏会保存并重新加载。新内容不会重建已有地形。
+- 新玩家首次公共结算完成后，若增员档仍是最新存档，会另存一份已结算的副本供原版「继续游戏」使用。之后仍请正常保存。
+- Update every client and enable Spaced Out! New starts use the gameplay packs enabled by everyone. The host can hover over the shared list for details. Cosmetics and individual preferences are unchanged.
+- Host mixing settings are preserved. Selected starts and reserves retain required research flags. Late joins and reconnects need the packs used by the save. Extra packs are fine.
+- Save a separate copy before adding content. The host can add packs supported by all known seats via the pause menu. Other players confirm the same addition there when prompted. The game saves and reloads without regenerating terrain.
+- After the first public settlement for a new player, Continue can use the settled copy if the original joining save is still the latest. Keep saving normally after that.
+
+## V0.3.131 后台重连 / Background reconnect
+
+Steam 自动重连保留联机面板的展开或收起状态。Steam reconnects now leave the multiplayer panel open or closed as you left it.
 
 ## V0.3.130 DLC 一致性和科技树 / DLC matching and research
 

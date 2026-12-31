@@ -19,6 +19,8 @@ namespace GalaxyCoop.Native
 
         private sealed class StoryDraw
         {
+            internal Cluster Generating132;
+            internal Plan Layout132;
             internal WorldGenSettings Primary, Secondary, FirstRendered;
             internal HashSet<string> OnPrimary;
             internal WorldGenSettings[] Starts,Facilities;
@@ -39,6 +41,7 @@ namespace GalaxyCoop.Native
                 // Templates are shared by name. These instances belong to the
                 // original seat order, even if vanilla renders worlds by distance.
                 draw=new StoryDraw{
+                    Generating132=__instance,Layout132=p,
                     Primary=__instance.currentWorld.Settings,
                     Secondary=second.Settings,
                     WarpSeats=p.WarpSeats

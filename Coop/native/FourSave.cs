@@ -46,6 +46,21 @@ namespace GalaxyCoop.Native
         }
         private sealed partial class FourSession {
             internal readonly int[] peerCycle=new int[OpeningProtocol.SeatCapacity];
+            private string firstJoin132;
+            internal void PublishInitialBalance132(string durableFile){
+                string original=firstJoin132;
+                firstJoin132=null;
+                if(original==null)return;
+                try{
+                    // Continue ignores our private transaction history. Keep both the
+                    // original crew and the first durable settlement, never overwrite.
+                    if(!string.Equals(SaveLoader.GetLatestSaveForCurrentDLC(),original,StringComparison.OrdinalIgnoreCase))return;
+                    string target=Path.Combine(Path.GetDirectoryName(original),FourName(room,me)+"-JoinedSync-"+Guid.NewGuid().ToString("N")+".sav");
+                    PublishCopy386(durableFile,target,Digest(durableFile),".ok","Initial settlement copy failed");
+                    SaveLoader.SetActiveSaveFilePath(target);
+                    Debug.Log("[Galaxy Join] initial balance saved for Continue");
+                }catch(Exception e){Debug.LogWarning("[Galaxy Join] initial balance copy "+e.Message);Show(LocaleGT.T("选人后自动保存失败，请手动保存"));}
+            }
             internal void SaveJoinedSeat113(){
                 // Continue searches the game's save folders, not the active-file
                 // preference or our private recovery history. Serialize only once.
@@ -57,6 +72,7 @@ namespace GalaxyCoop.Native
                 try{
                     PublishCopy386(history,visible,Digest(history),".ok","无法创建增员存档");
                     SaveLoader.SetActiveSaveFilePath(visible);
+                    firstJoin132=visible;
                     Debug.Log("[Galaxy Join] local crew saved P"+(me+1)+" (Continue)");
                 }finally{
                     // An indexing error must not hide a playable copy from Continue.
@@ -103,6 +119,9 @@ namespace GalaxyCoop.Native
             private int fourSeat;
             private string[] fourKeys;
             private void StampFour(SubscribedPlanet m,List<System.Action> undo){
+                var oldPacks132=m.SeatPacks132;
+                if(fourSeat==0)m.SeatPacks132=Opening.Capabilities132();
+                undo.Add(()=>m.SeatPacks132=oldPacks132);
                 m.FourNames=lobbyNames.Take(Math.Max(4,fourHomes.Length)).ToArray();
                 var oldPopulation=m.InitialPopulation;
                 if(InitialCounts!=null && fourSeat<InitialCounts.Length)m.InitialPopulation=InitialCounts[fourSeat];

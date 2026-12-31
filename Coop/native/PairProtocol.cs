@@ -62,7 +62,7 @@ namespace GalaxyCoop.Native
     {
         private const int Signature = 0x3150474f;
         internal const int Version = 74;
-        internal const string Release = "0.3.130";
+        internal const string Release = "0.3.132";
         private const int PadLimit=1024;
         internal const int FleetCount=64, GroundCrew=2048, RouteLimit=3*1024;
         internal const int TransferSlice=112*1024;
@@ -70,11 +70,12 @@ namespace GalaxyCoop.Native
         internal static ulong Profile { get; set; }
         // Wire-only discriminator. Never change the on-disk profile or offsets.
         internal static ulong TransportProfile { get { return Profile ^ 0x4754313030000000UL ^ OpeningProtocol.Local; } }
+        internal static ulong Enabled132(ulong incoming){return incoming ^ Profile ^ 0x4754313030000000UL;}
         internal static bool CompatibleProfile(ulong incoming){
-            if(incoming==TransportProfile)return true;
-            ulong remote=incoming ^ Profile ^ 0x4754313030000000UL;
-            if(remote<=31)OpeningProtocol.CheckEnabled((byte)remote);
-            return false;
+            ulong remote=Enabled132(incoming);
+            if(remote>31)return false;
+            OpeningProtocol.Shared(OpeningProtocol.Local,(byte)remote);
+            return true;
         }
         internal static byte SavePacks = 1;
         internal const int SkyLimit = 8 * 1024;

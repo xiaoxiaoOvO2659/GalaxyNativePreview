@@ -251,6 +251,15 @@ namespace GalaxyCoop.Native
         private OpeningHost[] group;
         private int index=1;
         private byte packs;
+        internal int[] Capabilities132(){
+            return new[]{(int)OpeningProtocol.Local}.Concat(group.Select(g=>(int)g.packs)).ToArray();
+        }
+        internal byte Preview132(){
+            if(Common!=0)return Common;
+            byte mask=OpeningProtocol.Local;
+            if(group!=null)foreach(var page in group)if(page.HasGuest && page.packs!=0)mask&=page.packs;
+            return mask;
+        }
         internal void Four(){
             group=Enumerable.Range(0,NativeMod.RoomSize-1).Select(i=>i==0?this:new OpeningHost()).ToArray();
             for(int i=1;i<group.Length;i++){group[i].index=i+1;group[i].group=group;}

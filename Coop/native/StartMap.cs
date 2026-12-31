@@ -568,9 +568,12 @@ namespace GalaxyCoop.Native
         {
             private static void Prefix(Cluster __instance,out List<WorldGen> __state){
                 __state=null;
-                if(ExtraWorld(__instance)==null)return;
+                // Retain the worker plan if the menu closes before placement.
+                var p=draw!=null && draw.Generating132==__instance?draw.Layout132:plan;
+                if(p==null || __instance.Id!=p.Id || __instance.worlds.Count!=p.Count+p.More.Length ||
+                   __instance.worlds[p.Count].Settings.world.filePath!=p.Extra)return;
                 __state=__instance.worlds;
-                __instance.worlds=__state.GetRange(0,plan.Count);
+                __instance.worlds=__state.GetRange(0,p.Count);
             }
             private static void Postfix(Cluster __instance,List<WorldGen> __state,ref bool __result){
                 if(__state==null)return;
@@ -578,7 +581,8 @@ namespace GalaxyCoop.Native
                 var original=c.worlds;
                 c.worlds=__state;
                 if(!__result)return;
-                var p=plan;
+                var p=draw!=null && draw.Generating132==c?draw.Layout132:plan;
+                if(p==null){__result=false;return;}
                 var origin=c.currentWorld.GetClusterLocation();
                 var prior=SettingsCache.clusterLayouts.clusterCache[c.Id].worldPlacements;
                 var blocked=new HashSet<AxialI>();

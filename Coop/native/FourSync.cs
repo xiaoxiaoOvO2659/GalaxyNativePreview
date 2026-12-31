@@ -513,8 +513,11 @@ namespace GalaxyCoop.Native
                     using(var r=new BinaryReader(new MemoryStream(bytes,false)))
                     using(var s=new MemoryStream())
                     using(var w=new BinaryWriter(s)){
-                        if(me!=0 || instance==Guid.Empty || r.ReadInt32()!=Magic || !PairProtocol.CompatibleProfile(r.ReadUInt64()) ||
-                           r.ReadByte()!=packs || new Guid(r.ReadBytes(16))!=room)throw new IOException("多人档、版本或 DLC 不一致");
+                        if(me!=0 || instance==Guid.Empty || r.ReadInt32()!=Magic)throw new IOException("多人档、版本或 DLC 不一致");
+                        var profile132=r.ReadUInt64();
+                        if(!PairProtocol.CompatibleProfile(profile132))throw new IOException("多人档、版本或 DLC 不一致");
+                        byte save132=r.ReadByte();
+                        if(new Guid(r.ReadBytes(16))!=room)throw new IOException("多人档、版本或 DLC 不一致");
                         int i=r.ReadByte();
                         if(i<1 || i>=Size || (!steam && channel+1!=i) ||
                            new Guid(r.ReadBytes(16))!=Guid.Parse(Mark.FourKeys.Substring(32*i,32)))
@@ -524,6 +527,13 @@ namespace GalaxyCoop.Native
                         if(senderSize<=i || senderSize>Size || (senderSize<Size && (Mark.RosterBase389<2 || senderSize<Mark.RosterBase389)))return new byte[]{8};
                         for(int h=0;h<senderSize;h++)if(r.ReadInt32()!=Mark.FourHomes[h])return new byte[]{8};
                         var nonce=new Guid(r.ReadBytes(16));int serial=r.ReadInt32();
+                        if(save132!=packs){
+                            // Mismatched saves cannot exchange simulation frames. Give the
+                            // verified seat an upgrade hint without mutating its lease.
+                            OpeningProtocol.Shared(packs,save132);
+                            w.Write((byte)13);w.Write(nonce.ToByteArray());w.Write(serial);w.Write(packs);
+                            return s.ToArray();
+                        }
                         var replacing=serial==1?new Guid(r.ReadBytes(16)):Guid.Empty;
                         var p=links[i];
                         if(nonce==Guid.Empty)throw new IOException("缺少连接编号");
@@ -546,6 +556,10 @@ namespace GalaxyCoop.Native
                         }else if(!Online(i))throw new IOException("席位连接已过期，请重新连接");
                         if(serial!=p.Sequence+1)throw new IOException("连接请求次序异常");
                         p.query126=p.answer126=null;p.Sequence=serial;p.Contact=Time.realtimeSinceStartup;
+                        if(serial==1){
+                            if(Mark.SeatPacks132==null || Mark.SeatPacks132.Length!=Size)Array.Resize(ref Mark.SeatPacks132,Size);
+                            Mark.SeatPacks132[i]=(int)PairProtocol.Enabled132(profile132);
+                        }
                         NoteEndpoint(i,channel,steam);ReadNickname(r,i);
                         bool rescue=r.ReadBoolean();
                         if(!rescue)finishMove[i]=null;
@@ -626,6 +640,10 @@ namespace GalaxyCoop.Native
             private void Accept(byte[] data){
                 using(var r=new BinaryReader(new MemoryStream(data,false))){
                     int status=r.ReadByte();
+                    if(status==13 && data.Length==22 && new Guid(r.ReadBytes(16))==instance && r.ReadInt32()==sequence){
+                        NeedPacks132(r.ReadByte());return;
+                    }
+                    requested132=0;
                     if(status==12){ReadGrowth389(r);status=r.ReadByte();}
                     if(status==0 && data.Length==1 && sequence!=1 && Control126){
                         Rejoin126();return;

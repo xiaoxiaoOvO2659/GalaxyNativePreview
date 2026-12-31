@@ -166,7 +166,7 @@ namespace GalaxyCoop.Native {
         }
         private byte[] ReturnProbe(){return BitConverter.GetBytes(PeerMagic).Concat(room.ToByteArray()).Concat(BitConverter.GetBytes(PairProtocol.TransportProfile)).ToArray();}
         internal static bool ProbeEnvelope(byte[] data){return data.Length==28 && BitConverter.ToInt32(data,0)==PeerMagic;}
-        internal bool IsReturnProbe(byte[] data){return me==0 && instance!=Guid.Empty && !damaged && change==null && !Frozen && ProbeEnvelope(data) && data.SequenceEqual(ReturnProbe());}
+        internal bool IsReturnProbe(byte[] data){return me==0 && instance!=Guid.Empty && !damaged && change==null && !Frozen && ProbeEnvelope(data) && data.Skip(4).Take(16).SequenceEqual(room.ToByteArray()) && PairProtocol.CompatibleProfile(BitConverter.ToUInt64(data,20));}
         private void CheckReturn(float now){
             bool returning=false;
             if(primaryProbe!=null && primaryProbe.IsCompleted){

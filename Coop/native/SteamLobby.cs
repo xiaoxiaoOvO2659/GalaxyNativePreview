@@ -343,10 +343,10 @@ namespace GalaxyCoop.Native
         }
 
         private bool testingReturn;
-        private void Join(CSteamID requested,bool background=false)
+        private void Join(CSteamID requested,bool background=false,bool showPanel=true)
         {
             if(NativeMod.ClosingRoom)return;
-            if(!background)expanded = true;
+            if(showPanel && !background)expanded = true;
             if(requested==CSteamID.Nil || requested==lobby || working || HasLobby || NativeMod.ClosingRoom)return;
             if(!background)NativeMod.safetyIssue=null;
             if(!background && NativeMod.PeerMode && !NativeMod.LeaveForInvite()){SetStatus("请等待交割保存结束后再接受邀请");return;}

@@ -326,7 +326,7 @@ namespace GalaxyCoop.Native {
         if(found==0){found=previousRoom;TraceNet("discovery cache miss, checking last room");}
         else{expectedOwner=who;expectedTag=Tag(searchScope,who,found);TraceNet("discovery matched "+Token(found));}
         searchScope=null;working=false;
-        Join(new CSteamID(found));
+        Join(new CSteamID(found),showPanel:false);
         if(!working){ForgetDiscovery();NativeMod.RetrySteamFailure();}
     }
     private bool CheckDiscovery(){
@@ -358,7 +358,7 @@ namespace GalaxyCoop.Native {
             SetStatus("正在查找此存档的房主当前房间");
             TraceNet("discovery started");
             if(expectedOwner!=0)try{SteamFriends.RequestFriendRichPresence(new CSteamID(expectedOwner));}catch(Exception){}
-        }else Join(new CSteamID(room));
+        }else Join(new CSteamID(room),showPanel:false);
         if(!working)throw new IOException("Steam 未受理本次重连");
     }
  }
