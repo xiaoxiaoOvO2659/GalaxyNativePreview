@@ -23,6 +23,13 @@ namespace GalaxyCoop.Native
             internal int Min, Max, Count, Seed; internal System.Numerics.BigInteger WarpSeats;
         }
         private static Plan plan;
+        [HarmonyPatch(typeof(SaveLoader),"set_GameInfo")]
+        private static class IncludeStarts130 {
+            private static void Prefix(SaveGame.GameInfo __0){
+                if(plan!=null && __0.clusterId==plan.Id && NativeMod.FourHost)
+                    MapContent.IncludeWorlds130(__0.dlcIds,plan.More,null);
+            }
+        }
         private static readonly int[] traitSeeds391=new int[OpeningProtocol.SeatCapacity-1];
         [ThreadStatic] private static Plan generating391;
         [HarmonyPatch(typeof(Cluster),"InitializeWorlds")]

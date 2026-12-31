@@ -73,6 +73,42 @@ namespace GalaxyCoop.Native
             }
             return (byte)mask;
         }
+        // The base cluster's requiredDlcIds omit the start worlds appended by GT.
+        internal static void IncludeWorlds130(List<string> ids,IEnumerable<string> worlds,SubscribedPlanet marker){
+            if(ids==null || worlds==null)return;
+            foreach(string key in worlds){
+                if(string.IsNullOrEmpty(key))continue;
+                for(int i=1;i<Packs.Length;i++){
+                    if(!key.StartsWith("dlc"+(i+1)+"::worlds/",StringComparison.OrdinalIgnoreCase) || ids.Contains(Packs[i]))continue;
+                    if((OpeningProtocol.Local&(1<<i))==0){
+                        Debug.LogWarning("[Galaxy DLC] unavailable world pack "+Packs[i]);continue;
+                    }
+                    if(marker!=null && marker.OriginalMask130==0)marker.OriginalMask130=PackMask(ids);
+                    ids.Add(Packs[i]);
+                    Debug.Log("[Galaxy DLC] restored "+Packs[i]+" for "+key);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(SaveLoader),"Load",typeof(IReader))]
+        private static class RepairLoaded130 {
+            private static void Postfix(SaveLoader __instance,bool __result){
+                if(!__result || !NativeMod.FourSave || ClusterManager.Instance==null)return;
+                var marker=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+                IncludeWorlds130(__instance.GameInfo.dlcIds,ClusterManager.Instance.WorldContainers
+                    .Where(w=>w!=null && !w.IsModuleInterior).Select(w=>w.worldName),marker);
+            }
+        }
+        // Only the informational install receipts. Error and restart dialogs have
+        // separate handling and must still be shown by the game.
+        [HarmonyPatch(typeof(KMod.Manager),"NotifyDialog")]
+        private static class InstallReceipts130 {
+            private static void Prefix(List<KMod.Event> ___events){
+                if(___events==null || Game.Instance!=null)return;
+                int count=___events.RemoveAll(e=>e.event_type==KMod.EventType.Installed);
+                if(count!=0)Debug.Log("[Galaxy] installed mod receipts: "+count);
+            }
+        }
         private static byte Mask {
             get {
                 var room=NativeMod.Opening;

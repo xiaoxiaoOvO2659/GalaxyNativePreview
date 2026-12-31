@@ -119,7 +119,7 @@ namespace GalaxyCoop.Native
         private static byte[] AnswerVisitor(int channel,byte[] request){
             using(var r=new BinaryReader(new MemoryStream(request))){
                 r.ReadInt32();
-                if(request.Length>512 || r.ReadUInt64()!=PairProtocol.Profile ||
+                if(request.Length>512 || !PairProtocol.CompatibleProfile(r.ReadUInt64()) ||
                     new Guid(r.ReadBytes(16))!=Guid.Parse(four.Mark.FourId))return new byte[]{255};
                 Guid id=new Guid(r.ReadBytes(16));int index=r.ReadInt32();
                 if(index==-2){
@@ -190,7 +190,7 @@ namespace GalaxyCoop.Native
                     }
                 }
                 using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
-                    w.Write(ObserverMagic);w.Write(PairProtocol.Profile);w.Write(expectedRoom.ToByteArray());
+                    w.Write(ObserverMagic);w.Write(PairProtocol.TransportProfile);w.Write(expectedRoom.ToByteArray());
                     w.Write(visitId.ToByteArray());w.Write(visitIndex);w.Write("GT390|"+LocalNickname);
                     visitSent126=Time.realtimeSinceStartup;visitTask=fourExchange(s.ToArray());
                 }
@@ -426,7 +426,12 @@ namespace GalaxyCoop.Native
                 }
                 if(!fourPlaying || playerKeys[i]==Guid.Empty || !GameReady(Game.Instance))return WorldProtocol.Failure(Waiting);
                 return InitialFile(i,request);
-            }catch(Exception ex){return WorldProtocol.Failure(ex.GetBaseException().Message);}
+            }catch(Exception ex){
+                var why=ex.GetBaseException().Message;
+                if(OpeningProtocol.Matches(request))return OpeningProtocol.Reply(new OpeningSnapshot{
+                    Draft=Guid.NewGuid(),Error=why.Length>512?why.Substring(0,512):why});
+                return WorldProtocol.Failure(why);
+            }
         }
         private static void TickFour(SteamLobby steam){
             if(MenuRoom && !FourSave && GameReady(Game.Instance) && Game.Instance.GameStarted() && SaveLoader.Instance.loadedFromSave){

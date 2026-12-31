@@ -1,4 +1,11 @@
-# Galaxy Together · 0.3.129 实验版 / Experimental
+# Galaxy Together · 0.3.130 实验版 / Experimental
+
+## V0.3.130 DLC 一致性和科技树 / DLC matching and research
+
+- 开局、增员和重连时请统一启用的游戏内容 DLC。选星所需的内容会随档启用，其他星球仍按原混合设置生成。
+- 旧多人档在加载时按实际星球补齐本机已启用的 DLC 标记。正常另存后生效，不赠送研究进度。开局不再弹出模组安装成功列表。
+- Match enabled gameplay DLC before starting, joining or reconnecting. Starter worlds retain their required DLC independently of cluster mixing.
+- Loading a legacy multiplayer colony restores missing enabled world packs in memory. Save to a new slot to persist the repair. Research progress stays local. Successful mod installation notices no longer cover setup.
 
 ## V0.3.129 交割与科技隔离 / Optional knowledge exchange
 

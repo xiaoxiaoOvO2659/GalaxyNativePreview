@@ -62,12 +62,20 @@ namespace GalaxyCoop.Native
     {
         private const int Signature = 0x3150474f;
         internal const int Version = 74;
-        internal const string Release = "0.3.129";
+        internal const string Release = "0.3.130";
         private const int PadLimit=1024;
         internal const int FleetCount=64, GroundCrew=2048, RouteLimit=3*1024;
         internal const int TransferSlice=112*1024;
         // Set once on the game thread at menu initialization. Network code only reads the value.
         internal static ulong Profile { get; set; }
+        // Wire-only discriminator. Never change the on-disk profile or offsets.
+        internal static ulong TransportProfile { get { return Profile ^ 0x4754313030000000UL ^ OpeningProtocol.Local; } }
+        internal static bool CompatibleProfile(ulong incoming){
+            if(incoming==TransportProfile)return true;
+            ulong remote=incoming ^ Profile ^ 0x4754313030000000UL;
+            if(remote<=31)OpeningProtocol.CheckEnabled((byte)remote);
+            return false;
+        }
         internal static byte SavePacks = 1;
         internal const int SkyLimit = 8 * 1024;
         internal const int MiningLimit = 8 * 1024;
@@ -107,7 +115,7 @@ namespace GalaxyCoop.Native
                 writer.Write(Version);
                 writer.Write(WorldProtocol.Version);
                 writer.Write(WorldProtocol.Build);
-                writer.Write(Profile);
+                writer.Write(TransportProfile);
                 writer.Write(SavePacks);
                 writer.Write(true);
                 writer.Write(packet.Binding.ToByteArray());
@@ -209,7 +217,7 @@ namespace GalaxyCoop.Native
                     reader.ReadInt32() != WorldProtocol.Version ||
                     reader.ReadInt32() != WorldProtocol.Build)
                     throw new InvalidDataException("联机协议或游戏版本不一致 (protocol)，请双方安装相同试玩包");
-                if(reader.ReadUInt64()!=Profile || reader.ReadByte()!=SavePacks)throw new InvalidDataException("地图组件、试玩包或 DLC 不一致，请核对联机面板");
+                if(!CompatibleProfile(reader.ReadUInt64()) || reader.ReadByte()!=SavePacks)throw new InvalidDataException("地图组件、试玩包或 DLC 不一致，请核对联机面板");
                 if (!reader.ReadBoolean()) throw new InvalidDataException(reader.ReadString());
                 var packet = new PairPacket { Binding = ReadGuid(reader), Colony = ReadGuid(reader),
                     Instance = ReadGuid(reader), PreviousGuest=ReadGuid(reader), PreviousHost=ReadGuid(reader), Turn = reader.ReadInt32(), Applying=reader.ReadBoolean(),StandardPrinting=reader.ReadBoolean(),
@@ -290,7 +298,7 @@ namespace GalaxyCoop.Native
                 writer.Write(Version);
                 writer.Write(WorldProtocol.Version);
                 writer.Write(WorldProtocol.Build);
-                writer.Write(Profile);
+                writer.Write(TransportProfile);
                 writer.Write(SavePacks);
                 writer.Write(false);
                 writer.Write(reason);

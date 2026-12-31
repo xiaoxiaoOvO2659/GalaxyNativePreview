@@ -489,7 +489,7 @@ namespace GalaxyCoop.Native
             private byte[] Poll(){
                 using(var s=new MemoryStream())
                 using(var w=new BinaryWriter(s)){
-                    w.Write(Magic);w.Write(PairProtocol.Profile);w.Write(packs);w.Write(room.ToByteArray());
+                    w.Write(Magic);w.Write(PairProtocol.TransportProfile);w.Write(packs);w.Write(room.ToByteArray());
                     w.Write((byte)me);w.Write(Guid.Parse(Mark.FourKeys).ToByteArray());
                     // A claim may consume the last reserve while another seat is offline.
                     // Never let the host interpret bytes from the connection nonce as home IDs.
@@ -513,7 +513,7 @@ namespace GalaxyCoop.Native
                     using(var r=new BinaryReader(new MemoryStream(bytes,false)))
                     using(var s=new MemoryStream())
                     using(var w=new BinaryWriter(s)){
-                        if(me!=0 || instance==Guid.Empty || r.ReadInt32()!=Magic || r.ReadUInt64()!=PairProtocol.Profile ||
+                        if(me!=0 || instance==Guid.Empty || r.ReadInt32()!=Magic || !PairProtocol.CompatibleProfile(r.ReadUInt64()) ||
                            r.ReadByte()!=packs || new Guid(r.ReadBytes(16))!=room)throw new IOException("多人档、版本或 DLC 不一致");
                         int i=r.ReadByte();
                         if(i<1 || i>=Size || (!steam && channel+1!=i) ||

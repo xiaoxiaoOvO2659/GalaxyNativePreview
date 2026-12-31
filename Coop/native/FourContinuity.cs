@@ -164,7 +164,7 @@ namespace GalaxyCoop.Native {
         private static void ObservePeer(Task<byte[]> t){
             t.ContinueWith(x=>{var ignored=x.Exception;},TaskContinuationOptions.OnlyOnFaulted);
         }
-        private byte[] ReturnProbe(){return BitConverter.GetBytes(PeerMagic).Concat(room.ToByteArray()).Concat(BitConverter.GetBytes(PairProtocol.Profile)).ToArray();}
+        private byte[] ReturnProbe(){return BitConverter.GetBytes(PeerMagic).Concat(room.ToByteArray()).Concat(BitConverter.GetBytes(PairProtocol.TransportProfile)).ToArray();}
         internal static bool ProbeEnvelope(byte[] data){return data.Length==28 && BitConverter.ToInt32(data,0)==PeerMagic;}
         internal bool IsReturnProbe(byte[] data){return me==0 && instance!=Guid.Empty && !damaged && change==null && !Frozen && ProbeEnvelope(data) && data.SequenceEqual(ReturnProbe());}
         private void CheckReturn(float now){
@@ -196,7 +196,7 @@ namespace GalaxyCoop.Native {
         private byte[] PeerPacket(int i,int serial){
             var p=links[i];
             using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
-                w.Write(PeerMagic);w.Write(PairProtocol.Profile);w.Write(packs);w.Write(room.ToByteArray());
+                w.Write(PeerMagic);w.Write(PairProtocol.TransportProfile);w.Write(packs);w.Write(room.ToByteArray());
                 w.Write(Branch);w.Write(Epoch.ToByteArray());w.Write(me);w.Write(i);
                 foreach(int id in Mark.FourHomes){w.Write(id);w.Write(SeatOf(Mark,id));}
                 w.Write(Mark.FourOwners.Count);
@@ -251,7 +251,7 @@ namespace GalaxyCoop.Native {
         // Compare all rows before accepting mail. Never grant a world from a peer report.
         private bool ReadPeerRoster117(BinaryReader r,int seat){
             Guid branch;
-            if(r.ReadInt32()!=PeerMagic || r.ReadUInt64()!=PairProtocol.Profile || r.ReadByte()!=packs ||
+            if(r.ReadInt32()!=PeerMagic || !PairProtocol.CompatibleProfile(r.ReadUInt64()) || r.ReadByte()!=packs ||
                 new Guid(r.ReadBytes(16))!=room || !Guid.TryParseExact(r.ReadString(),"N",out branch))
                 throw new InvalidDataException("好友直连身份、版本或存档分支不符");
             Guid epoch=new Guid(r.ReadBytes(16));

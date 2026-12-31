@@ -83,7 +83,7 @@ namespace GalaxyCoop.Native {
                 if(b.Length==1 && b[0]==255){Show(LocaleGT.T("邀请已撤销或不匹配，请返回主菜单联系房主"));retry390+=5;return false;}
             }
             using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
-                w.Write(ObserverMagic);w.Write(PairProtocol.Profile);w.Write(Guid.Parse(m.FourId).ToByteArray());
+                w.Write(ObserverMagic);w.Write(PairProtocol.TransportProfile);w.Write(Guid.Parse(m.FourId).ToByteArray());
                 w.Write(Guid.Parse(m.Enrollment390).ToByteArray());w.Write(-2);w.Write(m.FourKeys);
                 w.Write(m.FourSeat);crewSent126=Time.realtimeSinceStartup;crewTask390=fourExchange(s.ToArray());
             }
@@ -231,7 +231,7 @@ namespace GalaxyCoop.Native {
         private string PrefixToken390(int count,string kind){
             string homes=string.Join(",",Mark.FourHomes.Take(count).Select(x=>x.ToString()).ToArray());
             var owners=string.Join(";",Enumerable.Range(0,count).Select(i=>string.Join(",",Published(Mark,i).OrderBy(x=>x).Select(x=>x.ToString()).ToArray())).ToArray());
-            return Sum(room.ToString("N")+"|"+packs+"|"+homes+"|"+kind+"|"+Epoch.ToString("N")+"|"+Branch+"|"+owners);
+            return Sum(room.ToString("N")+"|"+(Mark.OriginalMask130==0?packs:Mark.OriginalMask130)+"|"+homes+"|"+kind+"|"+Epoch.ToString("N")+"|"+Branch+"|"+owners);
         }
         private bool LocalHistory390(string[] row){
             return row[2]==Contract || (row[9]=="-1" && row[3]==Branch && row[4]==Epoch.ToString("N") &&

@@ -18,6 +18,7 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int FourSeat;
         [KSerialization.Serialize] public int InitialPopulation;
         [KSerialization.Serialize] public int[] FourHomes;
+        [KSerialization.Serialize] public byte OriginalMask130;
         [KSerialization.Serialize] public int[] ReserveIds;
         [KSerialization.Serialize] public int[] ReserveHistory110;
         [KSerialization.Serialize] public Dictionary<int,int> Yield110;

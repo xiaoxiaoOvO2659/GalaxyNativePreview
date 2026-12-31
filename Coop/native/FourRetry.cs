@@ -171,7 +171,7 @@ namespace GalaxyCoop.Native {
         }
         private string RouteIdentity389 {get{
             int n=Mark.RosterBase389;
-            return n>=2 && n<=Size?room.ToString("N")+"|"+packs+"|"+string.Join(",",Mark.FourHomes.Take(n).Select(x=>x.ToString()).ToArray()):Identity;
+            return n>=2 && n<=Size?room.ToString("N")+"|"+(Mark.OriginalMask130==0?packs:Mark.OriginalMask130)+"|"+string.Join(",",Mark.FourHomes.Take(n).Select(x=>x.ToString()).ToArray()):Identity;
         }}
         internal string PairScope {get{return room==Guid.Empty?null:RouteIdentity389;}}
         internal ulong LastOwner {get{

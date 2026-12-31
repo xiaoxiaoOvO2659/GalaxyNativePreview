@@ -82,7 +82,7 @@ namespace GalaxyCoop.Native {
                 }
             }
             using(var s=new MemoryStream())using(var w=new BinaryWriter(s)){
-                w.Write(HostedMagic);w.Write(PairProtocol.Profile);w.Write(room.ToByteArray());w.Write(hub.ToByteArray());
+                w.Write(HostedMagic);w.Write(PairProtocol.TransportProfile);w.Write(room.ToByteArray());w.Write(hub.ToByteArray());
                 w.Write((byte)me);w.Write((byte)i);w.Write(instance.ToByteArray());w.Write(epochs[i].ToByteArray());
                 w.Write(Epoch.ToByteArray());w.Write(h.Sent);w.Write(h.Received);w.Write(h.Pending);
                 return s.ToArray();
@@ -105,7 +105,7 @@ namespace GalaxyCoop.Native {
         private bool DecodeEnvelope(int i,byte[] data,bool direct){
             var h=routes[i];var p=links[i];
             using(var r=new BinaryReader(new MemoryStream(data,false))){
-                if(r.ReadInt32()!=HostedMagic || r.ReadUInt64()!=PairProtocol.Profile || new Guid(r.ReadBytes(16))!=room ||
+                if(r.ReadInt32()!=HostedMagic || !PairProtocol.CompatibleProfile(r.ReadUInt64()) || new Guid(r.ReadBytes(16))!=room ||
                     new Guid(r.ReadBytes(16))!=hub || r.ReadByte()!=i || r.ReadByte()!=me ||
                     new Guid(r.ReadBytes(16))!=epochs[i] || new Guid(r.ReadBytes(16))!=instance){
                     if(direct)return false; // Old authenticated socket drained after a new primary session.

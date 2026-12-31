@@ -124,7 +124,23 @@ namespace GalaxyCoop.Native
             OpeningProtocol.Local=9;
             var withExtra=OpeningProtocol.Request(edit);
             OpeningProtocol.Local=23;
-            Require(OpeningProtocol.ReadRequest(withExtra).Available==9);
+            Reject(()=>OpeningProtocol.ReadRequest(withExtra),"DLC");
+            for(byte a=1;a<=31;a+=2){
+                OpeningProtocol.Local=a;
+                var offer=OpeningProtocol.Request(edit);
+                var profile=PairProtocol.TransportProfile;
+                for(byte b=1;b<=31;b+=2){
+                    OpeningProtocol.Local=b;
+                    if(a==b){
+                        Require(OpeningProtocol.ReadRequest(offer).Available==a);
+                        Require(PairProtocol.CompatibleProfile(profile));
+                    }else{
+                        Reject(()=>OpeningProtocol.ReadRequest(offer),"DLC");
+                        Reject(()=>PairProtocol.CompatibleProfile(profile),"DLC");
+                    }
+                }
+            }
+            OpeningProtocol.Local=23;
             var unavailable=map("9");unavailable.Common=9;
             Reject(()=>OpeningProtocol.ReadReply(OpeningProtocol.Reply(new OpeningDraft().Observe(unavailable))),"DLC");
             OpeningProtocol.Local=1;

@@ -52,6 +52,16 @@ namespace GalaxyCoop.Native
         private const int MaxRows = 512;
         // Bit zero identifies Spaced Out. Bits 1..4 are the optional world packs.
         internal static byte Local = 1;
+        internal const string DlcError="已启用的 DLC 不一致 / Enabled DLC differ";
+        internal static void CheckEnabled(byte remote){
+            Shared(Local,remote);
+            if(remote==Local)return;
+            string[] labels={"眼冒金星/Spaced Out!","冰霜大陆/Frosty Planet","仿生/Bionic Booster","史前/Prehistoric Planet","水生/Aquatic"};
+            string diff="";
+            for(int i=0;i<labels.Length;i++)
+                if(((Local^remote)&(1<<i))!=0)diff+=" "+labels[i]+(((Local>>i)&1)==1?" (请启用/enable)":" (请关闭/disable)");
+            throw new InvalidDataException(DlcError+diff);
+        }
         internal static byte Shared(byte a,byte b)
         {
             if((a&1)==0 || (b&1)==0 || (a|b)>31)
@@ -88,7 +98,7 @@ namespace GalaxyCoop.Native
             {
                 Header(reader);
                 byte available=reader.ReadByte();
-                Shared(Local,available);
+                CheckEnabled(available);
                 var edit = new OpeningEdit
                 {
                     Client = new Guid(Wire.Read(reader.BaseStream, 16)),

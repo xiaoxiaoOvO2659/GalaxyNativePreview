@@ -37,7 +37,7 @@ namespace GalaxyCoop.Native {
         private static string Sum(string value){
             return BitConverter.ToString(PairRoom.OwnerHash(System.Text.Encoding.UTF8.GetBytes(value))).Replace("-","");
         }
-        private string Identity {get{return room.ToString("N")+"|"+packs+"|"+string.Join(",",Mark.FourHomes.Select(x=>x.ToString()).ToArray());}}
+        private string Identity {get{return room.ToString("N")+"|"+(Mark.OriginalMask130==0?packs:Mark.OriginalMask130)+"|"+string.Join(",",Mark.FourHomes.Select(x=>x.ToString()).ToArray());}}
         private string Token(string id,string kind){
             var owners=string.Join(";",Enumerable.Range(0,Size).Select(i=>string.Join(",",Published(Mark,i).OrderBy(x=>x).Select(x=>x.ToString()).ToArray())).ToArray());
             return id+Sum(Identity+"|"+kind+"|"+Epoch.ToString("N")+"|"+Branch+"|"+owners);
