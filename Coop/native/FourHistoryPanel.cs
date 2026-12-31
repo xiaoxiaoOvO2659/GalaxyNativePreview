@@ -41,17 +41,125 @@ namespace GalaxyCoop.Native {
             return string.Join("|",lanes.Select((p,i)=>p==null?(i==me?Mark.FourId:""):p.SafeStamp()).ToArray());
         }
         private void RecordIndependent(string dest,string digest){
-            if(change!=null || Frozen || Mark.FourPending.Count!=0 || Mark.PendingMine!=null || Mark.PickupFrozen || Mark.StoryPlaying!=0 || Mark.ImpactPlaying)return;
+            var match=Independent137(digest);
+            if(match!=null)Atomic(dest+".match",match);
+        }
+        private string[] Independent137(string digest){
+            if(change!=null || Frozen || Mark.FourPending.Count!=0 || Mark.PendingMine!=null || Mark.PickupFrozen || Mark.StoryPlaying!=0 || Mark.ImpactPlaying)return null;
             var proof=lanes.Select(p=>p==null?new string('0',64):p.PairProof()).ToArray();
-            if(proof.Any(p=>p==null))return;
+            if(proof.Any(p=>p==null))return null;
             var id=Guid.NewGuid().ToString("N");
             var info=new[]{Identity,LocalId,Token(id,"独立存档"),digest,"独立存档",Epoch.ToString("N"),Branch,
                 string.Join("|",lanes.Select(l=>l==null?"":l.SafeStamp()).ToArray()),Mark.FourHistory.Substring(Mark.FourHistory.Length-32),""};
             info[9]=Seal(info);
             var lines=info.Concat(new[]{string.Concat(proof),""}).ToArray();
-            lines[11]=Seal(lines);Atomic(dest+".match",lines);
+            lines[11]=Seal(lines);return lines;
         }
-        internal void Remember(string file,string kind="安全",bool managed=false,PairRoom departure119=null){
+        // Drain to Z_STREAM_END, including Adler-32. A successful LoadHeader and a
+        // hash of the copy alone cannot distinguish a directory from a whole save.
+        internal static bool Complete137(string file,string tail){
+            using(var f=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(var r=new BinaryReader(f)){
+                if(f.Length<16)return false;
+                f.Position=4;int header=r.ReadInt32();
+                if(header<0 || header+16L>=f.Length)return false;
+                f.Position=12;bool compressed=r.ReadInt32()!=0;
+                f.Position=header+16L;
+                var block=new byte[65536];var output=new byte[65536];
+                if(!compressed)return HasHistory137(f,tail,block);
+                int prev=-1,b;
+                while((b=f.ReadByte())>=0){
+                    if(prev==120 && ((120<<8)+b)%31==0 && (b&32)==0){
+                        long next=f.Position;
+                        f.Position-=2;
+                        try{if(Inflate137(f,block,output,tail))return true;}
+                        catch(Ionic.Zlib.ZlibException){}
+                        // A candidate that consumed several buffers was already in
+                        // the body. Do not scan compressed bytes for new headers.
+                        if(f.Position-next>65536)return false;
+                        f.Position=next;
+                    }
+                    prev=b;
+                }
+                return false;
+            }
+        }
+        private static bool HasHistory137(Stream f,string tail,byte[] block){
+            int n,matched=0;
+            while((n=f.Read(block,0,block.Length))>0)if(FindHistory137(block,n,tail,ref matched))return true;
+            return false;
+        }
+        private static bool FindHistory137(byte[] block,int count,string tail,ref int matched){
+            if(string.IsNullOrEmpty(tail))return true;
+            for(int i=0;i<count;i++){
+                if(matched==tail.Length){
+                    int c=block[i];
+                    if(!(c>=48 && c<=57 || c>=97 && c<=102))return true;
+                    matched=0;
+                }
+                if(block[i]==tail[matched])matched++;
+                else matched=block[i]==tail[0]?1:0;
+            }
+            return false;
+        }
+        private static bool Inflate137(Stream f,byte[] block,byte[] output,string tail){
+            var z=new Ionic.Zlib.ZlibCodec();
+            z.InitializeInflate(true);
+            try{
+                z.InputBuffer=block;z.OutputBuffer=output;
+                bool found=false;int matched=0;
+                for(;;){
+                    if(z.AvailableBytesIn==0){
+                        z.NextIn=0;z.AvailableBytesIn=f.Read(block,0,block.Length);
+                    }
+                    int before=z.AvailableBytesIn;
+                    z.NextOut=0;z.AvailableBytesOut=output.Length;
+                    int result=z.Inflate(Ionic.Zlib.FlushType.None);
+                    if(!found)found=FindHistory137(output,z.NextOut,tail,ref matched);
+                    if(result==1)return found && z.AvailableBytesIn==0 && f.Position==f.Length;
+                    if(result!=0 || before==z.AvailableBytesIn && z.NextOut==0)return false;
+                }
+            }finally{z.EndInflate();}
+        }
+        private static readonly object historyGate137=new object();
+        private void NativeHistory137(string file,string dest,string stamp,string kind){
+            var point=SnapshotPoint370(file,kind,-1,Guid.Empty);
+            var match=Independent137("");
+            var tail=point[7].Substring(point[7].Length-32);
+            System.Threading.Tasks.Task.Run(()=>{
+                try{
+                    lock(historyGate137){
+                        var tmp=dest+".partial";
+                        try{
+                            for(int attempt=0;;attempt++){
+                                try{
+                                    using(var src=File.Open(file,FileMode.Open,FileAccess.Read,FileShare.Read))
+                                    using(var dst=File.Open(tmp,FileMode.Create,FileAccess.Write,FileShare.None)){
+                                        src.CopyTo(dst);dst.Flush(true);
+                                    }
+                                    if(Complete137(tmp,tail))break;
+                                    throw new IOException("Incomplete native save body or stale history");
+                                }catch(IOException){
+                                    if(attempt>=10)throw;
+                                    System.Threading.Thread.Sleep(Math.Min(1500,100<<attempt));
+                                }
+                            }
+                            string digest=Digest(tmp);
+                            point[6]=digest;point[12]=Seal(point);
+                            File.Move(tmp,dest);
+                            Atomic(dest+".point",point);
+                            Atomic(dest+".ok",stamp,digest,Path.GetFileName(file),point[4],point[3]);
+                            if(match!=null){
+                                match[3]=digest;
+                                match[9]=Seal(match.Take(10).ToArray());
+                                match[11]=Seal(match);Atomic(dest+".match",match);
+                            }
+                        }finally{File.Delete(tmp);}
+                    }
+                }catch(Exception ex){Debug.LogWarning("[Galaxy History] native copy skipped "+ex.Message);}
+            });
+        }
+        internal void Remember(string file,string kind="安全",bool managed=false,PairRoom departure119=null,bool native137=false){
             try{
                 if(departure119!=null)departure119.SafeStamp();
                 if(lanes.Any(l=>l!=null && l.Diverged)){
@@ -75,6 +183,7 @@ namespace GalaxyCoop.Native {
                     Debug.Log("[Galaxy Four] kept native save without independent proof while peers absent");return;
                 }
                 var dest=managed?file:NewLocalSave();
+                if(native137 && !managed){NativeHistory137(file,dest,stamp,kind);return;}
                 if(!managed)File.Copy(file,dest,false);
                 else if(!PlainPath(file) || Path.GetFullPath(FourDirectory())!=Path.GetDirectoryName(Path.GetFullPath(file)) ||
                     !LocalName.IsMatch(Path.GetFileName(file)))throw new IOException("本席安全档写入位置不符");
@@ -156,7 +265,8 @@ namespace GalaxyCoop.Native {
         return four.Usable();
     }
     internal static void ResumeFile(string file){
-        if(FourActive || !BrowseLocal(false).Contains(file) || !four.VerifyLocal(file))
+        if(FourActive || !BrowseLocal(false).Contains(file) || !four.VerifyLocal(file) ||
+                (File.Exists(file+".ok") && !FourSession.Complete137(file,null)))
             throw new IOException("存档校验失败或状态已变化，请刷新并选择其他存档");
         LoadingOverlay.Load(()=>{historyLoad349=true;try{LoadScreen.DoLoad(file);}finally{historyLoad349=false;}});
     }

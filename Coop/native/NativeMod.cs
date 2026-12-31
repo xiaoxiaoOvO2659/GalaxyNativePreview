@@ -275,7 +275,7 @@ namespace GalaxyCoop.Native
         {
             private static void Postfix(string __0,bool __1,bool __2,string __result){
                 // A failed native save can return the previous active file.
-                if(four!=null && !internalSave && !string.IsNullOrEmpty(__result) && string.Equals(__result,__0,StringComparison.OrdinalIgnoreCase))four.Remember(__result,__1?"自动":"手动");
+                if(four!=null && !internalSave && !string.IsNullOrEmpty(__result) && string.Equals(__result,__0,StringComparison.OrdinalIgnoreCase))four.Remember(__result,__1?"自动":"手动",native137:true);
                 if((__1 || __2 || activeSave!=null) && !internalSave && !mirrorScene && !loadingMirror &&
                     !string.IsNullOrEmpty(__result) && string.Equals(__result,__0,StringComparison.OrdinalIgnoreCase))
                     RememberSave(__result,__1?"自动保存":"手动保存");

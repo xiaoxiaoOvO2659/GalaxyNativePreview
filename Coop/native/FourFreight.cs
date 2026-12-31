@@ -1015,12 +1015,15 @@ namespace GalaxyCoop.Native
             private int laneOffset;
             private Guid laneSending;
             private MemoryStream laneBuffer;
+            private byte[] laneTicket137;
+            private bool[] parts137;
+            private int missing137;
             private float nextRetry128;
             private void RestartCabin128(Guid id,int offset){
                 laneBuffer=null;laneIncoming=Guid.Empty;
                 if(Time.realtimeSinceStartup<nextRetry128)return;
                 nextRetry128=Time.realtimeSinceStartup+30;
-                Debug.LogWarning("[Galaxy 128] waiting for cabin offset zero P"+(peerSeat+1)+" "+id+" offset="+offset);
+                Debug.LogWarning("[Galaxy 128] retrying cabin P"+(peerSeat+1)+" "+id+" offset="+offset);
                 TransferInfo(LocaleGT.T("火箭分片不完整，正在自动重收")+" · "+id.ToString("N").Substring(0,8));
             }
             private Guid laneIncoming;
@@ -1095,13 +1098,13 @@ namespace GalaxyCoop.Native
             private void DecodeLane(byte[] data){
                 using(var r=new BinaryReader(new MemoryStream(data,false))){
                     try{
-                        if(!four.ReceiveChanges(peerSeat,r)){laneBuffer=null;laneIncoming=Guid.Empty;return;}
+                        if(!four.ReceiveChanges(peerSeat,r))return;
                         ReadPortraits(r);
                         if(r.BaseStream.Length-r.BaseStream.Position<8)throw new EndOfStreamException();
                     }catch(Exception ex){
-                        // Wait for a new offset zero. Preserve the completed cabin and receipt.
+                        // Preview damage does not invalidate previously verified transport frames.
                         ViewWarning("lane preview P"+(peerSeat+1),ex);
-                        laneBuffer=null;laneIncoming=Guid.Empty;return;
+                        return;
                     }
                     if(r.ReadInt32()!=RemoteWorld || r.ReadInt32()!=LocalWorld)throw new InvalidDataException("交割路由不匹配");
                     bool consistent=ReadWarnings(r);ReadCatalogue(r);four.ReadGroup(r,peerSeat);ReadPorts(r);
@@ -1148,18 +1151,29 @@ namespace GalaxyCoop.Native
                     int size=r.ReadInt32();
                     if(IsTicket(other.Cargo)){
                         int offset=r.ReadInt32();
-                        if(size<32 || size>CabinLimit-16 || offset<0 || offset>=size ||
+                        if(size<32 || size>CabinLimit-16 || offset<0 || offset>=size || offset%PartSize!=0 ||
                            data.Length-r.BaseStream.Position!=Math.Min(PartSize,size-offset))throw new InvalidDataException("太空舱分片无效");
                         if(other.Sent==durable.Received && durable.ReceiptHash!=null && !HashPlanet(other.Cargo).SequenceEqual(durable.ReceiptHash))
                             {FlagDifference();return;}
                         if(other.Sent>durable.Received && laneCabin==null){
-                            if(offset==0){laneBuffer=new MemoryStream(size);laneIncoming=other.Id;}
-                            else if(laneBuffer==null)return; // wait for the next full rotation
-                            if(laneBuffer==null || laneBuffer.Length!=offset || laneIncoming!=other.Id || laneBuffer.Capacity!=size)
-                                {RestartCabin128(other.Id,offset);return;}
-                            var part=r.ReadBytes(Math.Min(PartSize,size-offset));
-                            laneBuffer.Write(part,0,part.Length);
-                            if(laneBuffer.Length==size){
+                            // The transport repeats a rotation. A relay swap may deliver
+                            // fragments out of order or repeat the first part before the last.
+                            if(laneBuffer==null || laneIncoming!=other.Id || laneBuffer.Capacity!=size ||
+                               !other.Cargo.SequenceEqual(laneTicket137)){
+                                laneBuffer=new MemoryStream(size);laneBuffer.SetLength(size);laneIncoming=other.Id;
+                                laneTicket137=other.Cargo;
+                                missing137=(size+PartSize-1)/PartSize;
+                                parts137=new bool[missing137];
+                                Debug.Log("[Galaxy Cabin] receiving P"+(peerSeat+1)+" "+other.Id+" parts="+missing137);
+                            }
+                            int index=offset/PartSize;
+                            if(!parts137[index]){
+                                int count=Math.Min(PartSize,size-offset);
+                                laneBuffer.Position=offset;
+                                laneBuffer.Write(data,data.Length-count,count);
+                                parts137[index]=true;missing137--;
+                            }
+                            if(missing137==0){
                                 var cabin=laneBuffer.ToArray();
                                 if(!Ticket(cabin).SequenceEqual(other.Cargo)){RestartCabin128(other.Id,offset);return;}
                                 CheckParcel(cabin,true);

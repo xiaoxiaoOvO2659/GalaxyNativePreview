@@ -3,6 +3,23 @@ using System.Linq;
 
 namespace GalaxyCoop.Native {
     public sealed partial class NativeMod {
+        // A legacy cabin organism can carry a zero element while the local species
+        // prefab is intact. Resolve only that missing reference before either
+        // vanilla spawn callback dereferences it. Never change mass or heat.
+        [HarmonyLib.HarmonyPatch(typeof(PrimaryElement),"OnSpawn")]
+        private static class CreatureElement137 {
+            private static void Prefix(PrimaryElement __instance){
+                if(__instance.ElementID!=0 || !FourSave || (__instance.GetComponent<CreatureBrain>()==null &&
+                   __instance.GetComponent<Uprootable>()==null))return;
+                var id=__instance.GetComponent<KPrefabID>();
+                if(id==null)return;
+                var prefab=Assets.TryGetPrefab(id.PrefabTag);
+                var source=prefab==null?null:prefab.GetComponent<PrimaryElement>();
+                Debug.LogWarning("[Galaxy Creature] "+id.PrefabTag+" unresolved material "+(int)__instance.ElementID+" prefab="+(source==null?"missing":source.ElementID.ToString()));
+                if(source!=null && source!=__instance && ElementLoader.FindElementByHash(source.ElementID)!=null)
+                    __instance.ElementID=source.ElementID;
+            }
+        }
         // Keep native handles for conduits. Change only outgoing thermal arguments,
         // never the saved primary element or shared BuildingDef.
         // Existing handles are reused across a change of authority. Re-submit the

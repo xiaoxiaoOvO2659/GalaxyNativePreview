@@ -254,7 +254,7 @@ namespace GalaxyCoop.Native
             {
                 var s=new CabinSettings();
                 var p=obj.GetComponent<PrimaryElement>();
-                if(p!=null)s.Body=new StackView{Mass=p.Mass,Temp=Heat381.Read(p),Disease=p.DiseaseIdx,Count=p.DiseaseCount};
+                if(p!=null)s.Body=new StackView{Element=p.ElementID,Mass=p.Mass,Temp=Heat381.Read(p),Disease=p.DiseaseIdx,Count=p.DiseaseCount};
                 if(obj.GetComponent<Uprootable>()!=null){
                     foreach(var b in Components.BuildingCompletes.GetWorldItems(obj.GetMyWorldId())){
                         if(b==null)continue;
@@ -282,6 +282,10 @@ namespace GalaxyCoop.Native
                         s.Body.Count<0 || (s.Body.Disease!=255 && s.Body.Disease>=Db.Get().Diseases.resources.Count))
                         throw new InvalidDataException("舱内生物状态错误");
                     p.Mass=s.Body.Mass;
+                    // Legacy cabins omitted Element. Keep the actual species material
+                    // rather than assigning the unresolvable default hash.
+                    if(s.Body.Element==0 || ElementLoader.FindElementByHash(s.Body.Element)==null)
+                        s.Body.Element=p.ElementID;
                     RestoreStack(obj,s.Body);
                 }
                 RestoreLifeValues(row,obj);

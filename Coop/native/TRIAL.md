@@ -1,4 +1,10 @@
-# Galaxy Together · 0.3.136 实验版 / Experimental
+# Galaxy Together · 0.3.137 实验版 / Experimental
+
+## V0.3.137 存档副本校验 / Save copy verification
+
+保留舱内动植物材质，兼容旧交割与已保存的零材质生物。火箭交割支持跨轮次收齐乱序和重复分片，按原编号验收。原版保存后在后台核对存档正文和本次历史编号。后台写入未完成会重试，避免将只有文件头的副本标为可恢复。
+
+Preserve cabin organism materials and recover legacy zero-element creatures on load. Rocket handoffs now assemble reordered and repeated fragments across retries under the original transfer ID. Native save copies now wait for the save body and matching history ID. Background writes are retried so a header alone cannot become a recovery point.
 
 ## V0.3.136 原版只读显示 / Native subscription rendering
 
