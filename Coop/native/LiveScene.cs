@@ -156,6 +156,7 @@ namespace GalaxyCoop.Native
                 [JsonProperty(NullValueHandling=NullValueHandling.Ignore)] public CabinSettings Cabin;
                 public Dictionary<string,float> EggWeights;
                 [JsonIgnore] public GameObject Local;
+                [JsonIgnore] public bool Block136;
             }
 
             private sealed class VineLink {
@@ -738,6 +739,7 @@ namespace GalaxyCoop.Native
                     }catch(Exception bad){
                         if(transferring || world.IsModuleInterior || !ViewFault(bad))throw;
                         if(e!=null && e.Kind=="item")WarnItem(e.Tag+" W"+world.id,bad);
+                        else if(e!=null && IsLine135(e))ViewWarning("network W"+world.id,bad);
                         else ViewWarning("decode W"+world.id+" "+(e==null?"null":e.Tag),bad);
                         if(omitted==null)omitted=new HashSet<SceneEntry>();
                         omitted.Add(e);
@@ -773,13 +775,20 @@ namespace GalaxyCoop.Native
             private void StageScene(List<SceneEntry> rows){StageLayers(rows,Everything);}
             private void StageLayers(List<SceneEntry> rows,int layers,HashSet<int> cells=null)
             {
-                foreach(int unused in PrepareLayers(rows,layers,cells,null)){}
+                foreach(int unused in PrepareLayers(rows,layers,cells,null,cells!=null && !ReplicaActive115 && move==null && !destination.IsModuleInterior)){}
             }
-            private IEnumerable<int> PrepareLayers(List<SceneEntry> rows,int layers,HashSet<int> cells,PreviewWork work)
+            private IEnumerable<int> PrepareLayers(List<SceneEntry> rows,int layers,HashSet<int> cells,PreviewWork work,bool readOnlyObjects)
             {
                 if(staged!=null)throw new InvalidOperationException("上次星球更新仍未完成");
                 if(!animalsByWorld.TryGetValue(destination.id,out animals))
                     animalsByWorld.Add(destination.id,animals=new Dictionary<int,GameObject>());
+                if(readOnlyObjects){
+                    StoreObjects136(destination.id,rows,layers,cells);
+                    stagedLayers=0;patching=cells!=null;slicedPreview=work!=null;
+                    staged=new List<SceneEntry>();stage=1;stageCursor=0;createdPreview=false;
+                    stageAt=Time.realtimeSinceStartup;
+                    yield break;
+                }
                 stagedLayers=layers;
                 bool removing=false;
                 patching=cells!=null;

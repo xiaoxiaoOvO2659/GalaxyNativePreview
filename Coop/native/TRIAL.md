@@ -1,4 +1,17 @@
-# Galaxy Together · 0.3.134 实验版 / Experimental
+# Galaxy Together · 0.3.136 实验版 / Experimental
+
+## V0.3.136 原版只读显示 / Native subscription rendering
+
+- 修复只读地砖、装饰边及可拼接建筑的连接显示。
+- Restore connected tiles, decorative edges and end caps on tileable buildings in read-only previews.
+
+- 使用原版管线动画、管内物资渲染和地砖连接显示。订阅建筑、管线、物品、动植物仅创建显示组件，不注册到真实管网或建筑换热。管内物资按订阅快照更新。读档后可以恢复最近的完整对象快照。
+- Read-only previews use native pipe animations, contents renderers and tile edges. Buildings, lines, items, plants and critters use display components without registering with real utility networks or building heat exchange. Contents update on subscription snapshots. The latest complete object snapshot can be restored on load.
+
+## V0.3.135 只读管网 / Read-only networks
+
+- 气管、液管、运输轨道等只读管线使用游戏动画显示。完整订阅与实时变化不再建立对应的模拟管网。异常提示按星球合并。
+- Gas pipes, liquid pipes, rails and other read-only lines use game animations. Full previews and live changes no longer create simulation networks for those lines. Warnings are grouped by world.
 
 ## V0.3.134 传送器只读显示 / Teleporter previews
 

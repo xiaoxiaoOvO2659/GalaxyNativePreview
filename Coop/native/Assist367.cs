@@ -7,6 +7,10 @@ namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     [HarmonyPatch(typeof(DisconnectTool),"DisconnectCellsAction")]
     private static class AssistCut107 {
+        // Cutting changes connectivity without spawning or destroying either tile.
+        private static void Postfix(int __0){
+            if(four!=null && !ProtectedCell(__0))MarkChange(__0,Networks);
+        }
         private static bool Prefix(int __0,GameObject __1,UtilityConnections __3){
             if(!ProtectedCell(__0))return true;
             var b=__1==null?null:__1.GetComponent<Building>();

@@ -351,7 +351,7 @@ namespace GalaxyCoop.Native
 
             public void Dispose()
             {
-                ClearDisplay();
+                ClearObjects136();objects136.Clear();DisposeLines135();ClearDisplay();
                 displays.Clear();siteViews.Clear();
                 if(staged!=null && committing!=this)finishingScene=this;
                 ReleaseSnapshots();

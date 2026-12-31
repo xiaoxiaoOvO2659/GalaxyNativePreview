@@ -202,7 +202,7 @@ namespace GalaxyCoop.Native
                 }
                 else if(fourQueue.Count!=0)NextWorld();
             }
-            internal void CloseFourCodec(){DiscardPreview();ClearDisplay();if(captureIndex!=null)captureIndex.Dispose();capture.Dispose();}
+            internal void CloseFourCodec(){ClearObjects136();objects136.Clear();DisposeLines135();DiscardPreview();ClearDisplay();if(captureIndex!=null)captureIndex.Dispose();capture.Dispose();}
         }
 
         // The subscription request and its acknowledged baseline are private to a reader.

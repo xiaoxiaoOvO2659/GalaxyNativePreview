@@ -37,6 +37,7 @@ namespace GalaxyCoop.Native
         // Only the host issues these. Each seat persists the last decision it actually applied.
         [KSerialization.Serialize] public Dictionary<int,string> Takeovers114;
         [KSerialization.Serialize] public Dictionary<int,byte[]> ReplicaStamps115;
+        [KSerialization.Serialize] public Dictionary<int,byte[]> PreviewRows136;
         [KSerialization.Serialize] public Dictionary<int,byte[]> TakeoverCache115;
         [KSerialization.Serialize] public string[] FourSeen;
         [KSerialization.Serialize] public Dictionary<int,string> CrewTransfers=new Dictionary<int,string>();
@@ -476,6 +477,7 @@ namespace GalaxyCoop.Native
                         try{rows=ReadLayers(world,false,false,captureIndex,false,layers==0?Everything:layers);}
                         finally{captureIndex.EndRegions();}
                     }
+                    if(layers!=0 && !world.IsModuleInterior)IncludeObjects136(world.id,layers,rows);
                     if(layers!=0 && (layers&Goods)==0)
                         for(int i=0;i<rows.Count;i++)rows[i]=rows[i].WithoutStock();
                     if(fourCodec && !world.IsModuleInterior && (layers&SiteLayers)!=0)CaptureSiteViews(world,rows,layers);
@@ -686,9 +688,11 @@ namespace GalaxyCoop.Native
                     if(!transferring && fourCodec && !ReplicaActive115)appliedLayers115=layers;
                     if(!transferring && fourCodec && (layers&SiteLayers)!=0)RememberSites(world,scene,layers);
                     if(replica.Crewless){
-                        if(layers==0)StageScene(scene);
+                        if(layers==0 && !transferring && !ReplicaActive115 && !world.IsModuleInterior){
+                            foreach(int pause in PrepareLayers(scene,Everything,null,work,true))yield return pause;
+                        }else if(layers==0)StageScene(scene);
                         else if((layers&SceneBits)!=0){
-                            foreach(int pause in PrepareLayers(scene,layers,null,work))yield return pause;
+                            foreach(int pause in PrepareLayers(scene,layers,null,work,!transferring && !ReplicaActive115 && !world.IsModuleInterior))yield return pause;
                         }
                     }
                     // Update fog without invoking Grid.OnReveal and spawning a second set of objects.

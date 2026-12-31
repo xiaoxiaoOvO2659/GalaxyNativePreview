@@ -94,6 +94,7 @@ namespace GalaxyCoop.Native {
         }
         internal void ForgetVisual(int world){
             if(showingWorld==world)ClearDisplay();
+            ForgetObjects136(world);ForgetLines135(world);
             displays.Remove(world);siteViews.Remove(world);parked.Remove(world);
             if(captureIndex!=null){captureIndex.Dispose();captureIndex=null;}
             bases.Clear();cacheBytes=0;

@@ -196,7 +196,7 @@ namespace GalaxyCoop.Native {
                     m.Mining=m.PendingMine=m.OfflineOre=m.HeldPickup=m.SkyPending=null;
                     m.MineWindows=new List<long>();m.MineDebt=new Dictionary<int,float>();m.HostDug=new Dictionary<int,float>();
                     m.PublishedByWorld=new Dictionary<int,int>();m.ReceivedByWorld=new Dictionary<int,int>();
-                    m.ReplicaStamps115=null;m.TakeoverCache115=null;
+                    m.PreviewRows136=null;m.ReplicaStamps115=null;m.TakeoverCache115=null;
                     m.RootsByWorld=new Dictionary<int,int>();m.Snapshots=new Dictionary<int,byte[]>();m.OwnerBuildings=new Dictionary<int,byte[]>();
                     m.FourPending=new Dictionary<int,byte[]>();m.Received=0;
                 }

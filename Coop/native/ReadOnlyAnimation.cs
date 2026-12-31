@@ -291,7 +291,7 @@ namespace GalaxyCoop.Native
                 bool rocket=def!=null;
                 if(rocket){
                     var pad=obj.GetComponent<LaunchPad>();
-                    if(pad==null || pad.HasRocket())return;
+                    if(pad==null?obj.GetComponent<ViewBuilding136>()==null:pad.HasRocket())return;
                     if(previous!=null)for(int i=0;i<previous.Count;i++){
                         var keptView=previous[i];
                         if(!SameModule(keptView,target))continue;
@@ -335,6 +335,7 @@ namespace GalaxyCoop.Native
                     (ClusterMapScreen.Instance!=null && ClusterMapScreen.Instance.isActiveAndEnabled) ||
                     !ReadOnlyWorld(id))id=-1;
                 if(showingWorld!=id)ClearDisplay();
+                UpdateObjects136(id);UpdateLines135(id);
                 if(parkedPanel!=null && inspectedWorld!=id)CloseParked();
                 if(id<0)return;
                 if(staged!=null && destination!=null && destination.id==id)return;

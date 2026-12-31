@@ -132,47 +132,38 @@ namespace GalaxyCoop.Native
                 desired.Add(key, stack);
             }
 
-            var groups = new Dictionary<MaterialKey, List<PrimaryElement>>();
-            foreach (var pickup in Components.Pickupables.Items)
-            {
-                int cell;
-                var primary = LooseElement(pickup, world, slice, out cell);
-                if (primary == null) continue;
-                var key = new MaterialKey(cell, (int)primary.ElementID);
-                List<PrimaryElement> group;
-                if (!groups.TryGetValue(key, out group))
-                {
-                    group = new List<PrimaryElement>();
-                    groups.Add(key, group);
-                }
-                group.Add(primary);
+            var old=new List<MaterialKey>();
+            foreach(var pair in visuals136){
+                int c=pair.Key.Cell;
+                if(!Grid.IsValidCell(c)){old.Add(pair.Key);continue;}
+                if(Grid.WorldIdx[c]==world.id && WorldProtocol.MaterialSlice(c%Grid.WidthInCells-world.WorldOffset.x)==slice &&
+                    !desired.ContainsKey(pair.Key) && !preserve.Contains(pair.Key))old.Add(pair.Key);
             }
-
-            foreach (var group in groups)
-            {
-                WorldChange wanted;
-                if (desired.TryGetValue(group.Key, out wanted))
-                {
-                    float mass = 0f;
-                    foreach (var primary in group.Value) mass += primary.Mass;
-                    if (Mathf.Abs(mass - wanted.Mass) < 0.001f)
-                    {
-                        desired.Remove(group.Key);
-                        continue;
-                    }
+            foreach(var key in old){UnityEngine.Object.Destroy(visuals136[key]);visuals136.Remove(key);}
+            foreach(var entry in desired){
+                if(visuals136.ContainsKey(entry.Key))continue;
+                var prefab=Assets.TryGetPrefab(((SimHashes)entry.Value.Element).CreateTag());
+                var source=prefab==null?null:prefab.GetComponent<KBatchedAnimController>();
+                if(source==null)continue;
+                var go=new GameObject("GT legacy material");
+                try{
+                    go.SetActive(false);go.layer=prefab.layer;
+                    go.transform.SetPosition(Grid.CellToPosCCC(entry.Key.Cell,Grid.SceneLayer.Ore));
+                    var a=go.AddComponent<KBatchedAnimController>();a.AnimFiles=source.AnimFiles;
+                    a.sceneLayer=Grid.SceneLayer.Ore;a.animScale=source.animScale;a.initialAnim=source.initialAnim??"idle";
+                    go.SetActive(true);visuals136.Add(entry.Key,go);
+                }catch(Exception ex){
+                    UnityEngine.Object.Destroy(go);
+                    if(ex is OutOfMemoryException)throw;
+                    NativeMod.ViewRepair382("legacy material view");
                 }
-                if(!desired.ContainsKey(group.Key) && preserve.Contains(group.Key))continue;
-                foreach (var primary in group.Value) Util.KDestroyGameObject(primary.gameObject);
-            }
-            foreach (var entry in desired)
-            {
-                var stack = entry.Value;
-                var material = ElementLoader.FindElementByHash((SimHashes)stack.Element);
-                material.substance.SpawnResource(Grid.CellToPosCCC(entry.Key.Cell, Grid.SceneLayer.Ore), stack.Mass,
-                    Heat381.Resolve(stack.Temperature,material,"loose"), stack.Disease, stack.DiseaseCount, true);
             }
         }
-
+        private static readonly Dictionary<MaterialKey,GameObject> visuals136=new Dictionary<MaterialKey,GameObject>();
+        internal static void ClearMaterials136(){
+            foreach(var go in visuals136.Values)if(go!=null)UnityEngine.Object.Destroy(go);
+            visuals136.Clear();
+        }
         private struct MaterialKey : IEquatable<MaterialKey>
         {
             internal readonly int Cell;

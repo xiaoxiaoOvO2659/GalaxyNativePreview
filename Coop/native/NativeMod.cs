@@ -123,6 +123,7 @@ namespace GalaxyCoop.Native
                 closedSteamRoom = guest.Steam;
                 closedSteamId = guest.LobbyId;
             }
+            PlanetView.ClearMaterials136();
             guest = null;
             if(!ClosingRoom)OpeningGuest.CancelCheckout();
             Show(message);

@@ -207,7 +207,7 @@ namespace GalaxyCoop.Native
                 foreach(var e in list){
                     if(e.Local==null || Grid.Visible[e.Cell]==0)continue;
                     var pad=e.Local.GetComponent<LaunchPad>();
-                    if(pad==null || pad.HasRocket())continue;
+                    if(pad==null?e.Local.GetComponent<ViewBuilding136>()==null:pad.HasRocket())continue;
                     var p=e.Parked;
                     for(int i=0;i<p.Cells.Length;i++){
                         int origin=p.Cells[i];
@@ -274,7 +274,7 @@ namespace GalaxyCoop.Native
                 foreach(var e in list){
                     if(e.Local==null || Grid.Visible[e.Cell]==0 || Grid.WorldIdx[e.Cell]!=world)continue;
                     var pad=e.Local.GetComponent<LaunchPad>();
-                    if(pad==null || pad.HasRocket())continue;
+                    if(pad==null?e.Local.GetComponent<ViewBuilding136>()==null:pad.HasRocket())continue;
                     var p=e.Parked;
                     var anchor=camera.WorldToScreenPoint(Grid.CellToPosCBC(e.Cell,Grid.SceneLayer.BuildingFront));
                     if(anchor.z<=0 || anchor.x < -300 || anchor.x>Screen.width+300)continue;
