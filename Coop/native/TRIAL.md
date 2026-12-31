@@ -1,4 +1,14 @@
-# Galaxy Together · 0.3.132 实验版 / Experimental
+# Galaxy Together · 0.3.134 实验版 / Experimental
+
+## V0.3.134 传送器只读显示 / Teleporter previews
+
+- 在订阅页选择配对的队友星球可查看实时端口状态。暂停订阅仍可运输。仅订阅管线与设施时，已探索的传送器不再依赖本地地形可见性。
+- Select a paired teammate world to see live port status even with previews paused. Discovered teleporters can be shown with the network layer alone. Transport remains independent of previews.
+
+## V0.3.133 传送器配对 / Teleporter pairing
+
+- 修复双人旧档中本机只扫描到己方输入端时卡在 1/2 的问题。诊断报告增加配对、端口和交割状态。
+- Fixed 1/2 stalls when a two-player save sees only its own sender. Diagnostics now include pairing, port and transfer state.
 
 ## V0.3.132 共有 DLC / Shared DLC
 

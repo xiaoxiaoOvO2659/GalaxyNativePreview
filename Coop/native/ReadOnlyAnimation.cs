@@ -83,7 +83,21 @@ namespace GalaxyCoop.Native
                 internal KBatchedAnimController Original;
                 internal GameObject View;
                 internal int Cell;
-                internal bool Pod;
+                internal bool Pod,OwnerVisibleWarp;
+                internal RectTransform WarpBox;
+                internal Vector3 WarpOrigin;
+                internal Vector2 WarpSize;
+                internal void TrackWarp(){
+                    if(WarpBox==null || CameraController.Instance==null)return;
+                    var camera=CameraController.Instance.baseCamera;
+                    var root=WarpBox.parent as RectTransform;
+                    if(camera==null || root==null)return;
+                    var point=camera.WorldToViewportPoint(WarpOrigin);
+                    var scale=root.rect.height/(2f*camera.orthographicSize);
+                    WarpBox.anchoredPosition=new Vector2(point.x*root.rect.width,(point.y-1)*root.rect.height);
+                    var size=WarpSize*scale;
+                    if((WarpBox.sizeDelta-size).sqrMagnitude>.001f)WarpBox.sizeDelta=size;
+                }
                 internal DisplayTarget Target;
                 internal void Release(){
                     if(View!=null){View.SetActive(false);UnityEngine.Object.Destroy(View);}
@@ -187,13 +201,35 @@ namespace GalaxyCoop.Native
                     string key=row.Cell+"/"+(pod?"pod":row.Tag);
                     // A buildings-only subscription has no terrain visibility bytes.
                     // The sender already checked its own fog before publishing this pod.
-                    if((shownSiteMask&LayerOf(row))==0 || (!pod && Grid.Visible[row.Cell]==0) || !seen.Add(key))continue;
+                    if((shownSiteMask&LayerOf(row))==0 || !seen.Add(key))continue;
                     GameObject view=null;
                     try{
                         if(pod && NativePodVisible(row.Cell))continue;
-                        var src=Prefab(row.Tag).GetComponent<KBatchedAnimController>();
+                        var template=Prefab(row.Tag);
+                        // The sender has already checked exploration. Networks can arrive without terrain.
+                        bool warp=row.Kind=="facility" && KindOf(template)=="warp";
+                        if(!pod && !warp && Grid.Visible[row.Cell]==0)continue;
+                        var src=template.GetComponent<KBatchedAnimController>();
                         if(src==null)continue;
-                        view=new GameObject("Galaxy "+row.Kind+" "+row.Tag);
+                        string name="Galaxy "+row.Kind+" "+row.Tag;
+                        if(warp && Grid.Visible[row.Cell]==0 && WorldSelector.Instance!=null){
+                            // Use the cabin UI animation path without revealing cells or creating a building.
+                            var canvas=WorldSelector.Instance.GetComponentInParent<Canvas>();
+                            if(canvas==null)continue;
+                            var box=Box(canvas.rootCanvas.transform,name,0,0,1,1);
+                            view=box.gameObject;box.SetAsFirstSibling();box.pivot=new Vector2(.5f,0);
+                            var controller=DisplayController(view,src,row.Pose,true,false);
+                            if(controller==null || controller.CurrentAnim==null)continue;
+                            var size=controller.CurrentAnim.unScaledSize;
+                            var building=template.GetComponent<BuildingComplete>();
+                            float width=building==null?4:building.Def.WidthInCells;
+                            var visual=new Visual{Target=new DisplayTarget(),Anchor=view,Cell=row.Cell,View=view,
+                                OwnerVisibleWarp=true,WarpBox=box,WarpOrigin=new Vector3(row.X,row.Y,0),
+                                WarpSize=new Vector2(width,width*size.y/Mathf.Max(.01f,size.x))};
+                            visual.TrackWarp();controller.SetDirty();showing.Add(visual);
+                            view=null;continue;
+                        }
+                        view=new GameObject(name);
                         view.layer=src.gameObject.layer;
                         var pos=Grid.CellToPosCBC(row.Cell,src.sceneLayer);
                         pos.x=row.X;pos.y=row.Y;view.transform.position=pos;
@@ -201,7 +237,7 @@ namespace GalaxyCoop.Native
                         KBatchedAnimController original;
                         if(!pod && originals.TryGetValue(key,out original) && original!=null && original.enabled)original.enabled=false;
                         else original=null;
-                        showing.Add(new Visual{Target=new DisplayTarget(),Anchor=view,Cell=row.Cell,View=view,Original=original,Pod=pod});
+                        showing.Add(new Visual{Target=new DisplayTarget(),Anchor=view,Cell=row.Cell,View=view,Original=original,Pod=pod,OwnerVisibleWarp=warp});
                         view=null;
                     }catch(Exception ex){if(!ViewFault(ex))throw;ViewWarning("site display",ex);}
                     finally{if(view!=null){view.SetActive(false);UnityEngine.Object.Destroy(view);}}
@@ -310,11 +346,15 @@ namespace GalaxyCoop.Native
                 int siteMask=four==null || four.Views==null?SiteLayers:four.Views.Rule(id).Mask&SiteLayers;
                 if(shownSiteMask!=siteMask){shownSiteMask=siteMask;refreshDisplay=true;}
                 if(showingWorld==id && !refreshDisplay){
+                    foreach(var visual in showing)if(visual.OwnerVisibleWarp){
+                        if((visual.WarpBox!=null)!=(Grid.Visible[visual.Cell]==0)){refreshDisplay=true;break;}
+                        visual.TrackWarp();
+                    }
                     if(Time.unscaledTime<nextDisplay)return;
                     nextDisplay=Time.unscaledTime+0.25f;
                     for(int i=showing.Count-1;i>=0;i--){
                         var v=showing[i];
-                        if(v.Anchor!=null && v.Anchor.activeInHierarchy && (v.Pod?!NativePodVisible(v.Cell):Grid.Visible[v.Cell]!=0))continue;
+                        if(v.Anchor!=null && v.Anchor.activeInHierarchy && (v.Pod?!NativePodVisible(v.Cell):v.OwnerVisibleWarp || Grid.Visible[v.Cell]!=0))continue;
                         v.Release();showing.RemoveAt(i);
                     }
                     return;

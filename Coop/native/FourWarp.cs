@@ -183,7 +183,9 @@ namespace GalaxyCoop.Native {
         private static T[] Endpoints<T>() where T:Component{
             return UnityEngine.Object.FindObjectsByType<T>(FindObjectsSortMode.None);
         }
+        private int[] scanned133,route133;
         private int[] WarpWorlds(WorldGenSpawner gen,WarpConduitSender[] senders){
+            scanned133=null;
             if(Mark.FourWarpPairs!=null){
                 if(WarpPairs.Valid(WarpEligible110(Mark),Mark.FourWarpPairs))return Mark.FourWarpPairs;
                 if(!badWarpPairs){
@@ -197,6 +199,16 @@ namespace GalaxyCoop.Native {
             var ids=senders.Select(x=>x.GetMyWorldId()).Concat(gen.GetSpawnables()
                 .Where(s=>s.spawnInfo.id==WarpConduitSenderConfig.ID && Grid.IsValidCell(s.cell)).Select(s=>(int)Grid.WorldIdx[s.cell]))
                 .Where(x=>x>=0 && ClusterManager.Instance.GetWorld(x)!=null).Distinct().OrderBy(x=>x).ToArray();
+            scanned133=ids;
+            // Do not require a simulated copy of the peer world. Only advertise
+            // our real sender. OnlinePorts still requires a live reciprocal sample.
+            var homes=Mark.FourHomes;
+            if(ids.Length==1 && WarpPairs.SingleLocal(homes,Mark.FourWarpPairs,ids,ids[0]) &&
+               Mark.ReservePairs==null && SeatOf(Mark,ids[0])==me &&
+               senders.Any(s=>s.GetMyWorldId()==ids[0])){
+                int to=WarpPairs.To(homes,ids[0]);
+                if(ClusterManager.Instance.GetWorld(to)!=null && SeatOf(Mark,to)==1-me)return homes;
+            }
             if(ids.Length>2 && !badWarpPairs){
                 badWarpPairs=true;
                 Show("传送器配对与存档不符，仅暂停该路线");
@@ -207,6 +219,7 @@ namespace GalaxyCoop.Native {
             var gen=SaveGame.Instance.GetComponent<WorldGenSpawner>();
             var sends=Endpoints<WarpConduitSender>();
             var ids=WarpWorlds(gen,sends);
+            route133=ids;
             var mine=ids.Where(id=>SeatOf(Mark,id)==me).ToArray();
             foreach(var old in warpNodes){
                 if(mine.Contains(old.From) && WarpPairs.To(ids,old.From)==old.To && old.Local==mine.Contains(old.To))continue;
@@ -369,17 +382,21 @@ namespace GalaxyCoop.Native {
             w.Write(-1);w.Write((byte)0);
         }
         internal int OnlinePorts(FourSession.WarpNode n){
+            return Math.Max(0,LivePorts134(n));
+        }
+        // Negative means no usable sample. Zero is a valid snapshot of inactive endpoints.
+        internal int LivePorts134(FourSession.WarpNode n){
             PortSample sample;
             if(!fourLane || n==null || n.Local || !TradeReady || four.Frozen || ChangingOwner ||
                 SeatOf(replica,n.From)!=replica.FourSeat || SeatOf(replica,n.To)!=peerSeat ||
                 four.Disputed(n.From) || four.Disputed(n.To) || !portsByWorld.TryGetValue(n.To,out sample) ||
-                Time.realtimeSinceStartup-lastContact>=3)return 0;
+                Time.realtimeSinceStartup-lastContact>=3)return -1;
             // A shared peer advertises one of its routes per packet. Give
             // each a full turn, keeping the peer heartbeat cutoff unchanged.
             int routes=0;
             foreach(var other in four.warpNodes)
                 if(!other.Local && SeatOf(replica,other.To)==peerSeat)routes++;
-            if(Time.realtimeSinceStartup-sample.Seen>=3*routes)return 0;
+            if(Time.realtimeSinceStartup-sample.Seen>=3*routes)return -1;
             return sample.Flags;
         }
         internal bool CanWarp(){return CanPass(four.WarpFrom);}

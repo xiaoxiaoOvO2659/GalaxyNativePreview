@@ -9,6 +9,25 @@ using UnityEngine;
 namespace GalaxyCoop.Native {
  public sealed partial class NativeMod {
     private sealed partial class FourSession {
+        private static string Worlds133(int[] ids){return ids==null?"null":"["+string.Join(",",ids)+"]";}
+        internal string WarpHealth133(){
+            var log=new System.Text.StringBuilder();
+            log.Append("\nwarp P").Append(me+1).Append(" homes=").Append(Worlds133(Mark.FourHomes))
+                .Append(" pairs=").Append(Worlds133(Mark.FourWarpPairs)).Append(" scanned=").Append(Worlds133(scanned133))
+                .Append(" WarpWorlds=").Append(Worlds133(route133)).Append(" warpNodes=").Append(warpNodes.Length)
+                .Append(" Frozen=").Append(Frozen);
+            for(int i=0;i<Size;i++){
+                var lane=lanes[i];
+                if(lane!=null && i!=me)lane.WarpHealth133(log);
+            }
+            foreach(var n in warpNodes){
+                log.Append("\nwarp ").Append(n.From).Append("->").Append(n.To).Append(" local=").Append(n.Local)
+                    .Append(" senderActive=").Append(Studied(n.Sender)).Append(" receiverActive=").Append(Studied(n.Receiver));
+                var lane=n.Local?null:Lane(n.To);
+                if(lane!=null)log.Append(" OnlinePorts=").Append(lane.OnlinePorts(n));
+            }
+            return log.ToString();
+        }
         internal string ViewHealth104(){
             if(instance==Guid.Empty)return "";
             var text=new System.Text.StringBuilder();
@@ -26,6 +45,18 @@ namespace GalaxyCoop.Native {
             }
             return text.ToString();
         }
+    }
+    private sealed partial class PairRoom {
+        internal void WarpHealth133(System.Text.StringBuilder log){
+            log.Append("\nwarp peer=P").Append(peerSeat+1).Append(" TradeReady=").Append(TradeReady)
+                .Append(" Diverged=").Append(Diverged).Append(" peerWorld=").Append(peerWorld)
+                .Append(" peerPorts=").Append(peerPorts).Append(" samples=").Append(portsByWorld.Count)
+                .Append(" lastContactMs=").Append((int)((Time.realtimeSinceStartup-lastContact)*1000));
+        }
+    }
+    internal static string WarpReport133(){
+        try{return four==null?"":four.WarpHealth133();}
+        catch(Exception e){return "\nwarp unavailable "+e.GetType().Name;}
     }
     internal static string HealthCounters(){
         if(four==null)return "";
@@ -123,7 +154,7 @@ namespace GalaxyCoop.Native {
                 frameGap>3?"游戏主线程有长间隔。读档或切换场景也可能引起，不一定是网络故障。":
                 c==null || !c.Online?"未取得在线样本，连接后再判断。":"本轮采样未发现明显连接异常。");
             frameGap=0;
-            string sample=System.DateTime.UtcNow.ToString("O")+" GT "+PairProtocol.Release+" 协议 "+PairProtocol.Version+" DLC "+NativeMod.ContentLabel+" "+NativeMod.BuildReport+"\n"+liveHealth+"\n"+localAdvice;
+            string sample=System.DateTime.UtcNow.ToString("O")+" GT "+PairProtocol.Release+" 协议 "+PairProtocol.Version+" DLC "+NativeMod.ContentLabel+" "+NativeMod.BuildReport+"\n"+liveHealth+"\n"+localAdvice+NativeMod.WarpReport133();
             if(healthHistory.Count>=120)healthHistory.Dequeue();
             healthHistory.Enqueue(sample);
             healthJob=Task.Run(()=>InspectAndWrite(sample));

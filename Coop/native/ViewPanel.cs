@@ -11,6 +11,21 @@ namespace GalaxyCoop.Native {
         four.Views.Store(id,rule);four.RuleChanged(id);
     }
     internal static void PullView(int id){if(FourActive)four.QueueViews(id,true);}
+    internal static string WarpView134(int id){
+        if(id<0 || four==null)return null;
+        foreach(var n in four.warpNodes){
+            if(n.Local || n.To!=id)continue;
+            var lane=four.Lane(id);
+            int flags=lane==null || !FourActive?-1:lane.LivePorts134(n);
+            bool en=LocaleGT.English124;
+            if(flags<0)return en?"Teleporter · Waiting for peer status":"传送器 · 等待对方端口状态";
+            string active=en?"active":"已激活",off=en?"inactive":"未激活";
+            return (en?"Peer input ":"对方输入 ")+((flags&1)!=0?active:off)+
+                (en?"  ·  Output ":"  ·  输出 ")+((flags&2)!=0?active:off)+
+                (en?"  ·  Crew exit ":"  ·  人员出口 ")+((flags&4)!=0?(en?"ready":"空闲"):(en?"unavailable":"暂不可用"));
+        }
+        return null;
+    }
     internal static string ViewStatus(int id){
         float last=id<0?(four.LastView<0?-1:Time.realtimeSinceStartup-four.LastView):four.Age(id);
         return !FourActive?"离线 · 保留上次画面":(last<0?"等待刷新":(int)last+" "+LocaleGT.T("秒前更新"))+
@@ -97,7 +112,9 @@ namespace GalaxyCoop.Native {
         }
         Text(new Rect(162,387,364,34),viewNote??costHints[rule.Tier],viewNote==null?muted:pink,13,TextAnchor.MiddleCenter);
         string notice=string.IsNullOrEmpty(fourError)?NativeMod.FourIssue??NativeMod.RollbackNotice??editing.Notice:fourError;
-        Text(new Rect(16,419,510,32),notice??NativeMod.ViewStatus(viewId),notice==null?light:amber,14,TextAnchor.MiddleCenter);
+        var ports=notice==null?NativeMod.WarpView134(viewId):null;
+        if(ports!=null)Text(new Rect(16,435,510,18),ports,light,13,TextAnchor.MiddleCenter);
+        Text(new Rect(16,ports==null?419:416,510,ports==null?32:19),notice??NativeMod.ViewStatus(viewId),notice==null?light:amber,14,TextAnchor.MiddleCenter);
         bool enabled=GUI.enabled;GUI.enabled=enabled && NativeMod.FourActive;
         if(Hit(new Rect(16,454,129,39),"立即刷新全部",tile,light,14))NativeMod.PullView(-1);
         GUI.enabled=enabled;
