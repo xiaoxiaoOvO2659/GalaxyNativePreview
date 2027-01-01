@@ -19,26 +19,65 @@ namespace GalaxyCoop.Native
         private static readonly HashSet<Notification> hiddenNotices=new HashSet<Notification>();
         private static readonly List<Notification> reviewNotices=new List<Notification>();
         private static float nextNoticeCheck;
-        private static bool ForeignNotice(Notification n,SubscribedPlanet m){
-            if(n==null || n is MessageNotification || m==null || !m.Crewless || Grid.WorldIdx==null || Grid.WidthInCells<=0)return false;
+        // Death/destruction can remove the transform before the screen drains its queue.
+        // Remember only the world number, never keep a dead notifier or notification alive.
+        private sealed class NoticeOrigin { internal int World; }
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Notification,NoticeOrigin> noticeOrigins =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<Notification,NoticeOrigin>();
+        private static int NoticeWorld(Notification n){
+            if(n==null || n is MessageNotification || Grid.WorldIdx==null || Grid.WidthInCells<=0)return -1;
             if(n.Type==NotificationType.Event || n.customNotificationID==LargeImpactorNotificationMonitor.NOTIFICATION_PREFAB_ID ||
                n.titleText==(string)STRINGS.MISC.NOTIFICATIONS.LARGE_IMPACTOR_GEYSER_ERUPTION.NAME ||
-               n.titleText==(string)STRINGS.BUILDING.STATUSITEMS.TEMPORAL_TEAR_OPENER_READY.NOTIFICATION)return false;
+               n.titleText==(string)STRINGS.BUILDING.STATUSITEMS.TEMPORAL_TEAR_OPENER_READY.NOTIFICATION)return -1;
             var origin=n.Notifier!=null?n.Notifier.transform:n.clickFocus;
             // Tutorial positions its shared notifier at a printing pod, regardless of alert source.
-            if(origin!=null && Tutorial.Instance!=null && origin==Tutorial.Instance.transform && n.clickFocus==origin)return false;
-            if(origin!=null && Game.Instance!=null && origin==Game.Instance.transform && n.clickFocus!=null &&
-               n.clickFocus!=origin)origin=n.clickFocus;
+            if(origin!=null && Tutorial.Instance!=null && origin==Tutorial.Instance.transform && n.clickFocus==origin)return -1;
             var scope=n.tooltipData as WorldContainer ?? n.customClickData as WorldContainer;
-            if(scope!=null)return PeerPlanet(m,scope.id);
-            if(origin==null)return false;
+            if(scope!=null)return scope.id;
+            if(origin==null)return -1;
             var obj=origin.gameObject;
-            if((Game.Instance!=null && obj==Game.Instance.gameObject) || obj==SaveGame.Instance.gameObject ||
-               (ClusterManager.Instance!=null && obj==ClusterManager.Instance.gameObject))return false;
+            if((Game.Instance!=null && obj==Game.Instance.gameObject) || (SaveGame.Instance!=null && obj==SaveGame.Instance.gameObject) ||
+               (ClusterManager.Instance!=null && obj==ClusterManager.Instance.gameObject)){
+                if(n.clickFocus==null || n.clickFocus==origin)return -1;
+                obj=n.clickFocus.gameObject;
+            }
             var world=obj.GetComponent<WorldContainer>();
-            if(world!=null)return PeerPlanet(m,world.id);
+            if(world!=null)return world.id;
             int cell=Grid.PosToCell(obj);
-            return Grid.IsValidCell(cell) && Grid.WorldIdx[cell]!=255 && PeerPlanet(m,Grid.WorldIdx[cell]);
+            return Grid.IsValidCell(cell) && cell<Grid.WorldIdx.Length && Grid.WorldIdx[cell]!=255 ? (int)Grid.WorldIdx[cell] : -1;
+        }
+        private static bool ForeignNotice(Notification n,SubscribedPlanet m){
+            if(n==null || m==null || !m.Crewless)return false;
+            int id=NoticeWorld(n);
+            NoticeOrigin saved;
+            if(id<0 && noticeOrigins.TryGetValue(n,out saved))id=saved.World;
+            return PeerPlanet(m,id);
+        }
+        [HarmonyPatch(typeof(NotificationManager),"AddNotification")]
+        private static class ScopeNoticeAtSource {
+            private static bool Prefix(Notification __0){
+                if(__0==null || SaveGame.Instance==null)return true;
+                var m=SaveGame.Instance.GetComponent<SubscribedPlanet>();
+                if(m==null || !m.Crewless)return true;
+                noticeOrigins.Remove(__0);
+                int id=NoticeWorld(__0);
+                if(id<0)return true;
+                // Transient peer events have no state to restore. Persistent alarms
+                // still follow their source when ownership changes.
+                if(__0.expires && !KMonoBehaviour.isLoadingScene && PeerPlanet(m,id))return false;
+                noticeOrigins.Add(__0,new NoticeOrigin{World=id});
+                return true;
+            }
+        }
+        // LogicAlarm also pauses and moves the camera outside NotificationManager.
+        [HarmonyPatch(typeof(LogicAlarm),"OnLogicValueChanged")]
+        private static class LocalLogicAlarm {
+            private static bool Prefix(LogicAlarm __instance){
+                if(SaveGame.Instance==null || Grid.WorldIdx==null || Grid.WidthInCells<=0)return true;
+                int cell=Grid.PosToCell(__instance.gameObject);
+                return !Grid.IsValidCell(cell) || cell>=Grid.WorldIdx.Length || Grid.WorldIdx[cell]==255 ||
+                    !PeerPlanet(SaveGame.Instance.GetComponent<SubscribedPlanet>(),Grid.WorldIdx[cell]);
+            }
         }
         [HarmonyPatch(typeof(NotificationScreen),"AddNotification")]
         private static class LocalNotices {

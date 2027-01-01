@@ -1,4 +1,10 @@
-# Galaxy Together · 0.3.140 实验版 / Experimental
+# Galaxy Together · 0.3.141 实验版 / Experimental
+
+## V0.3.141 星球通知隔离 / Planet notification isolation
+
+在通知入队前识别来源，避免队友星球的植物凋亡等提示在暂停时积压。队友星球的自动化警报器不会暂停本地游戏或移动镜头。保留本地同名提示和公共事件。
+
+Check the source before queuing notifications to prevent alerts such as plant deaths on other players’ planets from accumulating while paused. Remote logic alarms no longer pause your game or move your camera. Local alerts with matching titles and shared events remain visible.
 
 ## V0.3.140 传送器交割与重连 / Teleporter transfers and reconnects
 
