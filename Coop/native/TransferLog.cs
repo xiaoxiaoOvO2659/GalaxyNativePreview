@@ -23,7 +23,8 @@ namespace GalaxyCoop.Native {
                 string why=(reason??"").Replace('\r',' ').Replace('\n',' ').Replace('\t',' ');
                 string detail=string.Join("\t",new[]{id.ToString("N"),from.ToString(),to.ToString(),type,state,why.Substring(0,Math.Min(240,why.Length))});
                 Queue(System.DateTime.Now.ToString("MM-dd HH:mm:ss")+"\t"+detail,
-                    type=="火箭在轨交割" && state=="对方已签收"?"\t"+detail:null);
+                    (type=="火箭在轨交割" && state=="对方已签收" ||
+                     type=="管道运输" && (state=="已输出" || state=="已手动释放"))?"\t"+detail:null);
             }catch(Exception){Failed=true;}
         }
         void Queue(string line,string acknowledged=null){
@@ -71,6 +72,7 @@ namespace GalaxyCoop.Native {
                     laneCabin.Take(16).SequenceEqual(entry.Id.ToByteArray()) && BitConverter.ToInt32(laneCabin,24)==OrbitRocketCode118);
                 string type=inOrbit?"火箭在轨交割":IsPipe(b)?"管道运输":IsPassage(b)?"人员传送":IsRocket(b)?"火箭运输":
                     IsTicket(b)||IsCabin(b)?"载具或人员":IsDock(b)?"对接货物":"运输货物";
+                if(incoming && IsPipe(b) && state=="到站已保存")state="已到站";
                 int local=replica.FourSeat;
                 four.LogBook.Note(entry.Id,incoming?peerSeat:local,incoming?local:peerSeat,type,state,why);
             }catch(Exception ex){Debug.LogWarning("[GT log] "+ex.Message);}

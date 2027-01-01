@@ -16,6 +16,8 @@ namespace GalaxyCoop.Native
         [KSerialization.Serialize] public int[] FourRulers;
         [KSerialization.Serialize] public string[] FourClosed;
         [KSerialization.Serialize] public int FourSeat;
+        // Diagnostic only. Never reconstruct cargo or issue a receipt from this index.
+        [KSerialization.Serialize] public Dictionary<string,int[]> OutletBatches142;
         [KSerialization.Serialize] public int InitialPopulation;
         [KSerialization.Serialize] public int[] FourHomes;
         [KSerialization.Serialize] public byte OriginalMask130;

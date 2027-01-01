@@ -1,4 +1,10 @@
-# Galaxy Together · 0.3.141 实验版 / Experimental
+# Galaxy Together · 0.3.142 实验版 / Experimental
+
+## V0.3.142 传送器暂存库存 / Receiver inventory
+
+选中自己星球的供给传送器输出端，打开「传送器暂存库存」查看各通道的物品、重量和出料状态。交割记录区分已到站、已输出和已手动释放。确认释放会将当前通道所有页的物资放到地面，气液保留在容器内。库存变化后需要重新确认。
+
+Select a supply teleporter output on your planet and open Receiver inventory to inspect items, mass and outlet status. The transfer log distinguishes arrival, output and manual release. Confirm to drop all pages of the selected channel at the receiver. Fluids stay bottled. If contents change, confirm again.
 
 ## V0.3.141 星球通知隔离 / Planet notification isolation
 

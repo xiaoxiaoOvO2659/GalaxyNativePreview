@@ -184,6 +184,7 @@ namespace GalaxyCoop.Native
         private void FourDashboard(){
             var m=NativeMod.FourMarker;
             if(m==null){LocalCheckPanel();return;}
+            if(DrawOutlet142())return;
             if(NativeMod.DrawRelease114(this))return;
             if(NativeMod.EnrollDone(this))return;
             if(queuePanel){

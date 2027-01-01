@@ -749,7 +749,7 @@ namespace GalaxyCoop.Native
                 toast=new Rect(launcher.x,ChatTop(room)-40,launcher.width,36);
                 if(Hit(toast,NativeMod.UpgradeInvitation?"保留双人档   ·   同意升级多人":"房主请求共同保存   ·   同意并保存",mint,ink,14))NativeMod.QueuePoint();
             }
-            if(!expanded){inspectPublic392=null;CloseRebuild372();hiddenSafety=confirmGoods=hiddenReview=confirmReview=null;deferredReviews370.Clear();safetyScroll=Vector2.zero;diagnosticOpen=false;LeaveField();ClearTcp();return;}
+            if(!expanded){CloseOutlet142();inspectPublic392=null;CloseRebuild372();hiddenSafety=confirmGoods=hiddenReview=confirmReview=null;deferredReviews370.Clear();safetyScroll=Vector2.zero;diagnosticOpen=false;LeaveField();ClearTcp();return;}
             if(room==null)quickChat=authorityTab=false;
             GUI.BeginGroup(pane);
             try{

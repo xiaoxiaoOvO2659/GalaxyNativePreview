@@ -261,6 +261,7 @@ namespace GalaxyCoop.Native {
             }
         }
         private void WarpTick(){
+            PollOutlets142();
             foreach(var n in warpNodes)
                 if(SeatOf(Mark,n.From)!=me || n.Local!=(SeatOf(Mark,n.To)==me)){probe=0;break;}
             if(Time.realtimeSinceStartup>=probe){
@@ -643,10 +644,12 @@ namespace GalaxyCoop.Native {
             if(discarding || onlyDeferred){committing=this;return true;}
             committing=this;
             // Isolate native element merging from already acknowledged contents.
+            var first142=new int[3];
             var prior=new List<GameObject>[3];
             bool complete=false;
             try{
                 for(int i=0;i<3;i++)if(parts[i]!=null){
+                    first142[i]=bins[i].items.Count;
                     prior[i]=bins[i].items;bins[i].items=new List<GameObject>();
                     foreach(var stack in parts[i])PutCargo(bins[i],Grid.PosToCell(node.Receiver),stack);
                     if(Math.Abs(bins[i].MassStored()-parts[i].Sum(x=>x.Mass))>.001f)throw new IOException("接收器入库异常");
@@ -661,6 +664,7 @@ namespace GalaxyCoop.Native {
                     finally{bins[i].items=prior[i];}
                 }
             }
+            RememberOutlet142(replica,waiting.Id,peerSeat,node.Receiver,bins,prior,first142);
             Debug.Log("[Galaxy Warp] pipes received "+waiting.Id+" "+route);
             return true;
         }
