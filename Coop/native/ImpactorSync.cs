@@ -81,8 +81,9 @@ namespace GalaxyCoop.Native
                 if(!SplitFlight() && !(FourHost && Opening!=null && !fourPlaying && Opening.Common!=0))return;
                 Debug.Log("[Galaxy Seats] initial impact event W"+world+" before split="+!SplitFlight());
                 __result.GetDef<ClusterMapLargeImpactor.Def>().destinationWorldID=world;
-                __result.GetComponent<ClusterDestinationSelector>().SetDestination(
-                    ClusterManager.Instance.GetWorld(world).GetComponent<ClusterGridEntity>().Location);
+                var target=Target143(world);
+                var selector=__result.GetComponent<ClusterDestinationSelector>();
+                if(target!=null && selector!=null)selector.SetDestination(target.Location);
                 __result.AddOrGet<ShowerIdentity>().Target=world;
             }
         }

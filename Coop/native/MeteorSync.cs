@@ -18,6 +18,9 @@ namespace GalaxyCoop.Native
         // Unity defers object destruction. A second missile can still refer to
         // the same cloud until the end of this frame.
         internal bool Resolved;
+        [KSerialization.Serialize] public bool Pending143;
+        internal float Retry143;
+        internal bool Checked143;
     }
 
     public sealed partial class NativeMod
@@ -91,12 +94,12 @@ namespace GalaxyCoop.Native
         [HarmonyPatch(typeof(ClusterMapMeteorShower.Instance),"Setup")]
         private static class UsePinnedDestination
         {
-            private static void Prefix(ClusterMapMeteorShower.Instance __instance,ref int __0,ref float __1)
+            private static bool Prefix(ClusterMapMeteorShower.Instance __instance,ref int __0,ref float __1)
             {
                 var stamp=__instance.GetComponent<ShowerIdentity>();
-                if(stamp==null || stamp.Target<0 || !SplitFlight())return;
-                __0=stamp.Target;
-                __1=stamp.Due;
+                if(!SplitFlight())return true;
+                if(stamp!=null && stamp.Target>=0){__0=stamp.Target;__1=stamp.Due;}
+                return Prepare143(__instance.gameObject,__0,ref __1);
             }
         }
         [HarmonyPatch(typeof(ClusterMapMeteorShowerVisualizer),"SetInitialLocation")]
@@ -109,8 +112,10 @@ namespace GalaxyCoop.Native
         {
             private static bool Prefix(ClusterTraveler __instance)
             {
-                if(drivingSky)return true;
                 var mark=__instance.GetComponent<ShowerIdentity>();
+                if(mark!=null && !mark.Checked143)EnsureFlight143(__instance,mark);
+                if(mark!=null && mark.Pending143){RetryFlight143(__instance,mark);return false;}
+                if(drivingSky)return true;
                 if(mark!=null){
                     if(__instance.GetComponent<LargeImpactorCrashStamp>()!=null)
                         return LocalImpactClock393(mark.Target);
@@ -313,42 +318,36 @@ namespace GalaxyCoop.Native
                 }finally{mirrorStart=null;importingStorm=false;}
             }
 
-            private float stormInitialization;
+            // Keep the protocol 74 row layout. A zero-speed row retains just that ID
+            // on receivers. Older clients already skip invalid motion per record.
             private void WriteStorms(BinaryWriter w)
             {
                 var active=ActiveStorms().Where(e=>Cloud(e)!=null).ToList();
-                // During StartSM the cloud exists before Setup has calculated its speed.
-                // Do not tell the other player to delete or advance any tracks in that frame.
-                foreach(var e in active){
-                    var cloud=Cloud(e);
-                    var state=cloud.GetSMI<ClusterMapMeteorShower.Instance>();
-                    var t=cloud.GetComponent<ClusterTraveler>();
-                    if(state==null || t==null || t.CurrentPath==null){
-                        if(stormInitialization==0)stormInitialization=Time.realtimeSinceStartup+8;
-                        if(Time.realtimeSinceStartup>stormInitialization)throw new InvalidDataException("陨石航迹尚未完成初始化 W"+e.worldId);
-                        w.Write(-1);return;
-                    }
-                    float v=state.GetSpeed(),eta=t.TravelETA(),progress=(float)moveEnergy.GetValue(t);
-                    if(v>0 && !float.IsInfinity(v) && !float.IsInfinity(eta) && !float.IsNaN(eta) && progress>=0 && progress<=600)continue;
-                    if(stormInitialization==0){
-                        Debug.LogWarning("[Galaxy Sky] waiting for track "+e.gameplayEvent.Id+" W"+e.worldId+" v="+v+" eta="+eta+" progress="+progress+
-                            " due="+state.ArrivalTime+" now="+GameUtil.GetCurrentTimeInCycles()*600f+" travel="+t.IsTraveling()+" path="+(t.CurrentPath==null?-1:t.CurrentPath.Count));
-                        stormInitialization=Time.realtimeSinceStartup+5;
-                    }
-                    if(Time.realtimeSinceStartup>stormInitialization)throw new InvalidDataException("原版陨石航迹未就绪 W"+e.worldId+" "+e.gameplayEvent.Id+" v="+v+" eta="+eta+" progress="+progress);
-                    w.Write(-1);return;
-                }
-                stormInitialization=0;
                 w.Write(active.Count);
                 foreach(var e in active){
                     var obj=Cloud(e);
-                    var grid=obj.GetComponent<ClusterGridEntity>();
-                    var traveler=obj.GetComponent<ClusterTraveler>();
-                    w.Write(StormId(obj).ToByteArray());w.Write(e.worldId);w.Write(e.gameplayEvent.Id);
-                    w.Write(grid.Location.r);w.Write(grid.Location.q);
-                    w.Write(obj.GetSMI<ClusterMapMeteorShower.Instance>().GetSpeed());
-                    w.Write((float)moveEnergy.GetValue(traveler));
-                    w.Write(Math.Max(0f,traveler.TravelETA()));
+                    Guid id=Guid.Empty;
+                    AxialI hex=default(AxialI);
+                    float speed=0,energy=0,eta=0;
+                    try{
+                        id=StormId(obj);
+                        var stamp=obj.GetComponent<ShowerIdentity>();
+                        var state=obj.GetSMI<ClusterMapMeteorShower.Instance>();
+                        var t=obj.GetComponent<ClusterTraveler>();
+                        var grid=obj.GetComponent<ClusterGridEntity>();
+                        if(t!=null && !stamp.Checked143)EnsureFlight143(t,stamp);
+                        if(!stamp.Pending143 && state!=null && t!=null && grid!=null && t.CurrentPath!=null){
+                            float v=state.GetSpeed(),remaining=t.TravelETA(),progress=(float)moveEnergy.GetValue(t);
+                            if(v>0 && !float.IsInfinity(v) && !float.IsInfinity(remaining) && !float.IsNaN(remaining) && progress>=0 && progress<=600){
+                                hex=grid.Location;energy=progress;eta=Math.Max(0f,remaining);speed=v;
+                            }
+                        }
+                    }catch(Exception ex){
+                        if(!ViewFault(ex))throw;
+                        WarnFlight392("storm publish W"+e.worldId,ex);
+                    }
+                    w.Write(id.ToByteArray());w.Write(e.worldId);w.Write(e.gameplayEvent.Id);
+                    w.Write(hex.r);w.Write(hex.q);w.Write(speed);w.Write(energy);w.Write(eta);
                 }
             }
             private void ReadStorms(BinaryReader r)
@@ -368,6 +367,11 @@ namespace GalaxyCoop.Native
                     var hex=new AxialI(r.ReadInt32(),r.ReadInt32());
                     float speed=r.ReadSingle(),energy=r.ReadSingle(),eta=r.ReadSingle();
                     try{
+                        if(speed==0 && energy==0 && eta==0 && id!=Guid.Empty && seen.Add(id)){
+                            old.RemoveAll(ev=>ev.worldId==world && ev.gameplayEvent.Id==name &&
+                                Cloud(ev).GetComponent<ShowerIdentity>()!=null && Cloud(ev).GetComponent<ShowerIdentity>().Id==id.ToString());
+                            continue;
+                        }
                         ApplyStorm112(old,seen,id,world,name,hex,speed,energy,eta);
                     }catch(Exception ex){
                         if(!fourLane || !ViewFault(ex))throw;
@@ -389,13 +393,13 @@ namespace GalaxyCoop.Native
                     if(e==null){
                         // A valid hex on the sender may have no route on this client's chart.
                         // Setup dereferences CurrentPath.Count in a later Unity spawn callback.
-                        var target=ClusterManager.Instance.GetWorld(world).GetComponent<ClusterGridEntity>();
+                        var target=Target143(world);
                         var source=Assets.TryGetPrefab(kind.GetClusterMapMeteorShowerID());
                         var selector=source==null?null:source.GetComponent<ClusterDestinationSelector>();
                         string reason="missing local target or traveler";
                         if(target==null || selector==null || source.GetComponent<ClusterTraveler>()==null ||
                            !ClusterGrid.Instance.IsValidCell(target.Location) ||
-                           ClusterGrid.Instance.GetPath(hex,target.Location,selector,out reason,selector.dodgesHiddenAsteroids)==null){
+                           (!selector.canNavigateFogOfWar && ClusterGrid.Instance.GetPath(hex,target.Location,selector,out reason,selector.dodgesHiddenAsteroids)==null)){
                             if(Time.realtimeSinceStartup>=nextStorm127){
                                 nextStorm127=Time.realtimeSinceStartup+30;
                                 Debug.LogWarning("[Galaxy Sky] deferred mirror W"+world+" "+name+" no local route: "+reason);

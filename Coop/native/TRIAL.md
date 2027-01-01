@@ -1,4 +1,10 @@
-# Galaxy Together · 0.3.142 实验版 / Experimental
+# Galaxy Together · 0.3.143 实验版 / Experimental
+
+## V0.3.143 星图事件与流星雨 / Starmap events and meteor showers
+
+修复房主尚未探索目标星球时，释气海牛等流星雨可能在生成时发生空引用的问题。单条航迹尚未就绪时独立重试，其他流星雨继续同步。灾星初始化也会核对目标与路径。保留星图探索、火箭航行和交割规则。
+
+Fixed a spawn error affecting Gassy Mooteors and other showers when the host had not explored the destination asteroid. Pending routes retry independently while other showers sync. Demolior also checks the target and route during setup. Exploration, rocket navigation and cargo rules are unchanged.
 
 ## V0.3.142 传送器暂存库存 / Receiver inventory
 
