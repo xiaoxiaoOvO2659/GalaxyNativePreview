@@ -39,6 +39,7 @@ namespace GalaxyCoop.Native
         {
             private static void Postfix(ClusterMapScreen __instance)
             {
+                TickOrbit138(__instance);
                 if(FleetRoom!=null)FleetRoom.RefreshFleet(__instance);
             }
         }

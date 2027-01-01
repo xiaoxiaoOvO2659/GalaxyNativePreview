@@ -802,6 +802,7 @@ namespace GalaxyCoop.Native
             internal string CheckStage {
                 get{
                     if(Rebuilding372)return RebuildStatus372;
+                    if(Parked370 || pendingPersist)return WriteStatus140;
                     if(WaitOrbitPeer118)return "等待对方确认在轨交割支持，请双方使用 0.3.118 或更高版本";
                     if(LedgerHeld)return LedgerWarning370;
                     if(peerLedgerHeld370)return "对方正在核对交割记录，其他连接继续";
@@ -1003,6 +1004,7 @@ namespace GalaxyCoop.Native
 
                 dreamUntil109=0;fleetKnown109=false;ResetPortraits();peerPorts=0;peerWorld=-1;portsByWorld.Clear();requestedBins.Clear();Buffered375=advertised375=false;ClearPublic();CloseRadio();freightReady=false;lastContact=padSample=-100;remotePadStates.Clear();
                 padProbe=padEcho=receivedEcho=requestedReply=Guid.Empty;
+                emitted138=Guid.Empty;
                 laneBuffer=null;laneOffset=0;laneSending=Guid.Empty;
                 if(writing==null){
                     waiting=null;waitingOffer=null;laneCabin=null;pendingReply=null;
@@ -1075,6 +1077,7 @@ namespace GalaxyCoop.Native
                         int count=Math.Min(PartSize,durable.Cargo.Length-laneOffset);
                         w.Write(durable.Cargo.Length);w.Write(laneOffset);
                         w.Write(durable.Cargo,laneOffset,count);
+                        ObservePart138(count);
                         laneOffset=(laneOffset+count)%durable.Cargo.Length;
                     }else w.Write(0);
                     return four.AttachChanges(peerSeat,AddPortraits(s.ToArray()));
@@ -1172,6 +1175,7 @@ namespace GalaxyCoop.Native
                                 laneBuffer.Position=offset;
                                 laneBuffer.Write(data,data.Length-count,count);
                                 parts137[index]=true;missing137--;
+                                if(index==0)partial138=PartialRocket138?laneIncoming:Guid.Empty;
                             }
                             if(missing137==0){
                                 var cabin=laneBuffer.ToArray();

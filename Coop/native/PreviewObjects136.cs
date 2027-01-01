@@ -159,7 +159,7 @@ public sealed partial class NativeMod {
         }
         private void ClearObjects136(){
             foreach(var e in visibleObjects136.Values)ReleaseObject136(e);
-            visibleObjects136.Clear();objectWorld136=-1;nextObjects136=0;
+            visibleObjects136.Clear();capsRevision136=-1;objectWorld136=-1;nextObjects136=0;
         }
         private void ForgetObjects136(int world){
             if(objectWorld136==world)ClearObjects136();
@@ -233,6 +233,31 @@ public sealed partial class NativeMod {
                 }
             }catch{ReleaseObject136(row);throw;}
         }
+        // Foundation cells carry no terrain payload. A render-only tile has no
+        // SimCellOccupier to remove the previous water/rock in the replica grid.
+        private void ClearUnderlay139(int id,ObjectSet136 set){
+            if(!fourCodec || ReplicaActive115 || move!=null || !ReadOnlyWorld(id))return;
+            var world=ClusterManager.Instance.GetWorld(id);
+            if(world==null || world.IsModuleInterior || Components.LiveMinionIdentities.GetWorldItems(id).Count!=0)return;
+            foreach(var row in set.Rows){
+                if(row.Kind!="building" || IsSite(row))continue;
+                try{
+                    var def=DefFor(row.Tag);
+                    if(def==null || !def.IsFoundation || def.BuildingComplete==null)continue;
+                    var occ=def.BuildingComplete.GetComponent<SimCellOccupier>();
+                    if(occ==null || !occ.doReplaceElement)continue;
+                    foreach(var offset in def.PlacementOffsets){
+                        int c=Grid.OffsetCell(row.Cell,Rotatable.GetRotatedCellOffset(offset,(Orientation)row.Rotation));
+                        if(!Grid.IsValidCell(c) || Grid.WorldIdx[c]!=id || Grid.Foundation[c] ||
+                            Grid.Objects[c,(int)def.ObjectLayer]!=null)continue;
+                        var e=Grid.Element[c];
+                        if(e==null || (!e.IsLiquid && !e.IsSolid))continue;
+                        Grid.Damage[c]=0;
+                        SimMessages.ReplaceElement(c,SimHashes.Vacuum,null,0f,0f,255,0);
+                    }
+                }catch(Exception ex){ViewWarning("tile underlay W"+id,ex);}
+            }
+        }
         private void UpdateObjects136(int id){
             try{
                 if(objectWorld136!=id){ClearObjects136();objectWorld136=id;}
@@ -245,6 +270,7 @@ public sealed partial class NativeMod {
                 keptObjects136.Clear();
                 int budget=72;bool pads=false;
                 bool changed=capsRevision136!=set.Revision;
+                if(changed)ClearUnderlay139(id,set);
                 foreach(var row in set.Rows){
                     if(IsLine135(row) || Math.Abs(row.X-center.x)>width || Math.Abs(row.Y-center.y)>height ||
                         Grid.Visible[row.Cell]==0)continue;

@@ -68,11 +68,17 @@ namespace GalaxyCoop.Native {
                 return Parked370 || Unsafe370 || broken || pendingPersist || writing!=null || staged!=null ||
                     move!=null || stagedTicket!=Guid.Empty || skyWrite!=null || mineWrite!=null;
             }}
+            internal string WriteStatus140 {get{
+                if(Parked370)return RebuildText372("交割写入失败，保留原货物并自动重试","Write failed. Original cargo retained for automatic retry.")+
+                    " · "+persistId.ToString("N").Substring(0,8);
+                return RebuildText372("正在保存交割记录，完成后自动核对","Saving the transfer. Verification will resume automatically.");
+            }}
             internal string Block372 {get{
                 if(four==null || !four.SettlementOnline(peerSeat) || four.Link372(peerSeat)==Guid.Empty)
                     return RebuildText372("等待双方在线并完成配对","Waiting for both players to pair");
                 if(!capable372)return RebuildText372("等待对方响应，双方需使用 0.3.72 或更新版本","Waiting for peer support (0.3.72 or later)");
                 if(four.LocalUnsafe370)return LocaleGT.T("本地交割中断，请重读安全档");
+                if(Parked370 || pendingPersist)return WriteStatus140;
                 if(Busy372)return RebuildText372("请先完成当前交割存档或读取安全档","Finish the pending save or load a safe save first");
                 if(publicConflict || awaitEcho)return RebuildText372("请先完成公共结算核对","Finish settlement checks first");
                 if(!PublicValid372())return RebuildText372("公共记录也已损坏，请先读取匹配的安全档","Public records damaged. Load a matching safe save first");

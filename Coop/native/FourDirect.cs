@@ -196,7 +196,7 @@ namespace GalaxyCoop.Native {
                     h.Flight=Task.Run(()=>Wire.Exchange(c.Address,port,c.Secret,packet,4000));
                 }
                 }catch(Exception fault){
-                    if(!PairRoom.ViewFault(fault) || (committing!=null && committing==lanes[i]))throw;
+                    if(!PairRoom.ViewFault(fault) || (SceneMutation140 && committing==lanes[i]))throw;
                     h.Close();h.LastGood=-100;h.Next=now+4;
                     PairRoom.ViewWarning("direct P"+(i+1),fault);
                 }

@@ -117,18 +117,29 @@ namespace GalaxyCoop.Native {
             }catch(Exception e){Debug.LogWarning("[Galaxy Retry] read "+e.GetType().Name);SafetyAlert("无法读取本地重连记录，请手动配对");}
         }
         internal void CancelAuto(){attempts=0;retryAt=0;steamRetry=false;}
-        internal bool DeferConnection {get{return enrollPath!=null || damaged || restoring || InChange || retiring>=0 ||
-            (committing!=null && !committing.ReconnectRocket128) || (Codec.FourStaged && !Codec.PreviewOnly121) || activeSave!=null;}}
+        // A link reset preserves a staged lane and its writer. Only durable
+        // records are advertised, including while the journal is being retried.
+        private bool SceneMutation140 {get{return committing!=null && !committing.ReconnectWrite140;}}
+        private string ConnectionDelay140 {get{
+            if(enrollPath!=null)return "正在载入增员存档，完成后自动重连";
+            if(damaged)return "本地世界恢复中断，请重新读取安全档";
+            if(restoring)return "正在恢复存档分支，请等待恢复完成";
+            if(InChange || retiring>=0)return "正在切换星球归属，完成后自动重连";
+            if(SceneMutation140)return "正在还原交割实体，完成后自动重连";
+            if(Codec.FourStaged && !Codec.PreviewOnly121)return "正在导入星球，完成后自动重连";
+            return null;
+        }}
+        internal bool DeferConnection {get{return ConnectionDelay140!=null;}}
         internal void Later(){
             if(manualOffline || ClosingRoom){CancelAuto();return;}
             attempts=Math.Min(8,attempts+1);
             retryAt=Time.realtimeSinceStartup+attempts;
-            Show(DeferConnection?"请先完成交割或读入正确的存档":
-                "跨星操作暂停，"+attempts+" 秒后继续重连，离开房间可停止");
+            Show(ConnectionDelay140 ??
+                "等待连接，"+attempts+" 秒后继续重连，离开房间可停止");
         }
         internal void ConnectLast(SteamLobby ui){
             if(DeferConnection)
-                throw new IOException("请先完成交割或读入正确的存档");
+                throw new IOException(LocaleGT.T(ConnectionDelay140));
             if(!File.Exists(LastPath))throw new InvalidDataException("尚无重连记录，请先建房或接受邀请");
             var v=File.ReadAllLines(LastPath);
             if(v.Length<3 || !v[0].StartsWith(RouteIdentity389+"|"+me+"|",StringComparison.Ordinal))throw new InvalidDataException("存档或席位已变化，请重新建房邀请");

@@ -542,7 +542,7 @@ namespace GalaxyCoop.Native
                             if(cached!=null){p.Contact=Time.realtimeSinceStartup;return cached;}
                         }
                         if(p.Instance!=nonce){
-                            if(Online(i) && (replacing==Guid.Empty || replacing!=p.Instance || (committing!=null && committing==lanes[i] && !committing.ReconnectRocket128) || change!=null))return new byte[]{0};
+                            if(Online(i) && (replacing==Guid.Empty || replacing!=p.Instance || (committing!=null && committing==lanes[i] && !committing.ReconnectWrite140) || change!=null))return new byte[]{0};
                             if(serial!=1)throw new IOException("房间已变化，请重新连接");
                             links[i]=p=new Pipe{Instance=nonce};
                             if(change!=null && change.World>=-1 && (change.Members&(System.Numerics.BigInteger.One<<i))!=0){
@@ -863,7 +863,7 @@ namespace GalaxyCoop.Native
                 }
                 if(recovering || waitingMatch)return;
                 if(change!=null){if(me==0)TickChange();return;}
-                if(me!=0 && !peersOnly && Time.realtimeSinceStartup>=resumeAux[10])try{HostedTick();}catch(Exception ex){if(committing!=null)throw;DelayAux(10,"HostedTick",ex);}
+                if(me!=0 && !peersOnly && Time.realtimeSinceStartup>=resumeAux[10])try{HostedTick();}catch(Exception ex){if(SceneMutation140)throw;DelayAux(10,"HostedTick",ex);}
                 if(Time.realtimeSinceStartup>=resumeAux[6])try{DigTick();}catch(Exception fault){DelayAux(6,"DigTick",fault);}
                 if(Time.realtimeSinceStartup>=resumeAux[7])try{CompleteViews();}catch(Exception fault){DelayAux(7,"CompleteViews",fault);}
                 if(retiring>=0 || Codec.FourStaged || activeSave!=null || Time.frameCount<readyFrame115)return;

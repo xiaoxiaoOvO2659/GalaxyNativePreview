@@ -99,7 +99,7 @@ namespace GalaxyCoop.Native {
         private int closing119=-1;
         private bool draining119;
         // ClearLane preserves writing, waiting and laneCabin until the local receipt is durable.
-        internal bool ReconnectRocket128 {get{return fourLane && writing!=null && manifest119!=null && replay119==null && !broken;}}
+        internal bool ReconnectWrite140 {get{return fourLane && writing!=null && replay119==null && !broken && !Unsafe370;}}
         private Exception drainCause128;
         private float deadline119,cleanupWarning124;
         private int remaining124;

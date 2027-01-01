@@ -19,7 +19,7 @@ namespace GalaxyCoop.Native {
         }
         internal void Note(Guid id,int from,int to,string type,string state,string reason=""){
             try{
-                if(id==Guid.Empty || file==null || from<0 || from>3 || to<0 || to>3)return;
+                if(id==Guid.Empty || file==null || from<0 || from>=OpeningProtocol.SeatCapacity || to<0 || to>=OpeningProtocol.SeatCapacity)return;
                 string why=(reason??"").Replace('\r',' ').Replace('\n',' ').Replace('\t',' ');
                 string detail=string.Join("\t",new[]{id.ToString("N"),from.ToString(),to.ToString(),type,state,why.Substring(0,Math.Min(240,why.Length))});
                 Queue(System.DateTime.Now.ToString("MM-dd HH:mm:ss")+"\t"+detail,
@@ -35,7 +35,7 @@ namespace GalaxyCoop.Native {
                             foreach(var row in File.ReadLines(file).Take(256)){
                                 var v=row.Split('\t');Guid id;int x,y;
                                 if(v.Length==7 && row.Length<512 && Guid.TryParseExact(v[1],"N",out id) &&
-                                    int.TryParse(v[2],out x) && int.TryParse(v[3],out y) && x>=0 && x<4 && y>=0 && y<4)data.Add(row);
+                                    int.TryParse(v[2],out x) && int.TryParse(v[3],out y) && x>=0 && x<OpeningProtocol.SeatCapacity && y>=0 && y<OpeningProtocol.SeatCapacity)data.Add(row);
                             }
                         }
                         Rows=data.ToArray();return;

@@ -1,4 +1,22 @@
-# Galaxy Together · 0.3.137 实验版 / Experimental
+# Galaxy Together · 0.3.140 实验版 / Experimental
+
+## V0.3.140 传送器交割与重连 / Teleporter transfers and reconnects
+
+交割写盘期间可按原席位重连。写入失败时保留该笔货物和编号，自动重试，写入成功后才确认。进房后可核对交割记录。重连等待提示会说明具体原因。
+
+Reconnect to your seat while transfer records are being saved. Failed writes retain the original cargo and ID and retry automatically. Receipts still require a successful write. Review transfers in the room and see specific reasons for reconnect delays.
+
+## V0.3.139 只读星球图层 / Read-only planet layers
+
+修复查看队友星球时，已完工地砖和农用砖上仍显示旧液体或岩石的问题。切回星球和载入旧订阅画面时同样校正。继续使用原版渲染，不为预览创建实体地基或管网。
+
+Fixed stale liquids and rock showing through finished tiles and farm tiles on a teammate’s planet, including after switching worlds or loading a cached view. Previews still use the native renderer without registering physical foundations or conduit networks.
+
+## V0.3.138 星图交割动态 / Rocket transfers on the starmap
+
+星图下方显示火箭航向、发送和接收席位、交割编号、等待原因及签收结果。多笔时点击切换。发送端显示本轮分片发送进度，接收端显示收到的不同分片数。只有接收方保存并返回凭据后，发送端才显示已签收。交割记录支持第五席及以后的玩家。
+
+The starmap shows the route, seats, transfer ID, waiting reason and receipt. Click to cycle through multiple transfers. Outbound progress tracks parts prepared for transmission. Inbound counts reflect distinct parts received. A receipt confirms the receiver saved the transfer. The log now includes seats five and above.
 
 ## V0.3.137 存档副本校验 / Save copy verification
 

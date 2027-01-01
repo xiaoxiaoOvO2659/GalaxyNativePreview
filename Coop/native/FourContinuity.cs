@@ -55,8 +55,8 @@ namespace GalaxyCoop.Native {
             retiring<0 && committing==null && (!Applying || Codec.PreviewOnly121) && activeSave==null;}}
         internal bool SafeSwitch {get{return SwitchReady && !ownershipPending && clashes.Count==0 && Game.Instance.CanSave();}}
         // Claims require the coordinator. Restore the route before asking it to reconcile them.
-        // Destructive handoffs, save writes and staged copies still own the local scene.
-        internal bool SafeReturn {get{return SwitchReady;}}
+        // Save barriers stay in SwitchReady for operations that mutate the world.
+        internal bool SafeReturn {get{return !Frozen && !DeferConnection;}}
         internal string PeerSummary(){
             var seats=Enumerable.Range(1,Size-1).Where(i=>i!=me && Paired(i)).Select(i=>Player(i)).ToArray();
             return (seats.Length==0?"正在连接原房间好友":"已连接   "+string.Join("、",seats))+
@@ -218,7 +218,7 @@ namespace GalaxyCoop.Native {
                 // connection. Ask for a fresh hello without applying that fragment.
                 if(request && p.Instance!=idCall && serial>1)throw new TimeoutException();
                 if(request && p.Instance!=idCall && serial==1 && idCall!=Guid.Empty){
-                    if(Online(i) || (Applying && !Codec.PreviewOnly121) || committing!=null)throw new TimeoutException();
+                    if(Online(i) || (Applying && !Codec.PreviewOnly121) || SceneMutation140)throw new TimeoutException();
                     NewPipe(i,idCall);p=links[i];
                 }
                 if(request && p.Sequence>0 && !Online(i))throw new TimeoutException();
@@ -319,7 +319,7 @@ namespace GalaxyCoop.Native {
                     int seat=i;
                     if(c.Listener!=null && now>=c.Next)try{c.Listener.Tick(data=>PeerAnswer(seat,data));}
                     catch(Exception e){
-                        if(!PairRoom.ViewFault(e) || committing!=null && committing==lanes[i])throw;
+                        if(!PairRoom.ViewFault(e) || SceneMutation140 && committing==lanes[i])throw;
                         RetryPeerLater(i,e.GetBaseException().Message);
                     }
                     continue;
@@ -337,13 +337,13 @@ namespace GalaxyCoop.Native {
                     }
                     if(links[i].Sequence>0 && !Online(i)){c.Call=Guid.Empty;confirmed[i]=false;continue;}
                     try{ReadDirect(i,t.Result,false);}catch(Exception bad){
-                        if(!PairRoom.ViewFault(bad) || committing==lanes[i] && committing!=null)throw;
+                        if(!PairRoom.ViewFault(bad) || SceneMutation140 && committing==lanes[i])throw;
                         RetryPeerLater(i,bad.Message);continue;
                     }
 
                     c.Next=now+(links[i].Send==null && links[i].Receive==null?PortraitDelay(i,.32f):0);
                 }
-                if(now<c.Next || (Applying && !Codec.PreviewOnly121) || committing!=null || (meshSteam && !SteamLobby.Instance.MeshReady(c.Steam,now)))continue;
+                if(now<c.Next || (Applying && !Codec.PreviewOnly121) || SceneMutation140 || (meshSteam && !SteamLobby.Instance.MeshReady(c.Steam,now)))continue;
                 if(c.Call==Guid.Empty || (links[i].Sequence>0 && !Online(i))){
                     c.Call=Guid.NewGuid();NewPipe(i,c.Call);
                 }
