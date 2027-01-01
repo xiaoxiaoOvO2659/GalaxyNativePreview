@@ -1,4 +1,16 @@
-# Galaxy Together · 0.3.143 实验版 / Experimental
+# Galaxy Together · 0.3.145 实验版 / Experimental
+
+## V0.3.145 建筑动画去重 / Building preview deduplication
+
+查看队友星球时，按占用范围和图层合并重复的建筑或蓝图显示。管线预览会暂时隐藏重叠的旧动画。保留正常替换蓝图。修正偶数格建筑的半格偏移，隐藏旧建筑关联仪表和仪表占位符。
+
+Duplicate building and blueprint previews are filtered by footprint and layer. Network previews temporarily hide overlapping legacy animations. Replacement plans stay visible alongside completed buildings. Corrected half-cell offsets on even-width buildings and hid legacy linked meters and meter placeholders.
+
+## V0.3.144 只读建筑去重 / Read-only building display
+
+查看队友星球时，同一位置的旧建筑与订阅快照只显示一次。切回后恢复旧建筑显示，保留建筑与库存。
+
+Show a single building when a cached preview matches an existing building in an older save. Restore the original visual when leaving the view. Buildings and inventories remain intact.
 
 ## V0.3.143 星图事件与流星雨 / Starmap events and meteor showers
 

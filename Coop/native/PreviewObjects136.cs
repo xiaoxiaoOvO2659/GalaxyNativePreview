@@ -170,9 +170,63 @@ public sealed partial class NativeMod {
             var mat=row.Materials==null || row.Materials.Length==0?null:ElementLoader.GetElement(new Tag(row.Materials[0]));
             return mat==null?SimHashes.SandStone:mat.id;
         }
-        private static void ReleaseObject136(SceneEntry row){
+        // Older saves can have a completed building underneath a newer render-only
+        // snapshot. Tie the temporary mask to the actual view, not to a scene row
+        // (incremental refresh may reuse that view with a different row).
+        private readonly Dictionary<GameObject,List<KBatchedAnimController>> covers144=new Dictionary<GameObject,List<KBatchedAnimController>>();
+        private readonly Dictionary<KBatchedAnimController,int> covered144=new Dictionary<KBatchedAnimController,int>();
+        private void Cover144(GameObject view,BuildingDef def,int anchor,int rotation,bool plan){
+            if(def==null || def.ObjectLayer==ObjectLayer.NumLayers)return;
+            List<KBatchedAnimController> list=null;
+            foreach(var offset in def.PlacementOffsets){
+                int cell=Grid.OffsetCell(anchor,Rotatable.GetRotatedCellOffset(offset,(Orientation)rotation));
+                if(!Grid.IsValidCell(cell) || Grid.WorldIdx[cell]!=objectWorld136)continue;
+                var original=Grid.Objects[cell,(int)def.ObjectLayer];
+                if(plan && def.ReplacementLayer!=ObjectLayer.NumLayers){
+                    var replacement=Grid.Objects[cell,(int)def.ReplacementLayer];
+                    if(replacement!=null && replacement.GetComponent<BuildingUnderConstruction>()!=null)original=replacement;
+                }
+                if(original==null)continue;
+                var prior=original.GetComponent<BuildingComplete>();
+                var site=original.GetComponent<BuildingUnderConstruction>();
+                if(plan && site==null)continue;
+                var oldDef=site!=null?site.Def:prior!=null?prior.Def:null;
+                if(oldDef==null || oldDef.BlockTileAtlas!=null)continue;
+                // The Frosty Planet starter wood store is absent from the build menu.
+                if(!Buildable(oldDef) && oldDef.PrefabID!=WoodStorageConfig.ID)continue;
+                var anim=original.GetComponent<KBatchedAnimController>();
+                MaskController145(view,anim,ref list);
+                // Linked meters are separate renderers. Tracking a disabled parent can
+                // leave the meter hovering above the replacement visual.
+                for(int i=0;i<original.transform.childCount;i++){
+                    var child=original.transform.GetChild(i);
+                    if(child.GetComponent<KBatchedAnimTracker>()!=null)
+                        MaskController145(view,child.GetComponent<KBatchedAnimController>(),ref list);
+                }
+            }
+        }
+        private void MaskController145(GameObject view,KBatchedAnimController anim,ref List<KBatchedAnimController> list){
+            if(anim==null || (list!=null && list.Contains(anim)))return;
+            int count;
+            if(!covered144.TryGetValue(anim,out count) && !anim.isActiveAndEnabled)return;
+            if(list==null)covers144[view]=list=new List<KBatchedAnimController>(1);
+            list.Add(anim);covered144[anim]=count+1;
+            if(count==0)anim.enabled=false;
+        }
+        private void Reveal144(GameObject view){
+            List<KBatchedAnimController> list;
+            if(ReferenceEquals(view,null) || !covers144.TryGetValue(view,out list))return;
+            covers144.Remove(view);
+            foreach(var anim in list){
+                if(--covered144[anim]>0)continue;
+                covered144.Remove(anim);
+                try{if(anim!=null && !KMonoBehaviour.isLoadingScene && !App.IsExiting)anim.enabled=true;}
+                catch(Exception ex){ViewWarning("restore building display",ex);}
+            }
+        }
+        private void ReleaseObject136(SceneEntry row){
             var go=row.Local;row.Local=null;
-            if(go==null)return;
+            if(go==null){Reveal144(go);return;}
             try{
                 if(row.Block136 && World.Instance!=null && World.Instance.blockTileRenderer!=null)
                     World.Instance.blockTileRenderer.RemoveBlock(DefFor(row.Tag),false,TileElement136(row),row.Cell);
@@ -191,12 +245,28 @@ public sealed partial class NativeMod {
             var name=model==null?null:model.GetComponent<KSelectable>();
             return name==null?row.Tag:name.GetName();
         }
+        private static void Align145(KBatchedAnimController anim,GameObject prefab,BuildingDef def,Orientation rot){
+            var offset=def.GetVisualizerOffset();
+            if(prefab.GetComponent<Rotatable>()!=null){
+                if(rot==Orientation.FlipH)offset.x=-offset.x;
+                if(rot==Orientation.FlipV)offset.y=1f;
+                anim.Pivot=new Vector3(-offset.x,.5f,0);
+            }
+            anim.Offset=offset;
+        }
         private void DrawObject136(SceneEntry row){
             var prefab=Model136(row);
             if(prefab==null)return;
             var def=row.Kind=="building"?DefFor(row.Tag):null;
             var src=prefab.GetComponent<KBatchedAnimController>();
             if(src==null && (def==null || def.BlockTileAtlas==null))return;
+            BuildingComplete prior=null;
+            if(def!=null && def.BlockTileAtlas!=null && !IsSite(row) && Grid.IsValidCell(row.Cell) && Grid.WorldIdx[row.Cell]==objectWorld136){
+                var original=Grid.Objects[row.Cell,(int)def.ObjectLayer];
+                if(original!=null)prior=original.GetComponent<BuildingComplete>();
+                if(prior!=null && (prior.Def!=def || Grid.PosToCell(prior)!=row.Cell))prior=null;
+                if(prior!=null)return;
+            }
             var go=new GameObject("GT read only "+row.Tag);
             go.SetActive(false);row.Local=go;
             try{
@@ -218,6 +288,7 @@ public sealed partial class NativeMod {
                 if(row.Kind=="animal")a.isMovable=true;
                 go.SetActive(true);
                 var rot=(Orientation)row.Rotation;
+                if(def!=null)Align145(a,prefab,def,rot);
                 a.FlipX=row.Pose==null?rot==Orientation.FlipH:row.Pose.Left;
                 a.FlipY=rot==Orientation.FlipV;
                 if(rot==Orientation.R90 || rot==Orientation.R180 || rot==Orientation.R270)
@@ -230,6 +301,8 @@ public sealed partial class NativeMod {
                     a.Play(clip,row.Pose!=null && row.Pose.Loop?KAnim.PlayMode.Loop:KAnim.PlayMode.Paused);
                     if(row.Pose!=null && a.CurrentAnim!=null)a.SetElapsedTime(Mathf.Min(row.Pose.At,a.CurrentAnim.totalTime));
                     a.UpdateAnim(0);
+                    if(def!=null && !IsSite(row))a.SetSymbolVisiblity("meter_target",false);
+                    Cover144(go,def,row.Cell,row.Rotation,IsSite(row));
                 }
             }catch{ReleaseObject136(row);throw;}
         }
@@ -258,6 +331,23 @@ public sealed partial class NativeMod {
                 }catch(Exception ex){ViewWarning("tile underlay W"+id,ex);}
             }
         }
+        // Winners are local to rendering. Never discard records needed for transfer.
+        // A replacement blueprint and a completed building may legitimately coexist.
+        private readonly HashSet<long> occupied145=new HashSet<long>();
+        private bool TakeFootprint145(SceneEntry row,BuildingDef def){
+            long slot=((long)def.ObjectLayer<<1)|(IsSite(row)?1L:0L);
+            var offsets=def.PlacementOffsets;
+            if(offsets==null || offsets.Length==0)return occupied145.Add(((long)row.Cell<<32)|slot);
+            foreach(var offset in offsets){
+                int cell=Grid.OffsetCell(row.Cell,Rotatable.GetRotatedCellOffset(offset,(Orientation)row.Rotation));
+                if(occupied145.Contains(((long)cell<<32)|slot))return false;
+            }
+            foreach(var offset in offsets){
+                int cell=Grid.OffsetCell(row.Cell,Rotatable.GetRotatedCellOffset(offset,(Orientation)row.Rotation));
+                occupied145.Add(((long)cell<<32)|slot);
+            }
+            return true;
+        }
         private void UpdateObjects136(int id){
             try{
                 if(objectWorld136!=id){ClearObjects136();objectWorld136=id;}
@@ -267,13 +357,19 @@ public sealed partial class NativeMod {
                 var cam=CameraController.Instance.baseCamera;
                 var center=cam.transform.position;
                 float height=cam.orthographicSize+6,width=cam.orthographicSize*cam.aspect+6;
-                keptObjects136.Clear();
+                keptObjects136.Clear();occupied145.Clear();
                 int budget=72;bool pads=false;
                 bool changed=capsRevision136!=set.Revision;
                 if(changed)ClearUnderlay139(id,set);
-                foreach(var row in set.Rows){
-                    if(IsLine135(row) || Math.Abs(row.X-center.x)>width || Math.Abs(row.Y-center.y)>height ||
-                        Grid.Visible[row.Cell]==0)continue;
+                // Incremental replacements are appended after the previous rows.
+                for(int i=set.Rows.Count-1;i>=0;i--){
+                    var row=set.Rows[i];
+                    if(Math.Abs(row.X-center.x)>width || Math.Abs(row.Y-center.y)>height ||
+                        Grid.Visible[row.Cell]==0 || IsLine135(row))continue;
+                    if(row.Kind=="building"){
+                        var def=DefFor(row.Tag);
+                        if(def==null || !TakeFootprint145(row,def))continue;
+                    }
                     long key=((long)row.Cell<<32)|(uint)row.Tag.GetHashCode();
                     while(!keptObjects136.Add(key))key++;
                     SceneEntry last;

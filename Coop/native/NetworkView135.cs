@@ -87,7 +87,8 @@ public sealed partial class NativeMod {
             next135=0;
             if(fault!=null)ViewWarning("network W"+world,fault);
         }
-        private static void Release135(GameObject go){
+        private void Release135(GameObject go){
+            Reveal144(go);
             if(go==null)return;
             go.SetActive(false);UnityEngine.Object.Destroy(go);
         }
@@ -126,6 +127,7 @@ public sealed partial class NativeMod {
                 }
                 go.SetActive(true);
                 var rot=(Orientation)line.Rotation;
+                Align145(a,prefab,line.Def,rot);
                 a.FlipX=rot==Orientation.FlipH;a.FlipY=rot==Orientation.FlipV;
                 if(rot==Orientation.R90 || rot==Orientation.R180 || rot==Orientation.R270)
                     a.Rotation=rot==Orientation.R90?-90:rot==Orientation.R180?180:90;
@@ -155,6 +157,7 @@ public sealed partial class NativeMod {
                 if(a.HasAnimation(clip))a.Play(clip,KAnim.PlayMode.Paused);
                 if(tile!=null)tile.Refresh();
                 a.UpdateAnim(0);
+                if(a.HasAnimation(clip))Cover144(go,line.Def,line.Cell,line.Rotation,line.Plan);
 
                 return go;
             }catch{Release135(go);throw;}
